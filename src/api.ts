@@ -1,7 +1,8 @@
 import type { GatewayOverviewPayload } from './types';
 
-// Admin session token lives strictly in memory (never localStorage or sessionStorage)
+// Session tokens live strictly in memory (never localStorage or sessionStorage)
 let adminToken: string | null = null;
+let userToken: string | null = null;
 
 export function setAdminToken(token: string | null): void {
   adminToken = token;
@@ -11,17 +12,27 @@ export function getAdminToken(): string | null {
   return adminToken;
 }
 
+export function setUserToken(token: string | null): void {
+  userToken = token;
+}
+
+export function getUserToken(): string | null {
+  return userToken;
+}
+
 export async function apiFetch<T = unknown>(
   url: string,
-  options: RequestInit & { requireAdmin?: boolean } = {}
+  options: RequestInit & { requireAdmin?: boolean; requireUser?: boolean } = {}
 ): Promise<T> {
-  const { requireAdmin, headers, ...rest } = options;
+  const { requireAdmin, requireUser, headers, ...rest } = options;
   const mergedHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((headers as Record<string, string>) || {}),
   };
   if (requireAdmin && adminToken) {
     mergedHeaders['Authorization'] = `Bearer ${adminToken}`;
+  } else if (requireUser && userToken) {
+    mergedHeaders['Authorization'] = `Bearer ${userToken}`;
   }
   const resp = await fetch(url, { ...rest, headers: mergedHeaders });
   const text = await resp.text();

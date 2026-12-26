@@ -22,6 +22,11 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
   const [thinkingResult, setThinkingResult] = useState<ThinkingAnalysisResult | null>(null);
   const [showThoughts, setShowThoughts] = useState(true);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [streamEnabled, setStreamEnabled] = useState(true);
+  const [ttfbMs, setTtfbMs] = useState<number | null>(null);
+  const [chunkCount, setChunkCount] = useState<number>(0);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [streamedText, setStreamedText] = useState<string>('');
 
   const aliases: RouteAlias[] = ['alo-auto', 'alo-free', 'alo-free-coding', 'alo-coding', 'alo-fast', 'alo-local', 'alo-reasoning'];
 
@@ -33,6 +38,10 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
     setRawResponse(null);
     setThinkingResult(null);
     setLatencyMs(null);
+    setTtfbMs(null);
+    setChunkCount(0);
+    setRequestId(null);
+    setStreamedText('');
     const started = Date.now();
 
     try {
@@ -53,7 +62,7 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
                 model: selectedModel,
                 system: systemPrompt,
                 messages: [{ role: 'user', content: userPrompt.trim() }],
-                stream: false,
+                stream: streamEnabled,
               }
             : {
                 model: selectedModel,
@@ -61,15 +70,93 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
                   { role: 'system', content: systemPrompt },
                   { role: 'user', content: userPrompt.trim() },
                 ],
-                stream: false,
+                stream: streamEnabled,
               };
 
-        const res = await apiFetch<unknown>('/api/playground/run', {
-          method: 'POST',
-          body: JSON.stringify({ protocol: mode, payload }),
-        });
-        setRawResponse(JSON.stringify(res, null, 2));
-        setLatencyMs(Date.now() - started);
+        if (streamEnabled) {
+          const resp = await fetch('/api/playground/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ protocol: mode, payload }),
+          });
+          setRequestId(resp.headers.get('x-alo-request-id'));
+          if (!resp.ok || !resp.body) {
+            const errBody = await resp.text().catch(() => '');
+            throw new Error(errBody || `HTTP ${resp.status}`);
+          }
+
+          const contentType = resp.headers.get('content-type') || '';
+          if (!contentType.includes('text/event-stream')) {
+            const json = await resp.json();
+            setRawResponse(JSON.stringify(json, null, 2));
+            setLatencyMs(Date.now() - started);
+          } else {
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let assembled = '';
+            let chunks = 0;
+            let firstMs: number | null = null;
+            const rawEvents: string[] = [];
+
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (firstMs === null) {
+                firstMs = Date.now() - started;
+                setTtfbMs(firstMs);
+              }
+              chunks += 1;
+              setChunkCount(chunks);
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data:')) continue;
+                const dataStr = trimmed.slice(5).trim();
+                if (!dataStr || dataStr === '[DONE]') {
+                  if (dataStr === '[DONE]') rawEvents.push('data: [DONE]');
+                  continue;
+                }
+                if (rawEvents.length < 12) rawEvents.push(`data: ${dataStr}`);
+                try {
+                  const parsed = JSON.parse(dataStr) as {
+                    choices?: Array<{ delta?: { content?: string } }>;
+                    delta?: { text?: string; type?: string };
+                    error?: { message?: string };
+                  };
+                  if (parsed.error?.message) {
+                    throw new Error(parsed.error.message);
+                  }
+                  const delta =
+                    mode === 'openai'
+                      ? parsed.choices?.[0]?.delta?.content || ''
+                      : parsed.delta?.type === 'text_delta'
+                        ? parsed.delta?.text || ''
+                        : '';
+                  if (delta) {
+                    assembled += delta;
+                    setStreamedText(assembled);
+                  }
+                } catch (parseErr) {
+                  if (parseErr instanceof Error && !(parseErr instanceof SyntaxError)) {
+                    throw parseErr;
+                  }
+                }
+              }
+            }
+            setRawResponse(rawEvents.join('\n'));
+            setLatencyMs(Date.now() - started);
+          }
+        } else {
+          const res = await apiFetch<unknown>('/api/playground/run', {
+            method: 'POST',
+            body: JSON.stringify({ protocol: mode, payload }),
+          });
+          setRawResponse(JSON.stringify(res, null, 2));
+          setLatencyMs(Date.now() - started);
+        }
       }
       await onUpdated();
     } catch (err) {
@@ -198,17 +285,34 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
           />
         </div>
 
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {latencyMs != null ? `Elapsed: ${latencyMs} ms` : 'Live server-side execution'}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4">
+            {mode !== 'thinking' && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={streamEnabled}
+                  onChange={(e) => setStreamEnabled(e.target.checked)}
+                  className="rounded border-slate-300 dark:border-slate-700 text-teal-600"
+                />
+                Stream SSE
+              </label>
+            )}
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {ttfbMs != null
+                ? `TTFB: ${ttfbMs} ms · Total: ${latencyMs ?? '...'} ms · Chunks: ${chunkCount}${requestId ? ` · ${requestId}` : ''}`
+                : latencyMs != null
+                  ? `Elapsed: ${latencyMs} ms${requestId ? ` · ${requestId}` : ''}`
+                  : 'Live server-side execution'}
+            </span>
+          </div>
           <button
             type="submit"
             disabled={running}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-500 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
           >
             <Send className="h-3.5 w-3.5" />
-            {running ? 'Running...' : mode === 'thinking' ? 'Run High Thinking' : 'Send Request'}
+            {running ? (streamEnabled && mode !== 'thinking' ? 'Streaming...' : 'Running...') : mode === 'thinking' ? 'Run High Thinking' : streamEnabled ? 'Send Stream' : 'Send Request'}
           </button>
         </div>
       </form>
@@ -254,10 +358,26 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
         </div>
       )}
 
+      {streamedText && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+            <span className="font-medium">Live Streamed Output ({selectedModel})</span>
+            <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {ttfbMs != null ? `TTFB ${ttfbMs} ms` : ''}{latencyMs != null ? ` · Total ${latencyMs} ms` : ''}{chunkCount > 0 ? ` · ${chunkCount} chunks` : ''}
+            </span>
+          </div>
+          <div className="p-5 text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+            {streamedText}
+          </div>
+        </div>
+      )}
+
       {rawResponse && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300">
-            Normalized {mode === 'anthropic' ? 'Anthropic Messages API' : 'OpenAI Chat Completions'} Response
+            {streamEnabled && streamedText
+              ? 'Raw SSE Frame Sample'
+              : `Normalized ${mode === 'anthropic' ? 'Anthropic Messages API' : 'OpenAI Chat Completions'} Response`}
           </div>
           <pre className="p-5 text-xs font-mono text-slate-800 dark:text-slate-200 overflow-x-auto leading-relaxed">
             {rawResponse}

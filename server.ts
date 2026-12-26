@@ -22,6 +22,9 @@ import {
   createAdminSession,
   verifyAdminSession,
   revokeAdminSession,
+  createUserSession,
+  verifyUserSession,
+  revokeUserSession,
   validateProviderBaseUrl,
   extractAuthKeyFromHeaders,
   checkRateLimit,
@@ -36,6 +39,7 @@ import {
   normalizeProviderError,
   resolveProviderApiKey,
 } from './src/server/providers.ts';
+import { PROVIDER_PRESETS } from './src/server/providerPresets.ts';
 import {
   selectRoutingCandidates,
   acquireConcurrency,
@@ -89,8 +93,10 @@ import type {
   ApiKeyRecord,
   CredentialOwnership,
   CredentialPoolEntry,
+  EcosystemAccount,
   EcosystemCategory,
   EcosystemResource,
+  EcosystemSubmission,
   ModelRecord,
   ProviderRecord,
   RequestLogRecord,
@@ -1242,6 +1248,123 @@ app.get('/admin/audit', requireAdmin, (_req, res) => {
   res.json({ auditEvents: state.auditEvents.slice(0, 100) });
 });
 
+app.get('/api/providers/presets', (_req, res) => {
+  const state = loadState();
+  const presets = PROVIDER_PRESETS.map((preset) => {
+    const normalizedPresetUrl = preset.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+    const matched = state.providers.find((p) => {
+      const pUrl = p.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+      if (pUrl === normalizedPresetUrl) return true;
+      if (preset.presetId === 'gemini' && p.type === 'gemini') return true;
+      if (preset.presetId === 'openrouter' && p.type === 'openrouter') return true;
+      if (preset.presetId === 'ollama' && p.type === 'ollama') return true;
+      if (preset.presetId === 'vllm' && p.type === 'vllm') return true;
+      return false;
+    });
+    return {
+      ...preset,
+      alreadyAdded: Boolean(matched),
+      providerId: matched ? matched.id : null,
+      configured: matched
+        ? !matched.requiresApiKey || matched.hasStoredCredential || matched.hasEnvKey
+        : false,
+    };
+  });
+  res.json({ count: presets.length, presets });
+});
+
+app.post('/admin/providers/seed-free', requireAdmin, (_req, res) => {
+  const state = loadState();
+  const now = new Date().toISOString();
+  const added: ProviderRecord[] = [];
+  let skipped = 0;
+
+  for (const preset of PROVIDER_PRESETS) {
+    if (preset.tier === 'paid' || preset.presetId === 'custom_openai') {
+      skipped += 1;
+      continue;
+    }
+    const normalizedPresetUrl = preset.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+    const exists = state.providers.some((p) => {
+      const pUrl = p.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+      if (pUrl === normalizedPresetUrl) return true;
+      if (preset.presetId === 'gemini' && p.type === 'gemini') return true;
+      if (preset.presetId === 'openrouter' && p.type === 'openrouter') return true;
+      if (preset.presetId === 'ollama' && p.type === 'ollama') return true;
+      if (preset.presetId === 'vllm' && p.type === 'vllm') return true;
+      return false;
+    });
+    if (exists) {
+      skipped += 1;
+      continue;
+    }
+
+    const urlCheck = validateProviderBaseUrl(preset.baseUrl, preset.adapterType, {
+      isLocal: preset.isLocal,
+      allowCustomHost: preset.adapterType === 'openai',
+    });
+    if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+      skipped += 1;
+      continue;
+    }
+
+    const id = `prov_${preset.presetId.replace(/[^a-z0-9_]/gi, '').slice(0, 18)}_${crypto.randomUUID().slice(0, 6)}`;
+    const record: ProviderRecord = {
+      id,
+      name: preset.name,
+      type: preset.adapterType,
+      baseUrl: urlCheck.normalizedUrl,
+      enabled: true,
+      priority: preset.defaultPriority,
+      isLocal: preset.isLocal,
+      requiresApiKey: preset.requiresApiKey,
+      hasEnvKey: false,
+      hasStoredCredential: false,
+      healthStatus: preset.requiresApiKey ? 'unconfigured' : 'unknown',
+      healthMessage: preset.requiresApiKey
+        ? 'Add an API key to enable live health checks and model discovery.'
+        : 'Ready to probe (no API key required).',
+      lastHealthCheckAt: null,
+      quotaStatus: {
+        tier: preset.isLocal
+          ? 'Local hardware'
+          : preset.tier === 'free_tier'
+            ? 'Free tier'
+            : 'Free & paid tiers',
+        note: preset.freeTierSummary,
+        remainingRequests: null,
+        resetAt: null,
+        source: 'policy_note',
+      },
+      maxConcurrentRequests: 4,
+      cooldownSeconds: 30,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    state.providers.push(record);
+    getOrCreateCircuitBreaker(state, id);
+    added.push(record);
+  }
+
+  if (added.length > 0) {
+    appendAudit(
+      state,
+      String(res.locals.adminActor),
+      'providers_seeded_free',
+      'catalog',
+      `Added ${added.length} free/local provider presets (${skipped} already connected or paid-only skipped).`
+    );
+    saveState(state);
+  }
+
+  res.status(200).json({
+    addedCount: added.length,
+    skippedCount: skipped,
+    addedIds: added.map((p) => p.id),
+  });
+});
+
 app.get('/admin/providers', requireAdmin, (_req, res) => {
   const state = loadState();
   res.json({
@@ -1263,23 +1386,41 @@ const createProviderSchema = z.object({
   maxConcurrentRequests: z.number().int().min(1).max(100).default(4),
   cooldownSeconds: z.number().int().min(5).max(600).default(30),
   apiKey: z.string().optional(),
+  presetId: z.string().max(60).optional(),
+  isLocal: z.boolean().optional(),
+  requiresApiKey: z.boolean().optional(),
+  autoProbe: z.boolean().optional(),
 });
 
-app.post('/admin/providers', requireAdmin, (req, res) => {
+app.post('/admin/providers', requireAdmin, async (req, res) => {
   const parsed = createProviderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid provider configuration.', issues: parsed.error.issues });
     return;
   }
-  const urlCheck = validateProviderBaseUrl(parsed.data.baseUrl, parsed.data.type);
+  const preset = parsed.data.presetId
+    ? PROVIDER_PRESETS.find((pr) => pr.presetId === parsed.data.presetId)
+    : undefined;
+  const isLocal =
+    parsed.data.isLocal ??
+    preset?.isLocal ??
+    (parsed.data.type === 'ollama' || parsed.data.type === 'vllm');
+  const requiresApiKey = parsed.data.requiresApiKey ?? preset?.requiresApiKey ?? !isLocal;
+
+  const urlCheck = validateProviderBaseUrl(parsed.data.baseUrl, parsed.data.type, {
+    isLocal,
+    allowCustomHost: parsed.data.type === 'openai',
+  });
   if (!urlCheck.valid || !urlCheck.normalizedUrl) {
     res.status(400).json({ error: urlCheck.reason || 'Invalid provider URL.' });
     return;
   }
+
   const state = loadState();
   const now = new Date().toISOString();
-  const id = `prov_${parsed.data.type}_${crypto.randomUUID().slice(0, 6)}`;
-  const isLocal = parsed.data.type === 'ollama' || parsed.data.type === 'vllm';
+  const slug = (preset?.presetId || parsed.data.type).replace(/[^a-z0-9_]/gi, '').slice(0, 18);
+  const id = `prov_${slug}_${crypto.randomUUID().slice(0, 6)}`;
+  const hasKeyInput = Boolean(parsed.data.apiKey && parsed.data.apiKey.trim());
   const provider: ProviderRecord = {
     id,
     name: parsed.data.name,
@@ -1288,15 +1429,24 @@ app.post('/admin/providers', requireAdmin, (req, res) => {
     enabled: parsed.data.enabled,
     priority: parsed.data.priority,
     isLocal,
-    requiresApiKey: !isLocal,
+    requiresApiKey,
     hasEnvKey: false,
     hasStoredCredential: false,
-    healthStatus: isLocal ? 'unknown' : parsed.data.apiKey ? 'unknown' : 'unconfigured',
-    healthMessage: 'Newly registered provider. Run health check to verify.',
+    healthStatus: !requiresApiKey || hasKeyInput ? 'unknown' : 'unconfigured',
+    healthMessage:
+      !requiresApiKey || hasKeyInput
+        ? 'Newly registered provider. Run health check to verify.'
+        : 'Add an API key to enable live health checks and model discovery.',
     lastHealthCheckAt: null,
     quotaStatus: {
-      tier: isLocal ? 'Local hardware' : 'Account-dependent',
-      note: 'Configure and run live connection check.',
+      tier: isLocal
+        ? 'Local hardware'
+        : preset?.tier === 'free_tier'
+          ? 'Free tier'
+          : preset?.tier === 'free_and_paid'
+            ? 'Free & paid tiers'
+            : 'Account-dependent',
+      note: preset?.freeTierSummary || 'Configure and run live connection check.',
       remainingRequests: null,
       resetAt: null,
       source: 'policy_note',
@@ -1307,7 +1457,7 @@ app.post('/admin/providers', requireAdmin, (req, res) => {
     updatedAt: now,
   };
 
-  if (parsed.data.apiKey && parsed.data.apiKey.trim()) {
+  if (hasKeyInput && parsed.data.apiKey) {
     const enc = encryptCredential(parsed.data.apiKey.trim());
     state.providerCredentials.push({ providerId: id, ...enc, updatedAt: now });
     provider.hasStoredCredential = true;
@@ -1315,9 +1465,50 @@ app.post('/admin/providers', requireAdmin, (req, res) => {
 
   state.providers.push(provider);
   getOrCreateCircuitBreaker(state, id);
+
+  let health: Awaited<ReturnType<typeof checkProviderHealth>> | null = null;
+  let discoveredCount = 0;
+  let discoveryMessage: string | null = null;
+
+  if (parsed.data.autoProbe && (!requiresApiKey || provider.hasStoredCredential || provider.hasEnvKey)) {
+    try {
+      health = await checkProviderHealth(state, provider);
+      provider.healthStatus = health.status;
+      provider.healthMessage = health.message;
+      provider.lastHealthCheckAt = new Date().toISOString();
+
+      if (health.status === 'healthy') {
+        const cb = getOrCreateCircuitBreaker(state, provider.id);
+        cb.state = 'CLOSED';
+        cb.failureCount = 0;
+        cb.openedAt = null;
+        cb.nextAttemptAt = null;
+
+        try {
+          const disc = await discoverModelsFromProvider(state, provider);
+          const dNow = new Date().toISOString();
+          for (const cand of disc.discovered) {
+            const existing = state.models.find((m) => m.id === cand.id);
+            if (!existing) {
+              state.models.push({ ...cand, createdAt: dNow, updatedAt: dNow });
+              discoveredCount += 1;
+            }
+          }
+          discoveryMessage = disc.message;
+        } catch (err) {
+          discoveryMessage = sanitizeLogMessage((err as Error).message);
+        }
+      }
+    } catch (err) {
+      provider.healthStatus = 'offline';
+      provider.healthMessage = sanitizeLogMessage((err as Error).message);
+      provider.lastHealthCheckAt = new Date().toISOString();
+    }
+  }
+
   appendAudit(state, String(res.locals.adminActor), 'provider_created', id, `Added provider ${provider.name}`);
   saveState(state);
-  res.status(201).json({ provider });
+  res.status(201).json({ provider, health, discoveredCount, discoveryMessage });
 });
 
 app.patch('/admin/providers/:id', requireAdmin, (req, res) => {
@@ -1338,7 +1529,10 @@ app.patch('/admin/providers/:id', requireAdmin, (req, res) => {
     provider.cooldownSeconds = Math.round(cooldownSeconds);
   }
   if (typeof baseUrl === 'string' && baseUrl.trim()) {
-    const check = validateProviderBaseUrl(baseUrl, provider.type);
+    const check = validateProviderBaseUrl(baseUrl, provider.type, {
+      isLocal: provider.isLocal,
+      allowCustomHost: provider.type === 'openai',
+    });
     if (!check.valid || !check.normalizedUrl) {
       res.status(400).json({ error: check.reason || 'Invalid URL.' });
       return;
@@ -2522,11 +2716,14 @@ const ecosystemCreateSchema = z.object({
     'marketing_seo',
     'email_messaging',
     'mobile_ui_dev',
+    'dev_infra',
+    'security_oss',
   ]),
   kind: z.enum(['repo', 'site', 'docs', 'tool']).default('repo'),
   status: z.enum(['approved', 'reference', 'needs_review']).default('reference'),
   notes: z.string().max(400).default(''),
   pinned: z.boolean().default(false),
+  tags: z.array(z.string().max(40)).max(12).optional(),
 });
 
 app.get('/api/ecosystem', (req, res) => {
@@ -2588,9 +2785,17 @@ app.patch('/admin/ecosystem/:id', requireAdmin, (req, res) => {
   }
   if (
     typeof body.category === 'string' &&
-    ['free_apis', 'ai_agents', 'voice_audio', 'video_music', 'marketing_seo', 'email_messaging', 'mobile_ui_dev'].includes(
-      body.category
-    )
+    [
+      'free_apis',
+      'ai_agents',
+      'voice_audio',
+      'video_music',
+      'marketing_seo',
+      'email_messaging',
+      'mobile_ui_dev',
+      'dev_infra',
+      'security_oss',
+    ].includes(body.category)
   ) {
     item.category = body.category as EcosystemCategory;
   }
@@ -2612,6 +2817,356 @@ app.delete('/admin/ecosystem/:id', requireAdmin, (req, res) => {
   appendAudit(state, String(res.locals.adminActor), 'ecosystem_resource_deleted', removed.id, `Removed ${removed.name}`);
   saveState(state);
   res.json({ deleted: removed.id });
+});
+
+// --- Free Ecosystem Member Accounts, Saved Library, Submissions & Stack Picks ---
+
+const ALLOWED_STACK_TAGS = new Set([
+  'free-apis',
+  'ai-agents',
+  'coding-agents',
+  'local-llm',
+  'typescript-react',
+  'python-ml',
+  'databases',
+  'devops-infra',
+  'self-hosting',
+  'security-auth',
+  'voice-audio',
+  'video-music',
+  'marketing',
+  'messaging',
+]);
+
+function sanitizeAccountProfile(acc: EcosystemAccount) {
+  return {
+    id: acc.id,
+    email: acc.email,
+    displayName: acc.displayName,
+    stack: acc.stack,
+    savedResourceIds: acc.savedResourceIds,
+    createdAt: acc.createdAt,
+  };
+}
+
+function rankRecommendations(resources: EcosystemResource[], stack: string[], savedIds: string[]) {
+  const stackSet = new Set(stack);
+  const savedSet = new Set(savedIds);
+  if (stackSet.size === 0) {
+    return resources
+      .filter((r) => r.status === 'approved' && !savedSet.has(r.id))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name))
+      .slice(0, 12);
+  }
+  return resources
+    .filter((r) => !savedSet.has(r.id))
+    .map((r) => {
+      const tags = r.tags || [];
+      const overlap = tags.filter((t) => stackSet.has(t)).length;
+      const score = overlap * 10 + (r.status === 'approved' ? 3 : 0) + (r.pinned ? 2 : 0);
+      return { resource: r, score, overlap };
+    })
+    .filter((x) => x.overlap > 0)
+    .sort((a, b) => b.score - a.score || a.resource.name.localeCompare(b.resource.name))
+    .slice(0, 18)
+    .map((x) => x.resource);
+}
+
+function requireUser(req: Request, res: Response, next: NextFunction): void {
+  const auth = req.header('authorization') || '';
+  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  const session = verifyUserSession(token);
+  if (!session) {
+    res.status(401).json({ error: 'Please sign in to your free account to continue.' });
+    return;
+  }
+  res.locals.userAccountId = session.accountId;
+  res.locals.userEmail = session.email;
+  next();
+}
+
+const registerSchema = z.object({
+  email: z.string().trim().email().max(160),
+  displayName: z.string().trim().min(2).max(60),
+  password: z.string().min(8).max(128),
+  stack: z.array(z.string().max(40)).max(14).optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email().max(160),
+  password: z.string().min(1).max(128),
+});
+
+const submissionSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(500)
+    .refine((u) => /^https?:\/\//i.test(u), { message: 'Only http:// and https:// URLs are allowed.' }),
+  category: z.enum([
+    'free_apis',
+    'ai_agents',
+    'voice_audio',
+    'video_music',
+    'marketing_seo',
+    'email_messaging',
+    'mobile_ui_dev',
+    'dev_infra',
+    'security_oss',
+  ]),
+  kind: z.enum(['repo', 'site', 'docs', 'tool']).default('repo'),
+  tags: z.array(z.string().max(40)).max(10).optional(),
+  notes: z.string().trim().max(400).default(''),
+});
+
+app.post('/api/account/register', (req, res) => {
+  if (!checkRateLimit(`acct_reg:${req.ip || 'local'}`, 20)) {
+    res.status(429).json({ error: 'Too many signup attempts. Please wait a minute.' });
+    return;
+  }
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid email, name (2+ chars), and password (8+ chars).' });
+    return;
+  }
+  const state = loadState();
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  if (state.ecosystemAccounts.some((a) => a.email === normalizedEmail)) {
+    res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
+    return;
+  }
+  const { hash, salt } = hashPassword(parsed.data.password);
+  const now = new Date().toISOString();
+  const stack = (parsed.data.stack || []).filter((t) => ALLOWED_STACK_TAGS.has(t));
+  const account: EcosystemAccount = {
+    id: `usr_${crypto.randomUUID().slice(0, 10)}`,
+    email: normalizedEmail,
+    displayName: parsed.data.displayName,
+    passwordHash: `${salt}:${hash}`,
+    stack,
+    savedResourceIds: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.ecosystemAccounts.push(account);
+  saveState(state);
+  const session = createUserSession(account.id, account.email);
+  res.status(201).json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    account: sanitizeAccountProfile(account),
+    submissions: [],
+    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
+  });
+});
+
+app.post('/api/account/login', (req, res) => {
+  if (!checkRateLimit(`acct_login:${req.ip || 'local'}`, 30)) {
+    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+    return;
+  }
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter a valid email and password.' });
+    return;
+  }
+  const state = loadState();
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const account = state.ecosystemAccounts.find((a) => a.email === normalizedEmail);
+  if (!account) {
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+  const [salt, storedHash] = account.passwordHash.split(':');
+  if (!salt || !storedHash || !verifyPassword(parsed.data.password, storedHash, salt)) {
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+  const session = createUserSession(account.id, account.email);
+  const submissions = state.ecosystemSubmissions.filter((s) => s.accountId === account.id);
+  res.json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    account: sanitizeAccountProfile(account),
+    submissions,
+    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
+  });
+});
+
+app.post('/api/account/logout', (req, res) => {
+  const auth = req.header('authorization') || '';
+  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  revokeUserSession(token);
+  res.json({ ok: true });
+});
+
+app.get('/api/account/me', requireUser, (_req, res) => {
+  const state = loadState();
+  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const submissions = state.ecosystemSubmissions.filter((s) => s.accountId === account.id);
+  res.json({
+    account: sanitizeAccountProfile(account),
+    submissions,
+    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
+  });
+});
+
+app.patch('/api/account/stack', requireUser, (req, res) => {
+  const state = loadState();
+  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const incoming = Array.isArray(req.body?.stack) ? req.body.stack : [];
+  account.stack = Array.from(
+    new Set(incoming.filter((t: unknown): t is string => typeof t === 'string' && ALLOWED_STACK_TAGS.has(t)))
+  );
+  account.updatedAt = new Date().toISOString();
+  saveState(state);
+  res.json({
+    account: sanitizeAccountProfile(account),
+    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
+  });
+});
+
+app.post('/api/account/saved/:resourceId', requireUser, (req, res) => {
+  const state = loadState();
+  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const resourceId = req.params.resourceId;
+  if (!state.ecosystemResources.some((r) => r.id === resourceId)) {
+    res.status(404).json({ error: 'Resource not found.' });
+    return;
+  }
+  const idx = account.savedResourceIds.indexOf(resourceId);
+  let saved = false;
+  if (idx === -1) {
+    account.savedResourceIds.push(resourceId);
+    saved = true;
+  } else {
+    account.savedResourceIds.splice(idx, 1);
+  }
+  account.updatedAt = new Date().toISOString();
+  saveState(state);
+  res.json({
+    saved,
+    account: sanitizeAccountProfile(account),
+    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
+  });
+});
+
+app.post('/api/account/submissions', requireUser, (req, res) => {
+  const parsed = submissionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid submission fields. Use a valid http:// or https:// URL.' });
+    return;
+  }
+  const state = loadState();
+  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const norm = parsed.data.url.trim().replace(/\/+$/, '').toLowerCase();
+  if (state.ecosystemResources.some((r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm)) {
+    res.status(409).json({ error: 'That URL is already in the Ecosystem Hub library.' });
+    return;
+  }
+  if (
+    state.ecosystemSubmissions.some(
+      (s) => s.status === 'pending' && s.url.trim().replace(/\/+$/, '').toLowerCase() === norm
+    )
+  ) {
+    res.status(409).json({ error: 'That URL already has a pending submission awaiting review.' });
+    return;
+  }
+  const sub: EcosystemSubmission = {
+    id: `sub_${crypto.randomUUID().slice(0, 8)}`,
+    accountId: account.id,
+    accountEmail: account.email,
+    name: parsed.data.name,
+    url: parsed.data.url,
+    category: parsed.data.category as EcosystemCategory,
+    kind: parsed.data.kind,
+    tags: (parsed.data.tags || []).filter((t) => ALLOWED_STACK_TAGS.has(t)),
+    notes: parsed.data.notes,
+    status: 'pending',
+    reviewNote: null,
+    createdAt: new Date().toISOString(),
+    reviewedAt: null,
+  };
+  state.ecosystemSubmissions.unshift(sub);
+  saveState(state);
+  res.status(201).json({
+    submission: sub,
+    submissions: state.ecosystemSubmissions.filter((s) => s.accountId === account.id),
+  });
+});
+
+app.get('/admin/ecosystem/submissions', requireAdmin, (_req, res) => {
+  const state = loadState();
+  const sorted = [...state.ecosystemSubmissions].sort((a, b) => {
+    if (a.status === 'pending' && b.status !== 'pending') return -1;
+    if (a.status !== 'pending' && b.status === 'pending') return 1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+  res.json({ submissions: sorted });
+});
+
+app.patch('/admin/ecosystem/submissions/:id', requireAdmin, (req, res) => {
+  const state = loadState();
+  const sub = state.ecosystemSubmissions.find((s) => s.id === req.params.id);
+  if (!sub) {
+    res.status(404).json({ error: 'Submission not found.' });
+    return;
+  }
+  const status = req.body?.status;
+  if (status !== 'approved' && status !== 'rejected') {
+    res.status(400).json({ error: 'Status must be "approved" or "rejected".' });
+    return;
+  }
+  sub.status = status;
+  sub.reviewNote = typeof req.body?.reviewNote === 'string' ? req.body.reviewNote.trim().slice(0, 300) : null;
+  sub.reviewedAt = new Date().toISOString();
+
+  let addedResource: EcosystemResource | null = null;
+  if (status === 'approved') {
+    const norm = sub.url.trim().replace(/\/+$/, '').toLowerCase();
+    if (!state.ecosystemResources.some((r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm)) {
+      addedResource = {
+        id: `eco_${crypto.randomUUID().slice(0, 8)}`,
+        name: sub.name,
+        url: sub.url,
+        category: sub.category,
+        kind: sub.kind,
+        status: 'approved',
+        notes: sub.notes,
+        pinned: false,
+        tags: sub.tags,
+        addedAt: sub.reviewedAt,
+      };
+      state.ecosystemResources.unshift(addedResource);
+    }
+  }
+  appendAudit(
+    state,
+    String(res.locals.adminActor),
+    'ecosystem_submission_reviewed',
+    sub.id,
+    `${sub.name} -> ${status}`
+  );
+  saveState(state);
+  res.json({ submission: sub, resource: addedResource });
 });
 
 // --- Operational Backup, Checksum Verification & Rollback Readiness ---

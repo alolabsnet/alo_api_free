@@ -41,6 +41,32 @@ export interface ProviderSummary {
   baseUrl?: string;
 }
 
+export type ProviderPresetCategory =
+  | 'Free-Tier Cloud'
+  | 'Multi-Model Router'
+  | 'Local / Self-Hosted'
+  | 'Frontier & Paid'
+  | 'Compatible Proxy';
+
+export interface ProviderPresetItem {
+  presetId: string;
+  name: string;
+  adapterType: ProviderSummary['type'];
+  category: ProviderPresetCategory;
+  tier: 'free_tier' | 'free_and_paid' | 'local' | 'paid';
+  baseUrl: string;
+  isLocal: boolean;
+  requiresApiKey: boolean;
+  defaultPriority: number;
+  freeTierSummary: string;
+  keysUrl: string;
+  docsUrl: string;
+  envVarHint?: string;
+  alreadyAdded: boolean;
+  providerId: string | null;
+  configured: boolean;
+}
+
 export interface ModelItem {
   id: string;
   providerId: string;
@@ -349,7 +375,9 @@ export type EcosystemCategory =
   | 'video_music'
   | 'marketing_seo'
   | 'email_messaging'
-  | 'mobile_ui_dev';
+  | 'mobile_ui_dev'
+  | 'dev_infra'
+  | 'security_oss';
 
 export interface EcosystemResourceItem {
   id: string;
@@ -360,7 +388,33 @@ export interface EcosystemResourceItem {
   status: 'approved' | 'reference' | 'needs_review';
   notes: string;
   pinned: boolean;
+  tags?: string[];
   addedAt: string;
+}
+
+export interface EcosystemSubmissionItem {
+  id: string;
+  accountId: string;
+  accountEmail: string;
+  name: string;
+  url: string;
+  category: EcosystemCategory;
+  kind: 'repo' | 'site' | 'docs' | 'tool';
+  tags: string[];
+  notes: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNote: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+}
+
+export interface EcosystemProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  stack: string[];
+  savedResourceIds: string[];
+  createdAt: string;
 }
 
 export interface GatewayOverviewPayload {

@@ -446,6 +446,8 @@ function buildSeedState(): GatewayDatabaseState {
       updatedAt: ts,
     },
     ecosystemResources: buildSeedEcosystemResources(ts),
+    ecosystemAccounts: [],
+    ecosystemSubmissions: [],
   };
 }
 
@@ -485,7 +487,29 @@ export function loadState(): GatewayDatabaseState {
       }
       if (!Array.isArray(parsed.ecosystemResources)) {
         parsed.ecosystemResources = buildSeedEcosystemResources(nowIso());
+      } else {
+        // Merge any newly added curated seed items without overwriting admin edits
+        const existingUrls = new Set(
+          parsed.ecosystemResources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase())
+        );
+        const seedAll = buildSeedEcosystemResources(nowIso());
+        for (const seedItem of seedAll) {
+          const norm = seedItem.url.trim().replace(/\/+$/, '').toLowerCase();
+          if (!existingUrls.has(norm)) {
+            parsed.ecosystemResources.push(seedItem);
+            existingUrls.add(norm);
+          } else {
+            const match = parsed.ecosystemResources.find(
+              (r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm
+            );
+            if (match && (!match.tags || match.tags.length === 0)) {
+              match.tags = seedItem.tags;
+            }
+          }
+        }
       }
+      if (!Array.isArray(parsed.ecosystemAccounts)) parsed.ecosystemAccounts = [];
+      if (!Array.isArray(parsed.ecosystemSubmissions)) parsed.ecosystemSubmissions = [];
       if (parsed.routingPolicy?.aliasBindings && !Array.isArray(parsed.routingPolicy.aliasBindings['alo-free-coding'])) {
         parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
       }

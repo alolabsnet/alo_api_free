@@ -345,7 +345,9 @@ export type EcosystemCategory =
   | 'video_music'
   | 'marketing_seo'
   | 'email_messaging'
-  | 'mobile_ui_dev';
+  | 'mobile_ui_dev'
+  | 'dev_infra'
+  | 'security_oss';
 
 export interface EcosystemResource {
   id: string;
@@ -356,7 +358,35 @@ export interface EcosystemResource {
   status: 'approved' | 'reference' | 'needs_review';
   notes: string;
   pinned: boolean;
+  tags?: string[];
   addedAt: string;
+}
+
+export interface EcosystemAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  stack: string[];
+  savedResourceIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EcosystemSubmission {
+  id: string;
+  accountId: string;
+  accountEmail: string;
+  name: string;
+  url: string;
+  category: EcosystemCategory;
+  kind: 'repo' | 'site' | 'docs' | 'tool';
+  tags: string[];
+  notes: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNote: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
 }
 
 export interface GatewayDatabaseState {
@@ -378,6 +408,8 @@ export interface GatewayDatabaseState {
   rotationSettings: RotationSettings;
   // Curated Ecosystem Resource Hub
   ecosystemResources: EcosystemResource[];
+  ecosystemAccounts: EcosystemAccount[];
+  ecosystemSubmissions: EcosystemSubmission[];
 }
 
 // Unified internal inference request format

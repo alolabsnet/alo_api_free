@@ -12,6 +12,10 @@ import {
   extractAuthKeyFromHeaders,
   checkRateLimit,
   timingSafeEqualHex,
+  createAdminSession,
+  verifyAdminSession,
+  createUserSession,
+  verifyUserSession,
 } from '../src/server/security.ts';
 import { parseAnthropicRequest, parseOpenAIRequest } from '../src/server/protocols.ts';
 import {
@@ -40,6 +44,7 @@ import {
   parseOfficialCliCredentialImport,
   sanitizeCredentialForView,
 } from '../src/server/credentialPool.ts';
+import { PROVIDER_PRESETS } from '../src/server/providerPresets.ts';
 import type { CredentialPoolEntry, RequestLogRecord } from '../src/server/types.ts';
 
 function makeTestCred(overrides: Partial<CredentialPoolEntry> = {}): CredentialPoolEntry {
@@ -521,6 +526,138 @@ test('RequestLogRecord supports selectedCredentialId and selectedCredentialLabel
   };
   assert.equal(sample.selectedCredentialId, 'cred_abc123');
   assert.equal(sample.selectedCredentialLabel, 'Team Primary Pool');
+});
+
+test('Expanded Ecosystem Hub contains user repos, tags, and excludes piracy/nulled entries', () => {
+  resetStateCacheForTests();
+  const state = loadState();
+  assert.ok(state.ecosystemResources.length >= 180, `Expected >= 180 resources, got ${state.ecosystemResources.length}`);
+  const urls = new Set(state.ecosystemResources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase()));
+  assert.equal(urls.size, state.ecosystemResources.length, 'Ecosystem seed must contain zero duplicate URLs');
+  assert.ok(urls.has('https://github.com/tashfeenahmed/freellmapi'));
+  assert.ok(urls.has('https://github.com/didvc/opencode-bwrap'));
+  assert.ok(urls.has('https://github.com/google/skills'));
+  assert.ok(urls.has('https://github.com/public-apis/public-apis'));
+  assert.ok(urls.has('https://github.com/coollabsio/coolify'));
+  assert.ok(state.ecosystemResources.every((r) => Array.isArray(r.tags) && r.tags.length >= 0));
+  const blocked = /null php|weadown|ddlcode|babiato|consumet|coorenlabs|al-khaser|exploit-db|exploitdb/i;
+  for (const r of state.ecosystemResources) {
+    assert.equal(blocked.test(`${r.name} ${r.url}`), false, `Unexpected blocked entry: ${r.name}`);
+  }
+});
+
+test('Member user sessions and admin sessions are strictly isolated', () => {
+  const admin = createAdminSession('admin-test');
+  const member = createUserSession('usr_test1', 'member@example.com');
+  assert.ok(verifyAdminSession(admin.token));
+  assert.ok(verifyUserSession(member.token));
+  assert.equal(verifyAdminSession(member.token), null);
+  assert.equal(verifyUserSession(admin.token), null);
+});
+
+test('PROVIDER_PRESETS includes 46+ unique OmniRoute-style free, local, proxy, and paid providers with valid URLs', () => {
+  assert.ok(PROVIDER_PRESETS.length >= 46, `Expected >= 46 presets, got ${PROVIDER_PRESETS.length}`);
+  const ids = new Set<string>();
+  for (const preset of PROVIDER_PRESETS) {
+    assert.equal(ids.has(preset.presetId), false, `Duplicate presetId: ${preset.presetId}`);
+    ids.add(preset.presetId);
+    const base = new URL(preset.baseUrl);
+    assert.ok(
+      base.protocol === 'https:' || (preset.isLocal && base.protocol === 'http:'),
+      `Invalid protocol for ${preset.presetId}`
+    );
+    assert.match(preset.keysUrl, /^https?:\/\//i);
+    assert.match(preset.docsUrl, /^https?:\/\//i);
+  }
+  for (const requiredId of [
+    'groq',
+    'cerebras',
+    'gemini',
+    'mistral',
+    'nvidia_nim',
+    'openrouter',
+    'deepseek',
+    'lmstudio',
+    'omniroute_proxy',
+    'freellmapi_proxy',
+    'pollinations',
+    'llm7',
+    'modelscope',
+    'scaleway',
+    'kilo_gateway',
+    'unorouter',
+    'novita',
+    'nebius',
+    'openlapwing_proxy',
+    'jan_local',
+    'koboldcpp',
+    'tabbyapi',
+  ]) {
+    assert.ok(ids.has(requiredId), `Missing expected preset: ${requiredId}`);
+  }
+});
+
+test('validateProviderBaseUrl allows official free/paid OpenAI-compatible hosts and local engines while still blocking SSRF targets', () => {
+  for (const url of [
+    'https://api.groq.com/openai/v1',
+    'https://api.cerebras.ai/v1',
+    'https://api.mistral.ai/v1',
+    'https://api.deepseek.com/v1',
+    'https://integrate.api.nvidia.com/v1',
+    'https://gen.pollinations.ai/v1',
+    'https://api.llm7.io/v1',
+    'https://api-inference.modelscope.cn/v1',
+    'https://api.kilo.ai/api/gateway',
+    'https://api.scaleway.ai/v1',
+    'https://api.unorouter.com/v1',
+    'https://api.novita.ai/openai/v1',
+    'https://api.tokenfactory.nebius.com/v1',
+  ]) {
+    assert.equal(validateProviderBaseUrl(url, 'openai').valid, true, `Should allow ${url}`);
+  }
+  assert.equal(validateProviderBaseUrl('http://127.0.0.1:1234/v1', 'openai', { isLocal: true }).valid, true);
+  assert.equal(
+    validateProviderBaseUrl('https://my-gateway.example.com/v1', 'openai', { allowCustomHost: true }).valid,
+    true
+  );
+  assert.equal(
+    validateProviderBaseUrl('http://169.254.169.254/latest/meta-data', 'openai', { allowCustomHost: true }).valid,
+    false
+  );
+  assert.equal(validateProviderBaseUrl('http://api.groq.com/openai/v1', 'openai', { allowCustomHost: true }).valid, false);
+  assert.equal(
+    validateProviderBaseUrl('https://127.0.0.1/v1', 'openai', { isLocal: false, allowCustomHost: true }).valid,
+    false
+  );
+});
+
+test('Ecosystem Hub includes free inference GitHub repos from audit', () => {
+  resetStateCacheForTests();
+  const state = loadState();
+  const urls = new Set(state.ecosystemResources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase()));
+  for (const expected of [
+    'https://github.com/vllm-project/vllm',
+    'https://github.com/berriai/litellm',
+    'https://github.com/ggml-org/llama.cpp',
+    'https://github.com/mudler/localai',
+    'https://github.com/menloresearch/jan',
+    'https://github.com/lostruins/koboldcpp',
+    'https://github.com/theroyallab/tabbyapi',
+    'https://gen.pollinations.ai',
+    'https://openlapwing.org',
+    'https://open-meteo.com',
+    'https://open-meteo.com/en/docs/geocoding-api',
+    'https://www.api-football.com',
+    'https://world.openfoodfacts.org',
+    'https://www.marketaux.com',
+    'https://developer.musixmatch.com',
+    'https://serper.dev',
+    'https://ai.google.dev/gemma',
+    'https://github.com/facebookresearch/seamless_communication',
+    'https://github.com/myshell-ai/openvoice',
+  ]) {
+    assert.ok(urls.has(expected), `Missing audited free repo/site: ${expected}`);
+  }
 });
 
 

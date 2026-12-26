@@ -147,6 +147,48 @@ export function revokeAdminSession(token: string | null | undefined): void {
   adminSessions.delete(hashApiKey(token));
 }
 
+// Isolated in-memory member session store for Ecosystem Hub free accounts
+// Member tokens use a distinct prefix and separate Map so they can never access /admin/* routes.
+interface UserSession {
+  tokenHash: string;
+  accountId: string;
+  email: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+const userSessions = new Map<string, UserSession>();
+const USER_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+export function createUserSession(accountId: string, email: string): { token: string; expiresAt: string } {
+  const token = `alo_user_${crypto.randomBytes(32).toString('base64url')}`;
+  const tokenHash = hashApiKey(token);
+  const now = Date.now();
+  const expiresAt = now + USER_SESSION_TTL_MS;
+  userSessions.set(tokenHash, { tokenHash, accountId, email, createdAt: now, expiresAt });
+  for (const [k, s] of userSessions.entries()) {
+    if (s.expiresAt < now) userSessions.delete(k);
+  }
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function verifyUserSession(token: string | null | undefined): UserSession | null {
+  if (!token || !token.startsWith('alo_user_')) return null;
+  const tokenHash = hashApiKey(token);
+  const session = userSessions.get(tokenHash);
+  if (!session) return null;
+  if (session.expiresAt < Date.now()) {
+    userSessions.delete(tokenHash);
+    return null;
+  }
+  return session;
+}
+
+export function revokeUserSession(token: string | null | undefined): void {
+  if (!token) return;
+  userSessions.delete(hashApiKey(token));
+}
+
 // Redact any API-key-like substrings from logs or error messages
 export function sanitizeLogMessage(message: string): string {
   return message
@@ -185,12 +227,46 @@ const ALLOWED_EXTERNAL_PROVIDER_HOSTS: Record<string, string[]> = {
   gemini: ['generativelanguage.googleapis.com'],
   openrouter: ['openrouter.ai'],
   anthropic: ['api.anthropic.com'],
-  openai: ['api.openai.com'],
+  openai: [
+    'api.openai.com',
+    'api.groq.com',
+    'api.cerebras.ai',
+    'models.inference.ai.azure.com',
+    'api.mistral.ai',
+    'api.cohere.ai',
+    'integrate.api.nvidia.com',
+    'router.huggingface.co',
+    'api.sambanova.ai',
+    'api.siliconflow.cn',
+    'llm.chutes.ai',
+    'api.cloudflare.com',
+    'router.requesty.ai',
+    'glama.ai',
+    'api.together.xyz',
+    'api.fireworks.ai',
+    'api.deepinfra.com',
+    'api.deepseek.com',
+    'api.x.ai',
+    'api.perplexity.ai',
+    'open.bigmodel.cn',
+    'api.moonshot.ai',
+    'api.minimax.io',
+    'dashscope-intl.aliyuncs.com',
+    'gen.pollinations.ai',
+    'api.llm7.io',
+    'api-inference.modelscope.cn',
+    'api.kilo.ai',
+    'api.scaleway.ai',
+    'api.unorouter.com',
+    'api.novita.ai',
+    'api.tokenfactory.nebius.com',
+  ],
 };
 
 export function validateProviderBaseUrl(
   rawUrl: string,
-  providerType: ProviderType
+  providerType: ProviderType,
+  options?: { isLocal?: boolean; allowCustomHost?: boolean }
 ): { valid: boolean; normalizedUrl?: string; reason?: string } {
   let parsed: URL;
   try {
@@ -203,7 +279,7 @@ export function validateProviderBaseUrl(
     return { valid: false, reason: 'Cloud metadata addresses are blocked for security.' };
   }
 
-  const isLocalEngine = providerType === 'ollama' || providerType === 'vllm';
+  const isLocalEngine = providerType === 'ollama' || providerType === 'vllm' || Boolean(options?.isLocal);
   if (isLocalEngine) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return { valid: false, reason: 'Local inference engines must use http or https.' };
@@ -220,15 +296,17 @@ export function validateProviderBaseUrl(
     return { valid: false, reason: 'Private or loopback addresses are blocked for external providers.' };
   }
 
-  const allowlist = ALLOWED_EXTERNAL_PROVIDER_HOSTS[providerType];
-  if (allowlist && allowlist.length > 0) {
-    const host = parsed.hostname.toLowerCase();
-    const matches = allowlist.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
-    if (!matches) {
-      return {
-        valid: false,
-        reason: `Host "${host}" is not on the allowlist for provider type "${providerType}" (${allowlist.join(', ')}).`,
-      };
+  if (!options?.allowCustomHost) {
+    const allowlist = ALLOWED_EXTERNAL_PROVIDER_HOSTS[providerType];
+    if (allowlist && allowlist.length > 0) {
+      const host = parsed.hostname.toLowerCase();
+      const matches = allowlist.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+      if (!matches) {
+        return {
+          valid: false,
+          reason: `Host "${host}" is not on the allowlist for provider type "${providerType}" (${allowlist.join(', ')}).`,
+        };
+      }
     }
   }
 

@@ -143,8 +143,12 @@ export async function checkProviderHealth(
     } else if (provider.type === 'ollama') {
       url = `${provider.baseUrl}/api/tags`;
     } else if (provider.type === 'vllm') {
-      url = `${provider.baseUrl}/v1/models`;
+      url = provider.baseUrl.endsWith('/v1') ? `${provider.baseUrl}/models` : `${provider.baseUrl}/v1/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    } else if (provider.type === 'anthropic') {
+      url = provider.baseUrl.endsWith('/v1') ? `${provider.baseUrl}/models` : `${provider.baseUrl}/v1/models`;
+      if (apiKey) headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
     } else {
       url = `${provider.baseUrl}/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
@@ -474,6 +478,77 @@ export async function discoverModelsFromProvider(
       return { discovered, message: `Discovered ${discovered.length} vLLM models. Entered pending validation.` };
     }
 
+    if (provider.type === 'openai' || provider.type === 'anthropic') {
+      const headers: Record<string, string> = {};
+      if (provider.type === 'anthropic') {
+        if (apiKey) headers['x-api-key'] = apiKey;
+        headers['anthropic-version'] = '2023-06-01';
+      } else if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      }
+      const modelsUrl =
+        provider.type === 'anthropic' && !provider.baseUrl.endsWith('/v1')
+          ? `${provider.baseUrl}/v1/models`
+          : `${provider.baseUrl}/models`;
+      const resp = await fetch(modelsUrl, { headers, signal: controller.signal });
+      if (!resp.ok) throw new Error(`${provider.name} /models returned HTTP ${resp.status}`);
+      const json = (await resp.json()) as {
+        data?: Array<{ id: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;
+        models?: Array<{ id: string; name?: string; display_name?: string }>;
+      };
+      const rawItems = json.data || json.models || [];
+      const capped = rawItems.slice(0, 40);
+      const now = new Date().toISOString();
+      const slug = provider.id.replace(/[^a-zA-Z0-9_-]/g, '');
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = capped.map((m) => {
+        const modelId = m.id || '';
+        const isFreeHint = provider.isLocal || /:free\b|flash|lite|nano|mini|haiku/i.test(modelId);
+        const classification: ModelRecord['classification'] = provider.isLocal
+          ? 'local'
+          : isFreeHint
+            ? 'free_restricted'
+            : 'paid_hosted';
+        return {
+          id: `${slug}:${modelId}`,
+          providerId: provider.id,
+          providerModelId: modelId,
+          displayName: m.display_name || (m as { name?: string }).name || modelId,
+          classification,
+          validationStatus: 'pending',
+          enabled: false,
+          contextWindow: (m as { context_length?: number; max_model_len?: number }).context_length || (m as { max_model_len?: number }).max_model_len || 32768,
+          inputModalities: ['text'],
+          outputModalities: ['text'],
+          capabilities: {
+            toolCalling: !/embed|whisper|tts|rerank|moderation/i.test(modelId),
+            vision: /vision|4o|gemini|pixtral|llava|vl|claude-3|claude-4/i.test(modelId),
+            streaming: !/embed|rerank|moderation/i.test(modelId),
+            reasoning: /r1|reason|think|o1|o3|o4|opus|sonnet/i.test(modelId),
+            structuredOutput: !/embed|whisper|tts|rerank/i.test(modelId),
+          },
+          pricing: {
+            inputPerMillionUsd: provider.isLocal ? 0 : null,
+            outputPerMillionUsd: provider.isLocal ? 0 : null,
+            note: provider.isLocal
+              ? 'Local / self-hosted endpoint; zero external token charge.'
+              : `Discovered live from ${provider.name} /models. Verify account free-tier or billing status before enabling.`,
+            source: 'policy_note',
+          },
+          rateLimitNote: provider.isLocal ? 'Local hardware limits apply.' : 'Provider account RPM/RPD limits apply.',
+          availability: 'unverified',
+          priority: provider.isLocal ? 4 : isFreeHint ? 15 : 50,
+          lastHealthCheckAt: now,
+          lastSuccessfulInferenceAt: null,
+          aliases: provider.isLocal ? ['alo-local'] : [],
+          notes: `Discovered live from ${provider.name} /models; awaiting admin approval and probe.`,
+        };
+      });
+      return {
+        discovered,
+        message: `Discovered ${discovered.length} model(s) from ${provider.name}. All entered pending validation.`,
+      };
+    }
+
     return { discovered: [], message: `Discovery not yet implemented for provider type ${provider.type}.` };
   } finally {
     clearTimeout(timer);
@@ -491,11 +566,11 @@ export async function executeOpenAICompatibleRequest(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const endpoint =
-      provider.type === 'ollama'
-        ? `${provider.baseUrl}/v1/chat/completions`
-        : provider.type === 'vllm'
-          ? `${provider.baseUrl}/v1/chat/completions`
-          : `${provider.baseUrl}/chat/completions`;
+      provider.type === 'ollama' || provider.type === 'vllm'
+        ? provider.baseUrl.endsWith('/v1')
+          ? `${provider.baseUrl}/chat/completions`
+          : `${provider.baseUrl}/v1/chat/completions`
+        : `${provider.baseUrl}/chat/completions`;
 
     const messages: Array<Record<string, unknown>> = [];
     if (req.systemInstruction) {
@@ -680,10 +755,11 @@ export async function* executeProviderModelStream(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const cleanBase = provider.baseUrl.replace(/\/+$/, '');
     const endpoint =
-      provider.type === 'ollama' || provider.type === 'vllm'
-        ? `${provider.baseUrl}/v1/chat/completions`
-        : `${provider.baseUrl}/chat/completions`;
+      (provider.type === 'ollama' || provider.type === 'vllm') && !cleanBase.endsWith('/v1')
+        ? `${cleanBase}/v1/chat/completions`
+        : `${cleanBase}/chat/completions`;
     const messages: Array<Record<string, unknown>> = [];
     if (req.systemInstruction) messages.push({ role: 'system', content: req.systemInstruction });
     for (const msg of req.messages) {
