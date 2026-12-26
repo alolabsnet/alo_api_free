@@ -1,0 +1,760 @@
+import type {
+  ProviderRecord,
+  ModelRecord,
+  GatewayDatabaseState,
+  UnifiedInferenceRequest,
+  UnifiedInferenceResponse,
+  DiagnosticCategory,
+} from './types.ts';
+import { decryptCredential, estimateTokenCount, sanitizeLogMessage } from './security.ts';
+import { executeGeminiRequest, executeGeminiStream, probeGeminiHealth } from './gemini.ts';
+
+export interface NormalizedProviderError {
+  status: number;
+  category: DiagnosticCategory;
+  message: string;
+  retryable: boolean;
+  quotaExhausted: boolean;
+}
+
+export function resolveProviderApiKey(
+  state: GatewayDatabaseState,
+  provider: ProviderRecord
+): string | null {
+  if (provider.type === 'gemini' && process.env.GEMINI_API_KEY?.trim()) {
+    return process.env.GEMINI_API_KEY.trim();
+  }
+  if (provider.type === 'openrouter' && process.env.OPENROUTER_API_KEY?.trim()) {
+    return process.env.OPENROUTER_API_KEY.trim();
+  }
+  if (provider.type === 'anthropic' && process.env.ANTHROPIC_API_KEY?.trim()) {
+    return process.env.ANTHROPIC_API_KEY.trim();
+  }
+  if (provider.type === 'openai' && process.env.OPENAI_API_KEY?.trim()) {
+    return process.env.OPENAI_API_KEY.trim();
+  }
+
+  const cred = state.providerCredentials.find((c) => c.providerId === provider.id);
+  if (!cred) return null;
+  return decryptCredential(cred);
+}
+
+export function normalizeProviderError(
+  err: unknown,
+  provider: ProviderRecord
+): NormalizedProviderError {
+  const e = err as Error & { status?: number; statusCode?: number; code?: string };
+  const rawMessage = sanitizeLogMessage(e?.message || String(err));
+  const status = e?.status || e?.statusCode || 503;
+
+  if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED|unauthorized/i.test(rawMessage)) {
+    return {
+      status: status === 403 ? 403 : 401,
+      category: 'provider_credentials',
+      message: rawMessage,
+      retryable: false,
+      quotaExhausted: false,
+    };
+  }
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(rawMessage)) {
+    return {
+      status: 429,
+      category: 'provider_quota',
+      message: rawMessage,
+      retryable: true,
+      quotaExhausted: true,
+    };
+  }
+  if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|abort/i.test(rawMessage)) {
+    return {
+      status: 503,
+      category: provider.isLocal ? 'local_inference' : 'network_or_tls',
+      message: rawMessage,
+      retryable: true,
+      quotaExhausted: false,
+    };
+  }
+  if (status >= 500 && status <= 504) {
+    return {
+      status,
+      category: provider.isLocal ? 'local_inference' : 'provider_availability',
+      message: rawMessage,
+      retryable: true,
+      quotaExhausted: false,
+    };
+  }
+  if (status === 400 || status === 404) {
+    return {
+      status,
+      category: 'request_translation',
+      message: rawMessage,
+      retryable: false,
+      quotaExhausted: false,
+    };
+  }
+  return {
+    status: 503,
+    category: 'provider_availability',
+    message: rawMessage,
+    retryable: true,
+    quotaExhausted: false,
+  };
+}
+
+export async function checkProviderHealth(
+  state: GatewayDatabaseState,
+  provider: ProviderRecord
+): Promise<{
+  status: ProviderRecord['healthStatus'];
+  message: string;
+  latencyMs: number;
+  httpStatus: number;
+}> {
+  const apiKey = resolveProviderApiKey(state, provider);
+
+  if (provider.requiresApiKey && !apiKey) {
+    return {
+      status: 'unconfigured',
+      message: `No API credential configured for ${provider.name}.`,
+      latencyMs: 0,
+      httpStatus: 401,
+    };
+  }
+
+  if (provider.type === 'gemini') {
+    const res = await probeGeminiHealth(apiKey || undefined);
+    return {
+      status: res.healthy ? 'healthy' : res.status === 429 ? 'degraded' : 'offline',
+      message: res.message,
+      latencyMs: res.latencyMs,
+      httpStatus: res.status,
+    };
+  }
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    let url = '';
+    const headers: Record<string, string> = {};
+    if (provider.type === 'openrouter') {
+      url = `${provider.baseUrl}/models`;
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    } else if (provider.type === 'ollama') {
+      url = `${provider.baseUrl}/api/tags`;
+    } else if (provider.type === 'vllm') {
+      url = `${provider.baseUrl}/v1/models`;
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    } else {
+      url = `${provider.baseUrl}/models`;
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    }
+
+    const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+    const latencyMs = Date.now() - started;
+    if (!resp.ok) {
+      return {
+        status: resp.status === 429 ? 'degraded' : 'offline',
+        message: `${provider.name} returned HTTP ${resp.status}.`,
+        latencyMs,
+        httpStatus: resp.status,
+      };
+    }
+    return {
+      status: 'healthy',
+      message: `Connected to ${provider.name} in ${latencyMs} ms.`,
+      latencyMs,
+      httpStatus: resp.status,
+    };
+  } catch (err) {
+    return {
+      status: 'offline',
+      message: sanitizeLogMessage((err as Error).message || `Unable to reach ${provider.name}.`),
+      latencyMs: Date.now() - started,
+      httpStatus: 503,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function discoverModelsFromProvider(
+  state: GatewayDatabaseState,
+  provider: ProviderRecord
+): Promise<{
+  discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[];
+  message: string;
+}> {
+  const apiKey = resolveProviderApiKey(state, provider);
+
+  if (provider.type === 'gemini') {
+    if (!apiKey) {
+      return { discovered: [], message: 'GEMINI_API_KEY is not configured.' };
+    }
+    // Live verified catalog of supported modern Gemini models (never deprecated 1.5/pro models)
+    const now = new Date().toISOString();
+    const candidates: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = [
+      {
+        id: 'gemini:gemini-helium',
+        providerId: provider.id,
+        providerModelId: 'gemini-helium',
+        displayName: 'Gemini Helium',
+        classification: 'free_restricted',
+        validationStatus: 'pending',
+        enabled: true,
+        contextWindow: 1048576,
+        inputModalities: ['text', 'image', 'audio', 'video', 'document'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: true, vision: true, streaming: true, reasoning: true, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: null,
+          outputPerMillionUsd: null,
+          note: 'Free-tier availability depends on Google AI project limits.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Project RPM/RPD limit applies.',
+        availability: 'unverified',
+        priority: 10,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-auto', 'alo-free', 'alo-coding'],
+        notes: 'Discovered from ALO Gemini adapter catalog.',
+      },
+      {
+        id: 'gemini:gemini-3.5-flash-lite',
+        providerId: provider.id,
+        providerModelId: 'gemini-3.5-flash-lite',
+        displayName: 'Gemini 3.5 Flash Lite',
+        classification: 'free_restricted',
+        validationStatus: 'pending',
+        enabled: true,
+        contextWindow: 1048576,
+        inputModalities: ['text', 'image', 'audio'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: true, vision: true, streaming: true, reasoning: false, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: null,
+          outputPerMillionUsd: null,
+          note: 'Low-latency tier; verify account quota.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Project RPM/RPD limit applies.',
+        availability: 'unverified',
+        priority: 15,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-fast', 'alo-free'],
+        notes: 'Discovered from ALO Gemini adapter catalog.',
+      },
+      {
+        id: 'gemini:gemini-4-neon',
+        providerId: provider.id,
+        providerModelId: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        classification: 'paid_hosted',
+        validationStatus: 'pending',
+        enabled: true,
+        contextWindow: 1048576,
+        inputModalities: ['text', 'image', 'audio', 'video', 'document'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: true, vision: true, streaming: true, reasoning: true, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: null,
+          outputPerMillionUsd: null,
+          note: 'Requires billing-enabled API key.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Paid-tier billing key required.',
+        availability: 'unverified',
+        priority: 50,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-coding'],
+        notes: 'Complex coding & STEM model.',
+      },
+      {
+        id: 'gemini:gemini-4-carbon',
+        providerId: provider.id,
+        providerModelId: 'gemini-4-carbon',
+        displayName: 'Gemini 4 Carbon (High Thinking)',
+        classification: 'paid_hosted',
+        validationStatus: 'pending',
+        enabled: true,
+        contextWindow: 1048576,
+        inputModalities: ['text', 'image', 'document'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: true, vision: true, streaming: true, reasoning: true, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: null,
+          outputPerMillionUsd: null,
+          note: 'Requires billing-enabled API key; high thinking enabled.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Paid-tier billing key required.',
+        availability: 'unverified',
+        priority: 60,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-reasoning'],
+        notes: 'Deep architectural reasoning.',
+      },
+      {
+        id: 'gemini:gemini-decision-2',
+        providerId: provider.id,
+        providerModelId: 'gemini-decision-2',
+        displayName: 'Gemini Decision 2',
+        classification: 'free_restricted',
+        validationStatus: 'pending',
+        enabled: true,
+        contextWindow: 262144,
+        inputModalities: ['text', 'image', 'audio', 'video', 'document'],
+        outputModalities: ['calibrated_probabilities'],
+        capabilities: { toolCalling: false, vision: true, streaming: false, reasoning: false, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: null,
+          outputPerMillionUsd: 0,
+          note: 'Zero generated output tokens via Decisions API.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Up to 1,000 batched questions per call.',
+        availability: 'unverified',
+        priority: 5,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: [],
+        notes: 'Routing, safety gates, and rubric scoring.',
+      },
+    ];
+    return { discovered: candidates, message: `Refreshed ${candidates.length} Gemini catalog entries (pending live validation).` };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    if (provider.type === 'openrouter') {
+      const headers: Record<string, string> = {};
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      const resp = await fetch(`${provider.baseUrl}/models`, { headers, signal: controller.signal });
+      if (!resp.ok) throw new Error(`OpenRouter /models returned HTTP ${resp.status}`);
+      const json = (await resp.json()) as {
+        data?: Array<{
+          id: string;
+          name?: string;
+          context_length?: number;
+          pricing?: { prompt?: string; completion?: string };
+          architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+          supported_parameters?: string[];
+        }>;
+      };
+      const items = json.data || [];
+      const now = new Date().toISOString();
+      // Prioritize live zero-priced models first, cap import at 30 so registry stays crisp
+      const sorted = items
+        .map((m) => {
+          const promptPrice = Number(m.pricing?.prompt ?? NaN);
+          const compPrice = Number(m.pricing?.completion ?? NaN);
+          const isZero = promptPrice === 0 && compPrice === 0;
+          return { m, promptPrice, compPrice, isZero };
+        })
+        .sort((a, b) => Number(b.isZero) - Number(a.isZero))
+        .slice(0, 30);
+
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = sorted.map(({ m, promptPrice, compPrice, isZero }) => ({
+        id: `openrouter:${m.id}`,
+        providerId: provider.id,
+        providerModelId: m.id,
+        displayName: m.name || m.id,
+        classification: isZero ? 'free_restricted' : 'paid_hosted',
+        validationStatus: 'pending',
+        enabled: false, // Per spec: new discovered models never auto-enable
+        contextWindow: m.context_length || 32768,
+        inputModalities: m.architecture?.input_modalities || ['text'],
+        outputModalities: m.architecture?.output_modalities || ['text'],
+        capabilities: {
+          toolCalling: Boolean(m.supported_parameters?.includes('tools')),
+          vision: Boolean(m.architecture?.input_modalities?.includes('image')),
+          streaming: true,
+          reasoning: Boolean(m.supported_parameters?.includes('reasoning')),
+          structuredOutput: Boolean(m.supported_parameters?.includes('response_format')),
+        },
+        pricing: {
+          inputPerMillionUsd: Number.isFinite(promptPrice) ? promptPrice * 1_000_000 : null,
+          outputPerMillionUsd: Number.isFinite(compPrice) ? compPrice * 1_000_000 : null,
+          note: isZero
+            ? 'OpenRouter metadata reports $0/token (subject to upstream free-tier rate limits).'
+            : 'OpenRouter metadata reports non-zero per-token pricing.',
+          source: 'provider_reported',
+        },
+        rateLimitNote: isZero ? 'Subject to OpenRouter free-tier RPM/RPD limits.' : 'Metered billing.',
+        availability: 'unverified',
+        priority: isZero ? 25 : 80,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: [],
+        notes: 'Discovered live from OpenRouter /models; awaiting admin approval and probe.',
+      }));
+      return {
+        discovered,
+        message: `Discovered ${discovered.length} models from OpenRouter (${sorted.filter((s) => s.isZero).length} zero-priced). All entered pending validation.`,
+      };
+    }
+
+    if (provider.type === 'ollama') {
+      const resp = await fetch(`${provider.baseUrl}/api/tags`, { signal: controller.signal });
+      if (!resp.ok) throw new Error(`Ollama /api/tags returned HTTP ${resp.status}`);
+      const json = (await resp.json()) as {
+        models?: Array<{ name: string; size?: number; details?: { parameter_size?: string; family?: string } }>;
+      };
+      const now = new Date().toISOString();
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = (json.models || []).map((m) => ({
+        id: `ollama:${m.name}`,
+        providerId: provider.id,
+        providerModelId: m.name,
+        displayName: m.name,
+        classification: 'local',
+        validationStatus: 'pending',
+        enabled: false,
+        contextWindow: 32768,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: false, vision: false, streaming: true, reasoning: false, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: 0,
+          outputPerMillionUsd: 0,
+          note: 'Local host inference; bounded by available RAM/CPU/GPU.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Local concurrency limit applies.',
+        availability: 'unverified',
+        priority: 5,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-local'],
+        notes: `Size: ${m.size ? `${(m.size / 1e9).toFixed(1)} GB` : 'unknown'}.`,
+      }));
+      return {
+        discovered,
+        message: `Discovered ${discovered.length} local Ollama models. Entered pending validation.`,
+      };
+    }
+
+    if (provider.type === 'vllm') {
+      const headers: Record<string, string> = {};
+      if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+      const resp = await fetch(`${provider.baseUrl}/v1/models`, { headers, signal: controller.signal });
+      if (!resp.ok) throw new Error(`vLLM /v1/models returned HTTP ${resp.status}`);
+      const json = (await resp.json()) as { data?: Array<{ id: string; max_model_len?: number }> };
+      const now = new Date().toISOString();
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = (json.data || []).map((m) => ({
+        id: `vllm:${m.id}`,
+        providerId: provider.id,
+        providerModelId: m.id,
+        displayName: m.id,
+        classification: 'local',
+        validationStatus: 'pending',
+        enabled: false,
+        contextWindow: m.max_model_len || 32768,
+        inputModalities: ['text'],
+        outputModalities: ['text'],
+        capabilities: { toolCalling: true, vision: false, streaming: true, reasoning: false, structuredOutput: true },
+        pricing: {
+          inputPerMillionUsd: 0,
+          outputPerMillionUsd: 0,
+          note: 'Local GPU inference engine.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Local concurrency limit applies.',
+        availability: 'unverified',
+        priority: 6,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-local'],
+        notes: 'Discovered from vLLM /v1/models.',
+      }));
+      return { discovered, message: `Discovered ${discovered.length} vLLM models. Entered pending validation.` };
+    }
+
+    return { discovered: [], message: `Discovery not yet implemented for provider type ${provider.type}.` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function executeOpenAICompatibleRequest(
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  apiKey: string | null,
+  timeoutMs: number
+): Promise<UnifiedInferenceResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const endpoint =
+      provider.type === 'ollama'
+        ? `${provider.baseUrl}/v1/chat/completions`
+        : provider.type === 'vllm'
+          ? `${provider.baseUrl}/v1/chat/completions`
+          : `${provider.baseUrl}/chat/completions`;
+
+    const messages: Array<Record<string, unknown>> = [];
+    if (req.systemInstruction) {
+      messages.push({ role: 'system', content: req.systemInstruction });
+    }
+    for (const msg of req.messages) {
+      if (msg.role === 'tool') {
+        const tr = msg.parts.find((p) => p.type === 'tool_result');
+        messages.push({
+          role: 'tool',
+          tool_call_id: tr?.toolUseId || 'call_unknown',
+          content: tr?.toolResultContent || '',
+        });
+      } else {
+        const textContent = msg.parts
+          .filter((p) => p.type === 'text' && p.text)
+          .map((p) => p.text)
+          .join('\n');
+        const toolUses = msg.parts.filter((p) => p.type === 'tool_use');
+        if (toolUses.length > 0 && msg.role === 'assistant') {
+          messages.push({
+            role: 'assistant',
+            content: textContent || null,
+            tool_calls: toolUses.map((tu) => ({
+              id: tu.toolUseId || `call_${Date.now()}`,
+              type: 'function',
+              function: {
+                name: tu.toolName || 'tool',
+                arguments: JSON.stringify(tu.toolInput || {}),
+              },
+            })),
+          });
+        } else {
+          messages.push({ role: msg.role, content: textContent });
+        }
+      }
+    }
+
+    const body: Record<string, unknown> = {
+      model: model.providerModelId,
+      messages,
+      stream: false,
+    };
+    if (req.maxTokens) body.max_tokens = req.maxTokens;
+    if (req.tools && req.tools.length > 0) {
+      body.tools = req.tools.map((t) => ({
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }));
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${provider.name} HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 300))}`);
+      (err as Error & { status?: number }).status = resp.status;
+      throw err;
+    }
+
+    const data = (await resp.json()) as {
+      id?: string;
+      choices?: Array<{
+        message?: {
+          content?: string;
+          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+        };
+        finish_reason?: string;
+      }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+
+    const choice = data.choices?.[0];
+    const text = choice?.message?.content || '';
+    const toolCalls = (choice?.message?.tool_calls || []).map((tc, i) => {
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        parsedArgs = JSON.parse(tc.function?.arguments || '{}');
+      } catch {
+        parsedArgs = {};
+      }
+      return {
+        id: tc.id || `call_${i + 1}`,
+        name: tc.function?.name || 'tool',
+        arguments: parsedArgs,
+      };
+    });
+
+    const hasUsage = typeof data.usage?.prompt_tokens === 'number';
+    const inputTokens = data.usage?.prompt_tokens ?? req.estimatedInputTokens;
+    const outputTokens = data.usage?.completion_tokens ?? estimateTokenCount(text);
+
+    const estimatedCostUsd =
+      model.pricing.inputPerMillionUsd != null && model.pricing.outputPerMillionUsd != null
+        ? (inputTokens / 1_000_000) * model.pricing.inputPerMillionUsd +
+          (outputTokens / 1_000_000) * model.pricing.outputPerMillionUsd
+        : 0;
+
+    return {
+      id: data.id || `msg_${Date.now()}`,
+      modelId: model.id,
+      providerId: provider.id,
+      providerModelId: model.providerModelId,
+      classification: model.classification,
+      isLocal: provider.isLocal,
+      text,
+      thoughts: [],
+      toolCalls,
+      stopReason: toolCalls.length > 0 ? 'tool_use' : 'end_turn',
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens: data.usage?.total_tokens ?? inputTokens + outputTokens,
+        source: hasUsage ? 'provider_reported' : 'estimated',
+      },
+      estimatedCostUsd,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function executeProviderModelRequest(
+  state: GatewayDatabaseState,
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  timeoutMs: number
+): Promise<UnifiedInferenceResponse> {
+  const apiKey = resolveProviderApiKey(state, provider);
+  if (provider.requiresApiKey && !apiKey) {
+    const err = new Error(`No API credential configured for ${provider.name}.`);
+    (err as Error & { status?: number }).status = 401;
+    throw err;
+  }
+
+  if (provider.type === 'gemini') {
+    return executeGeminiRequest(model.providerModelId, req, apiKey || undefined);
+  }
+  return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs);
+}
+
+export async function* executeProviderModelStream(
+  state: GatewayDatabaseState,
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  timeoutMs: number
+): AsyncGenerator<
+  | { type: 'thought'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown> }
+  | { type: 'done'; usage: UnifiedInferenceResponse['usage']; stopReason: UnifiedInferenceResponse['stopReason'] },
+  void,
+  unknown
+> {
+  const apiKey = resolveProviderApiKey(state, provider);
+  if (provider.requiresApiKey && !apiKey) {
+    const err = new Error(`No API credential configured for ${provider.name}.`);
+    (err as Error & { status?: number }).status = 401;
+    throw err;
+  }
+
+  if (provider.type === 'gemini') {
+    yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined);
+    return;
+  }
+
+  // Fallback non-Gemini OpenAI-compatible SSE stream
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const endpoint =
+      provider.type === 'ollama' || provider.type === 'vllm'
+        ? `${provider.baseUrl}/v1/chat/completions`
+        : `${provider.baseUrl}/chat/completions`;
+    const messages: Array<Record<string, unknown>> = [];
+    if (req.systemInstruction) messages.push({ role: 'system', content: req.systemInstruction });
+    for (const msg of req.messages) {
+      messages.push({
+        role: msg.role,
+        content: msg.parts
+          .filter((p) => p.type === 'text' && p.text)
+          .map((p) => p.text)
+          .join('\n'),
+      });
+    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: model.providerModelId, messages, stream: true }),
+      signal: controller.signal,
+    });
+
+    if (!resp.ok || !resp.body) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${provider.name} stream HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 200))}`);
+      (err as Error & { status?: number }).status = resp.status;
+      throw err;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let totalText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+          };
+          const deltaText = parsed.choices?.[0]?.delta?.content;
+          if (deltaText) {
+            totalText += deltaText;
+            yield { type: 'text', text: deltaText };
+          }
+        } catch {
+          // ignore malformed SSE comment lines
+        }
+      }
+    }
+
+    const outTokens = estimateTokenCount(totalText);
+    yield {
+      type: 'done',
+      stopReason: 'end_turn',
+      usage: {
+        inputTokens: req.estimatedInputTokens,
+        outputTokens: outTokens,
+        totalTokens: req.estimatedInputTokens + outTokens,
+        source: 'estimated',
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

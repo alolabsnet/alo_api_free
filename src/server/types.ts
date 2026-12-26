@@ -1,0 +1,450 @@
+export type ProviderType = 'gemini' | 'openrouter' | 'ollama' | 'vllm' | 'anthropic' | 'openai';
+
+export type ModelClassification =
+  | 'free_hosted'
+  | 'free_restricted'
+  | 'local'
+  | 'paid_hosted'
+  | 'disabled'
+  | 'unverified';
+
+export type ModelValidationStatus = 'validated' | 'pending' | 'failed' | 'untested';
+
+export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+
+export type RouteAlias =
+  | 'alo-auto'
+  | 'alo-free'
+  | 'alo-coding'
+  | 'alo-free-coding'
+  | 'alo-local'
+  | 'alo-fast'
+  | 'alo-reasoning';
+
+export type DiagnosticCategory =
+  | 'none'
+  | 'alo_authentication'
+  | 'api_key_authorization'
+  | 'model_discovery'
+  | 'capability_filtering'
+  | 'provider_credentials'
+  | 'provider_quota'
+  | 'provider_availability'
+  | 'local_inference'
+  | 'request_translation'
+  | 'streaming'
+  | 'database'
+  | 'network_or_tls';
+
+export interface ProviderRecord {
+  id: string;
+  name: string;
+  type: ProviderType;
+  baseUrl: string;
+  enabled: boolean;
+  priority: number; // lower = higher priority
+  isLocal: boolean;
+  requiresApiKey: boolean;
+  hasEnvKey: boolean; // derived at runtime, never secret value
+  hasStoredCredential: boolean; // derived, never secret value
+  healthStatus: 'healthy' | 'degraded' | 'offline' | 'unconfigured' | 'unknown';
+  healthMessage: string;
+  lastHealthCheckAt: string | null;
+  quotaStatus: {
+    tier: string;
+    note: string;
+    remainingRequests: number | null;
+    resetAt: string | null;
+    source: 'provider_reported' | 'policy_note' | 'unavailable';
+  };
+  maxConcurrentRequests: number;
+  cooldownSeconds: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EncryptedCredentialRecord {
+  providerId: string;
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  keyFingerprint: string; // non-sensitive sha256 prefix for rotation audit
+  updatedAt: string;
+}
+
+export interface ModelCapabilities {
+  toolCalling: boolean;
+  vision: boolean;
+  streaming: boolean;
+  reasoning: boolean;
+  structuredOutput: boolean;
+}
+
+export interface ModelRecord {
+  id: string; // internal gateway id e.g. gemini:gemini-helium
+  providerId: string;
+  providerModelId: string;
+  displayName: string;
+  classification: ModelClassification;
+  validationStatus: ModelValidationStatus;
+  enabled: boolean;
+  contextWindow: number;
+  inputModalities: string[];
+  outputModalities: string[];
+  capabilities: ModelCapabilities;
+  pricing: {
+    inputPerMillionUsd: number | null;
+    outputPerMillionUsd: number | null;
+    note: string;
+    source: 'provider_reported' | 'policy_note' | 'unavailable';
+  };
+  rateLimitNote: string;
+  availability: 'available' | 'limited' | 'offline' | 'unverified' | 'disabled';
+  priority: number;
+  lastHealthCheckAt: string | null;
+  lastSuccessfulInferenceAt: string | null;
+  aliases: RouteAlias[];
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoutingPolicy {
+  mode: 'free_first' | 'local_first' | 'lowest_latency' | 'manual';
+  defaultAlias: RouteAlias;
+  allowPaidFallback: boolean;
+  enableLocalModels: boolean;
+  enableFreeModels: boolean;
+  enablePaidModels: boolean;
+  maxRetries: number;
+  requestTimeoutMs: number;
+  defaultCooldownSeconds: number;
+  priorityOrder: ('local' | 'free_hosted' | 'free_restricted' | 'paid_hosted')[];
+  aliasBindings: Record<RouteAlias, string[]>; // ordered list of model IDs
+  updatedAt: string;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  ownerLabel: string;
+  ownerEmail: string;
+  prefix: string; // non-sensitive display prefix e.g. sk-alo-ai-abcd...wxyz
+  keyHash: string; // SHA-256 hex
+  status: 'active' | 'revoked' | 'expired';
+  scopes: string[]; // e.g. ['inference', 'models:read', 'usage:read']
+  allowedModels: string[]; // empty = all enabled validated models permitted by policy
+  allowPaidModels: boolean;
+  rateLimitRpm: number;
+  dailyTokenLimit: number;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  totalRequests: number;
+  totalTokens: number;
+  createdAt: string;
+}
+
+export interface CircuitBreakerRecord {
+  providerId: string;
+  state: CircuitState;
+  failureCount: number;
+  failureThreshold: number;
+  lastFailureAt: string | null;
+  openedAt: string | null;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+}
+
+export interface RequestLogRecord {
+  id: string;
+  requestId: string;
+  timestamp: string;
+  protocol: 'anthropic' | 'openai' | 'decisions' | 'thinking' | 'probe';
+  keyId: string | null;
+  keyPrefix: string | null;
+  requestedModel: string;
+  resolvedAlias: string | null;
+  selectedProviderId: string | null;
+  selectedModelId: string | null;
+  selectedCredentialId?: string | null;
+  selectedCredentialLabel?: string | null;
+  routingDecision: string;
+  fallbackAttempts: {
+    providerId: string;
+    modelId: string;
+    reason: string;
+    status: number;
+  }[];
+  fallbackReason: string | null;
+  classification: ModelClassification | 'system';
+  isLocal: boolean;
+  streamed: boolean;
+  httpStatus: number;
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  tokenAccounting: 'provider_reported' | 'estimated' | 'unavailable';
+  estimatedCostUsd: number;
+  stopReason: string | null;
+  diagnosticCategory: DiagnosticCategory;
+  errorMessage: string | null;
+}
+
+export interface ModelValidationRun {
+  id: string;
+  modelId: string;
+  providerId: string;
+  status: 'passed' | 'failed';
+  checks: {
+    metadata: boolean;
+    pricingCheck: boolean;
+    inferenceProbe: boolean;
+    streamingCheck: boolean | null;
+    toolCheck: boolean | null;
+  };
+  latencyMs: number;
+  message: string;
+  executedAt: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: string;
+}
+
+export interface ReleaseGateRecord {
+  id: string;
+  gate: string;
+  title: string;
+  status: 'PASS' | 'FAIL' | 'BLOCKED' | 'NOT TESTED';
+  evidence: string;
+  updatedAt: string;
+}
+
+export interface AdminAuthRecord {
+  passwordHash: string;
+  salt: string;
+  claimedAt: string;
+}
+
+export type AuthCategory = 'oauth' | 'device_code' | 'api_key' | 'cli_import' | 'no_auth_local';
+
+export type CredentialOwnership = 'platform' | 'user' | 'organization';
+
+export type QuotaState =
+  | 'AVAILABLE'
+  | 'LOW_QUOTA'
+  | 'RATE_LIMITED'
+  | 'QUOTA_EXHAUSTED'
+  | 'TOKEN_EXPIRED'
+  | 'AUTH_REVOKED'
+  | 'PROVIDER_OFFLINE'
+  | 'UNKNOWN';
+
+export type RotationStrategy =
+  | 'quota_aware_priority'
+  | 'least_recently_used'
+  | 'lowest_utilization'
+  | 'weighted_round_robin'
+  | 'health_based'
+  | 'provider_affinity'
+  | 'cost_aware';
+
+export interface EncryptedBlob {
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  fingerprint: string;
+}
+
+export interface CredentialQuotaInfo {
+  state: QuotaState;
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+  dailyLimit: number | null;
+  monthlyLimit: number | null;
+  resetAt: string | null;
+  rateLimitWindowSec: number | null;
+  reservedTokens: number;
+  source: 'provider_confirmed' | 'estimated' | 'unavailable';
+  lastVerifiedAt: string | null;
+}
+
+export interface CredentialPoolEntry {
+  id: string;
+  providerId: string;
+  providerType: ProviderType;
+  label: string;
+  accountHint: string; // non-sensitive email/username/suffix
+  ownerId: string;
+  ownership: CredentialOwnership;
+  sharedAcrossAuthorizedUsers: boolean;
+  authMethod: AuthCategory;
+  // Encrypted secrets — strictly stripped before returning to browser!
+  encryptedAccessToken: EncryptedBlob | null;
+  encryptedRefreshToken: EncryptedBlob | null;
+  tokenEndpoint: string | null;
+  scopes: string[];
+  accessTokenExpiresAt: string | null;
+  hasRefreshToken: boolean;
+  enabled: boolean;
+  priority: number; // lower = higher priority
+  weight: number; // for weighted_round_robin
+  quota: CredentialQuotaInfo;
+  cooldownUntil: string | null;
+  lastUsedAt: string | null;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastError: string | null;
+  totalRequests: number;
+  totalErrors: number;
+  consecutiveFailures: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RotationDecisionTrace {
+  credentialId: string;
+  label: string;
+  providerId: string;
+  outcome: 'SELECTED' | 'SKIPPED' | 'FAILED';
+  reason: string;
+  quotaState: QuotaState;
+}
+
+export interface RotationEventRecord {
+  id: string;
+  timestamp: string;
+  requestId: string;
+  requestedModel: string;
+  strategy: RotationStrategy;
+  selectedCredentialId: string | null;
+  selectedProviderId: string | null;
+  trace: RotationDecisionTrace[];
+}
+
+export interface RotationSettings {
+  enabled: boolean;
+  strategy: RotationStrategy;
+  sameProviderRotation: boolean;
+  crossProviderFallback: boolean;
+  localFallback: boolean;
+  lowQuotaThresholdPct: number;
+  defaultCooldownSeconds: number;
+  updatedAt: string;
+}
+
+export type EcosystemCategory =
+  | 'free_apis'
+  | 'ai_agents'
+  | 'voice_audio'
+  | 'video_music'
+  | 'marketing_seo'
+  | 'email_messaging'
+  | 'mobile_ui_dev';
+
+export interface EcosystemResource {
+  id: string;
+  name: string;
+  url: string;
+  category: EcosystemCategory;
+  kind: 'repo' | 'site' | 'docs' | 'tool';
+  status: 'approved' | 'reference' | 'needs_review';
+  notes: string;
+  pinned: boolean;
+  addedAt: string;
+}
+
+export interface GatewayDatabaseState {
+  version: number;
+  providers: ProviderRecord[];
+  providerCredentials: EncryptedCredentialRecord[];
+  models: ModelRecord[];
+  routingPolicy: RoutingPolicy;
+  apiKeys: ApiKeyRecord[];
+  circuitBreakers: CircuitBreakerRecord[];
+  requestLogs: RequestLogRecord[];
+  validationRuns: ModelValidationRun[];
+  auditEvents: AuditEvent[];
+  releaseGates: ReleaseGateRecord[];
+  adminAuth: AdminAuthRecord | null;
+  // Section 32-34: Universal Credential Pool & Rotation
+  credentialPool: CredentialPoolEntry[];
+  rotationEvents: RotationEventRecord[];
+  rotationSettings: RotationSettings;
+  // Curated Ecosystem Resource Hub
+  ecosystemResources: EcosystemResource[];
+}
+
+// Unified internal inference request format
+export interface UnifiedToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface UnifiedMessagePart {
+  type: 'text' | 'image' | 'tool_use' | 'tool_result';
+  text?: string;
+  mimeType?: string;
+  data?: string; // base64
+  url?: string;
+  toolUseId?: string;
+  toolName?: string;
+  toolInput?: Record<string, unknown>;
+  toolResultContent?: string;
+  isError?: boolean;
+}
+
+export interface UnifiedMessage {
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  parts: UnifiedMessagePart[];
+}
+
+export interface UnifiedInferenceRequest {
+  protocol: 'anthropic' | 'openai';
+  requestedModel: string;
+  systemInstruction?: string;
+  messages: UnifiedMessage[];
+  tools?: UnifiedToolDefinition[];
+  stream: boolean;
+  maxTokens?: number;
+  structuredJson?: boolean;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  estimatedInputTokens: number;
+  requiredCapabilities: {
+    toolCalling: boolean;
+    vision: boolean;
+    streaming: boolean;
+    reasoning: boolean;
+    structuredOutput: boolean;
+  };
+}
+
+export interface UnifiedInferenceResponse {
+  id: string;
+  modelId: string;
+  providerId: string;
+  providerModelId: string;
+  classification: ModelClassification;
+  isLocal: boolean;
+  text: string;
+  thoughts: string[];
+  toolCalls: {
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+  }[];
+  stopReason: 'end_turn' | 'tool_use' | 'max_tokens' | 'stop_sequence' | 'error';
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    source: 'provider_reported' | 'estimated' | 'unavailable';
+  };
+  estimatedCostUsd: number;
+}

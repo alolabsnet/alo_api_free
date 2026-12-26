@@ -1,0 +1,214 @@
+import React, { useState, useEffect } from 'react';
+import { Copy, Check } from 'lucide-react';
+import { apiFetch } from '../api';
+
+interface DocsViewProps {
+  gatewayUrl: string;
+}
+
+const DOC_TABS = [
+  { id: 'guides', label: 'Client Guides' },
+  { id: 'audit', label: 'Phase 0 Audit' },
+  { id: 'refaudit', label: 'OSS Reference Audit' },
+  { id: 'oauth', label: 'OAuth Architecture' },
+  { id: 'pool', label: 'Credential Pool' },
+  { id: 'quota', label: 'Quota Engine' },
+  { id: 'rotation', label: 'Auto Rotation' },
+  { id: 'compliance', label: 'Compliance' },
+  { id: 'authtests', label: 'Auth Acceptance' },
+  { id: 'architecture', label: 'Architecture' },
+  { id: 'api', label: 'API Reference' },
+  { id: 'security', label: 'Security' },
+  { id: 'deployment', label: 'Deployment' },
+  { id: 'tests', label: 'Test Report' },
+  { id: 'readiness', label: 'Readiness' },
+  { id: 'runbook', label: 'Operations Runbook' },
+  { id: 'handover', label: 'Final Handover' },
+] as const;
+
+type DocTab = (typeof DOC_TABS)[number]['id'];
+
+function CodeSnippet({ title, code }: { title: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    await navigator.clipboard.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  }
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+        <span className="font-medium text-slate-800 dark:text-slate-200">{title}</span>
+        <button
+          type="button"
+          onClick={copy}
+          className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="p-4 text-xs font-mono text-slate-800 dark:text-slate-200 overflow-x-auto leading-relaxed">
+        {code}
+      </pre>
+    </div>
+  );
+}
+
+export function DocsView({ gatewayUrl }: DocsViewProps) {
+  const [active, setActive] = useState<DocTab>('guides');
+  const [docContent, setDocContent] = useState<string>('');
+  const [docError, setDocError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const cleanUrl = gatewayUrl.replace(/\/$/, '');
+
+  useEffect(() => {
+    if (active === 'guides') return;
+    setLoading(true);
+    setDocError(null);
+    apiFetch<{ content: string }>(`/api/docs/${active}`)
+      .then((res) => setDocContent(res.content))
+      .catch((err) => setDocError((err as Error).message))
+      .finally(() => setLoading(false));
+  }, [active]);
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-1 border-b border-slate-200 dark:border-slate-800 pb-5">
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          Documentation & Client Guides
+        </h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Verified integration snippets for Claude Code, Claude Desktop, OpenAI-compatible SDKs, plus full engineering reports.
+        </p>
+      </div>
+
+      <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+        {DOC_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActive(t.id)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              active === t.id
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {active === 'guides' ? (
+        <div className="space-y-5">
+          <CodeSnippet
+            title="Claude Code CLI (Bearer Authentication)"
+            code={`export ANTHROPIC_BASE_URL="${cleanUrl}"
+export ANTHROPIC_AUTH_TOKEN="YOUR_ALO_API_KEY"
+export ANTHROPIC_MODEL="alo-auto"
+
+claude`}
+          />
+          <CodeSnippet
+            title="Anthropic Messages API Test (x-api-key header)"
+            code={`curl -X POST "${cleanUrl}/v1/messages" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: YOUR_ALO_API_KEY" \\
+  -H "anthropic-version: 2023-06-01" \\
+  -d '{
+    "model": "alo-free",
+    "max_tokens": 512,
+    "messages": [{ "role": "user", "content": "Hello from ALO AI Gateway" }]
+  }'`}
+          />
+          <CodeSnippet
+            title="OpenAI-Compatible Client (cURL)"
+            code={`curl -X POST "${cleanUrl}/v1/chat/completions" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_ALO_API_KEY" \\
+  -d '{
+    "model": "alo-fast",
+    "stream": true,
+    "messages": [{ "role": "user", "content": "Summarize free-first routing." }]
+  }'`}
+          />
+          <CodeSnippet
+            title="OpenCode Custom Provider (opencode.json)"
+            code={`{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "alo-gateway": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "ALO AI Gateway",
+      "options": {
+        "baseURL": "${cleanUrl}/v1",
+        "apiKey": "{env:ALO_API_KEY}"
+      },
+      "models": {
+        "alo-auto": { "name": "ALO Auto (Free-First)" },
+        "alo-coding": { "name": "ALO Coding" },
+        "alo-free": { "name": "ALO Free Tier Only" }
+      }
+    }
+  }
+}`}
+          />
+          <CodeSnippet
+            title="OpenAI SDK (TypeScript / Node.js)"
+            code={`import OpenAI from 'openai';
+
+const client = new OpenAI({
+  baseURL: '${cleanUrl}/v1',
+  apiKey: process.env.ALO_API_KEY,
+});
+
+const res = await client.chat.completions.create({
+  model: 'alo-auto',
+  messages: [{ role: 'user', content: 'Review this routing policy.' }],
+});
+console.log(res.choices[0].message.content);`}
+          />
+          <CodeSnippet
+            title="OpenAI SDK (Python)"
+            code={`from openai import OpenAI
+import os
+
+client = OpenAI(
+    base_url="${cleanUrl}/v1",
+    api_key=os.environ["ALO_API_KEY"],
+)
+
+resp = client.chat.completions.create(
+    model="alo-coding",
+    messages=[{"role": "user", "content": "Write a TypeScript health check."}],
+)
+print(resp.choices[0].message.content)`}
+          />
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Client Compatibility Honesty Notes</h3>
+            <p>
+              <strong>Claude Desktop:</strong> Do not confuse MCP server entries inside <span className="font-mono">claude_desktop_config.json</span> with inference gateway endpoints. When configuring a compatible Anthropic gateway proxy, point the base URL to <span className="font-mono">{cleanUrl}</span>, supply your <span className="font-mono">sk-alo-ai-...</span> key via <span className="font-mono">Authorization: Bearer</span> or <span className="font-mono">x-api-key</span>, fetch models from <span className="font-mono">GET /v1/models</span>, and allow a 120s streaming timeout. Actual Claude Desktop binary verification remains <span className="font-medium text-amber-700 dark:text-amber-400">NOT TESTED</span> inside this Linux container.
+            </p>
+            <p>
+              <strong>Antigravity & Custom Agents:</strong> Any agent supporting custom OpenAI-compatible (<span className="font-mono">{cleanUrl}/v1/chat/completions</span>) or Anthropic-compatible (<span className="font-mono">{cleanUrl}/v1/messages</span>) base URLs can connect directly using a virtual <span className="font-mono">sk-alo-ai-...</span> key and route alias (<span className="font-mono">alo-auto</span>, <span className="font-mono">alo-free</span>, <span className="font-mono">alo-free-coding</span>, <span className="font-mono">alo-coding</span>, <span className="font-mono">alo-local</span>, <span className="font-mono">alo-fast</span>, <span className="font-mono">alo-reasoning</span>). Native closed-binary client verification is marked <span className="font-medium text-amber-700 dark:text-amber-400">NOT TESTED</span> until run on your workstation.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+          {loading ? (
+            <p className="text-xs text-slate-500">Loading document...</p>
+          ) : docError ? (
+            <p className="text-xs text-red-600 dark:text-red-400">{docError}</p>
+          ) : (
+            <pre className="text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed overflow-x-auto">
+              {docContent}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
