@@ -133,3 +133,31 @@ win on conflict):
 - Security & deployment: `ALO_AI_GATEWAY_SECURITY.md`, `ALO_AI_GATEWAY_DEPLOYMENT.md`, `ALO_AI_GATEWAY_OPERATIONS_RUNBOOK.md`, `ALO_AI_GATEWAY_PRODUCTION_READINESS.md`
 - Auth & credential systems: `ALO_AI_GATEWAY_OAUTH_ARCHITECTURE.md`, `ALO_AI_GATEWAY_CREDENTIAL_POOL.md`, `ALO_AI_GATEWAY_QUOTA_ENGINE.md`, `ALO_AI_GATEWAY_AUTOMATIC_ROTATION.md`, `ALO_AI_GATEWAY_AUTH_ACCEPTANCE_TESTS.md`
 - Audits & handover: `ALO_AI_GATEWAY_AUDIT.md`, `ALO_AI_GATEWAY_OPEN_SOURCE_REFERENCE_AUDIT.md`, `ALO_AI_GATEWAY_PROVIDER_REFERENCE_AUDIT.md`, `ALO_AI_GATEWAY_PROVIDER_COMPLIANCE.md`, `ALO_AI_GATEWAY_TEST_REPORT.md`, `ALO_AI_GATEWAY_FINAL_HANDOVER.md`
+
+## Platform & integrations
+
+Admin-only platform layer (dashboard: **Platform & Agents**):
+
+- **Organizations / workspaces / projects** — CRUD under `/admin/platform/*`.
+- **Quota ledger** — append-only signed token entries; inference consumption
+  is recorded automatically; admin grants/adjustments are auditable.
+- **Jobs** — durable in-state queue (`integration-healthcheck`,
+  `codeagent-verify`, `agentos-run`), drained on enqueue and at boot.
+- **Approvals + AgentOS** — tool-runner orchestration over a tool registry;
+  gated steps/tools require an explicit admin approval before executing.
+- **Code Agent** — path-contained workspaces with a fixed-argv command
+  allowlist (no shell) and independent `npm test` + lint verification
+  evidence. Optional `ALO_CODE_WORKSPACE_ROOT` overrides the workspace root.
+- **Integration registry** — Pocket TTS (Voice Studio), V2 (Video Factory),
+  PhotoCraft (Image Studio), FluidVoice (Desktop Dictation), Freefall
+  (Computer Agent), AFFiNE (Knowledge Workspace), SignuDoc (E-Sign).
+  Entries start `inspected`; status promotes to `integration_verified`
+  only after a live endpoint probe succeeds. Evidence and boundaries:
+  [`docs/integrations/inspections.md`](docs/integrations/inspections.md).
+
+Engineering records: [`docs/engineering/stage-0-baseline.md`](docs/engineering/stage-0-baseline.md) ·
+[`docs/architecture/system-overview.md`](docs/architecture/system-overview.md) ·
+[`docs/security/security-baseline.md`](docs/security/security-baseline.md) ·
+[`docs/verification/stage-7-report.md`](docs/verification/stage-7-report.md) ·
+[`docs/operations/release-readiness.md`](docs/operations/release-readiness.md) ·
+[`docs/engineering/final-report.md`](docs/engineering/final-report.md)
