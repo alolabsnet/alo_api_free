@@ -388,7 +388,7 @@ export async function discoverModelsFromProvider(
       const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const resp = await fetchWithTimeout(`${provider.baseUrl}/models`, {
+      const resp = await fetchWithTimeout(`${cleanBase}/models`, {
         headers,
         timeoutMs: 12000,
         allowPrivateHosts: provider.isLocal,
@@ -503,7 +503,7 @@ export async function discoverModelsFromProvider(
       const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const resp = await fetchWithTimeout(`${provider.baseUrl}/v1/models`, {
+      const resp = await fetchWithTimeout(cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`, {
         headers,
         timeoutMs: 12000,
         allowPrivateHosts: provider.isLocal,
@@ -550,9 +550,9 @@ export async function discoverModelsFromProvider(
       }
       const cleanBase = normalizeCleanBase(provider.baseUrl);
       const modelsUrl =
-        provider.type === 'anthropic' && !provider.baseUrl.endsWith('/v1')
-          ? `${provider.baseUrl}/v1/models`
-          : `${provider.baseUrl}/models`;
+        provider.type === 'anthropic' && !cleanBase.endsWith('/v1')
+          ? `${cleanBase}/v1/models`
+          : `${cleanBase}/models`;
       const resp = await fetchWithTimeout(modelsUrl, {
         headers,
         timeoutMs: 12000,
@@ -775,6 +775,243 @@ export async function executeOpenAICompatibleRequest(
   }
 }
 
+function buildAnthropicMessagesPayload(
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  stream: boolean
+): Record<string, unknown> {
+  const messages: Array<Record<string, unknown>> = [];
+  for (const msg of req.messages) {
+    if (msg.role === 'tool') {
+      const tr = msg.parts.find((p) => p.type === 'tool_result');
+      messages.push({
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: tr?.toolUseId || 'tool_unknown',
+            content: tr?.toolResultContent || '',
+          },
+        ],
+      });
+    } else if (msg.role === 'assistant') {
+      const content: Array<Record<string, unknown>> = [];
+      for (const p of msg.parts) {
+        if (p.type === 'text' && p.text) content.push({ type: 'text', text: p.text });
+        if (p.type === 'tool_use') {
+          content.push({
+            type: 'tool_use',
+            id: p.toolUseId || `toolu_${Date.now()}`,
+            name: p.toolName || 'tool',
+            input: p.toolInput || {},
+          });
+        }
+      }
+      if (content.length > 0) messages.push({ role: 'assistant', content });
+    } else {
+      const text = msg.parts
+        .filter((p) => p.type === 'text' && p.text)
+        .map((p) => p.text)
+        .join('\n');
+      messages.push({ role: 'user', content: text });
+    }
+  }
+  const body: Record<string, unknown> = {
+    model: model.providerModelId,
+    max_tokens: req.maxTokens || 2048,
+    messages,
+    stream,
+  };
+  if (req.systemInstruction) body.system = req.systemInstruction;
+  if (req.tools && req.tools.length > 0) {
+    body.tools = req.tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.inputSchema,
+    }));
+  }
+  return body;
+}
+
+export async function executeAnthropicRequest(
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  apiKey: string | null,
+  timeoutMs: number
+): Promise<UnifiedInferenceResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const cleanBase = normalizeCleanBase(provider.baseUrl);
+    const endpoint = cleanBase.endsWith('/v1') ? `${cleanBase}/messages` : `${cleanBase}/v1/messages`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    };
+    if (apiKey) headers['x-api-key'] = apiKey;
+
+    const resp = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(buildAnthropicMessagesPayload(model, req, false)),
+      signal: controller.signal,
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${provider.name} HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 300))}`);
+      (err as Error & { status?: number }).status = resp.status;
+      throw err;
+    }
+
+    const data = (await resp.json()) as {
+      id?: string;
+      content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
+      stop_reason?: string;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+
+    const text = (data.content || [])
+      .filter((c) => c.type === 'text' && c.text)
+      .map((c) => c.text)
+      .join('');
+    const toolCalls = (data.content || [])
+      .filter((c) => c.type === 'tool_use')
+      .map((c, idx) => ({
+        id: c.id || `toolu_${idx + 1}`,
+        name: c.name || 'tool',
+        arguments: c.input || {},
+      }));
+
+    const hasUsage = typeof data.usage?.input_tokens === 'number';
+    const inputTokens = data.usage?.input_tokens ?? req.estimatedInputTokens;
+    const outputTokens = data.usage?.output_tokens ?? estimateTokenCount(text);
+    const estimatedCostUsd =
+      model.pricing.inputPerMillionUsd != null && model.pricing.outputPerMillionUsd != null
+        ? (inputTokens / 1_000_000) * model.pricing.inputPerMillionUsd +
+          (outputTokens / 1_000_000) * model.pricing.outputPerMillionUsd
+        : 0;
+
+    return {
+      id: data.id || `msg_${Date.now()}`,
+      modelId: model.id,
+      providerId: provider.id,
+      providerModelId: model.providerModelId,
+      classification: model.classification,
+      isLocal: provider.isLocal,
+      text,
+      thoughts: [],
+      toolCalls,
+      stopReason: toolCalls.length > 0 ? 'tool_use' : data.stop_reason === 'max_tokens' ? 'max_tokens' : 'end_turn',
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens: inputTokens + outputTokens,
+        source: hasUsage ? 'provider_reported' : 'estimated',
+      },
+      estimatedCostUsd,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function* executeAnthropicStream(
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  apiKey: string | null,
+  timeoutMs: number
+): AsyncGenerator<
+  | { type: 'text'; text: string }
+  | { type: 'done'; usage: UnifiedInferenceResponse['usage']; stopReason: UnifiedInferenceResponse['stopReason'] },
+  void,
+  unknown
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const cleanBase = normalizeCleanBase(provider.baseUrl);
+    const endpoint = cleanBase.endsWith('/v1') ? `${cleanBase}/messages` : `${cleanBase}/v1/messages`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    };
+    if (apiKey) headers['x-api-key'] = apiKey;
+
+    const resp = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(buildAnthropicMessagesPayload(model, req, true)),
+      signal: controller.signal,
+    });
+
+    if (!resp.ok || !resp.body) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${provider.name} stream HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 200))}`);
+      (err as Error & { status?: number }).status = resp.status;
+      throw err;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let totalText = '';
+    let inputTokens = req.estimatedInputTokens;
+    let outputTokens: number | null = null;
+    let hasReportedUsage = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const ev = JSON.parse(payload) as {
+            type?: string;
+            message?: { usage?: { input_tokens?: number } };
+            delta?: { type?: string; text?: string };
+            usage?: { output_tokens?: number };
+          };
+          if (ev.type === 'message_start' && typeof ev.message?.usage?.input_tokens === 'number') {
+            inputTokens = ev.message.usage.input_tokens;
+            hasReportedUsage = true;
+          } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
+            totalText += ev.delta.text;
+            yield { type: 'text', text: ev.delta.text };
+          } else if (ev.type === 'message_delta' && typeof ev.usage?.output_tokens === 'number') {
+            outputTokens = ev.usage.output_tokens;
+            hasReportedUsage = true;
+          }
+        } catch {
+          // ignore non-JSON SSE keepalives
+        }
+      }
+    }
+
+    const finalOut = outputTokens ?? estimateTokenCount(totalText);
+    yield {
+      type: 'done',
+      stopReason: 'end_turn',
+      usage: {
+        inputTokens,
+        outputTokens: finalOut,
+        totalTokens: inputTokens + finalOut,
+        source: hasReportedUsage ? 'provider_reported' : 'estimated',
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function executeProviderModelRequest(
   state: GatewayDatabaseState,
   provider: ProviderRecord,
@@ -792,6 +1029,9 @@ export async function executeProviderModelRequest(
 
   if (provider.type === 'gemini') {
     return executeGeminiRequest(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
+  }
+  if (provider.type === 'anthropic') {
+    return executeAnthropicRequest(provider, model, req, apiKey, timeoutMs);
   }
   return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs, signal);
 }

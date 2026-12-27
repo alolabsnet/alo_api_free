@@ -32,6 +32,46 @@ depends on it.
 | `ALO_API_KEY` | **Not server configuration.** Appears only as a client-side placeholder in DocsView examples (end users export it in their own apps, e.g. Claude Code) | — | — | Client-held secret pattern |
 | `PATH` | Inherited process PATH; passed through to Code Agent command execution env | — (platform-provided) | OS default | — |
 
+## Dynamic provider env mapping (added with owner's mainline env-mapping work)
+
+Beyond the statically-read variables above, `resolveProviderApiKey`
+(`src/server/providers.ts`) and `syncEnvProviderFlags` (`src/server/store.ts`)
+resolve a provider's env credential by **hostname** via `HOST_ENV_KEY_MAP`.
+Precedence: explicitly stored per-provider credential first, then the
+host-matched env var. Because access is `process.env[mappedName]`, static
+extraction scans cannot see these names — this table is the contract:
+
+| Provider host | Env var |
+|---|---|
+| generativelanguage.googleapis.com | `GEMINI_API_KEY` |
+| openrouter.ai | `OPENROUTER_API_KEY` |
+| api.anthropic.com | `ANTHROPIC_API_KEY` |
+| api.openai.com | `OPENAI_API_KEY` |
+| api.groq.com | `GROQ_API_KEY` |
+| api.cerebras.ai | `CEREBRAS_API_KEY` |
+| models.inference.ai.azure.com | `GITHUB_MODELS_TOKEN` |
+| api.mistral.ai | `MISTRAL_API_KEY` |
+| api.cohere.ai | `COHERE_API_KEY` |
+| integrate.api.nvidia.com | `NVIDIA_API_KEY` |
+| router.huggingface.co | `HF_TOKEN` |
+| api.sambanova.ai | `SAMBANOVA_API_KEY` |
+| api.siliconflow.cn | `SILICONFLOW_API_KEY` |
+| llm.chutes.ai | `CHUTES_API_KEY` |
+| api.cloudflare.com | `CLOUDFLARE_API_TOKEN` |
+| api.together.xyz | `TOGETHER_API_KEY` |
+| api.fireworks.ai | `FIREWORKS_API_KEY` |
+| api.deepseek.com | `DEEPSEEK_API_KEY` |
+| api.x.ai | `XAI_API_KEY` |
+| api-inference.modelscope.cn | `MODELSCOPE_API_KEY` |
+| api.scaleway.ai | `SCW_SECRET_KEY` |
+| api.kilo.ai | `KILO_API_KEY` |
+| api.unorouter.com | `UNOROUTER_API_KEY` |
+| api.novita.ai | `NOVITA_API_KEY` |
+| api.tokenfactory.nebius.com | `NEBIUS_API_KEY` |
+
+All values are secrets (**S**). Providers whose host is not in the map use
+stored credentials only.
+
 Startup validation: production boot asserts the encryption key (fails fast);
 `/ready` reports provider configuration separately from liveness.
 Config schema validation also applies to persisted state (load-time
