@@ -228,6 +228,34 @@ paths:
         '401': { description: Unauthorized }
         '413': { description: Upload exceeds 25 MB }
         '503': { description: No eligible stt model registered, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/search:
+    post:
+      tags: [Capabilities]
+      summary: "Web search via a Tavily provider (kind search). Dedicated adapter; request fields are whitelisted; the gateway credential is never taken from the body."
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, maxLength: 400 }
+                model: { type: string, description: 'Optional exact model id of a search-kind model' }
+                search_depth: { type: string, enum: [basic, advanced, fast, ultra-fast] }
+                topic: { type: string, enum: [general, news, finance] }
+                time_range: { type: string, enum: [day, week, month, year, d, w, m, y] }
+                max_results: { type: integer, minimum: 0, maximum: 20 }
+                chunks_per_source: { type: integer, minimum: 1, maximum: 3 }
+                include_answer: { oneOf: [{ type: boolean }, { type: string, enum: [basic, advanced] }] }
+                include_domains: { type: array, maxItems: 20, items: { type: string } }
+                exclude_domains: { type: array, maxItems: 20, items: { type: string } }
+      responses:
+        '200': { description: Upstream Tavily search JSON (query, results, answer, response_time, usage) }
+        '400': { description: Invalid field, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible search model or credential, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
   /v1/usage:
     get:
       tags: [Inference]

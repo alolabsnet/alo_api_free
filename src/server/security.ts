@@ -295,6 +295,8 @@ export function isPrivateOrLoopbackIp(host: string): boolean {
 }
 
 const ALLOWED_EXTERNAL_PROVIDER_HOSTS: Record<string, string[]> = {
+  elevenlabs: ['api.elevenlabs.io'],
+  tavily: ['api.tavily.com'],
   gemini: ['generativelanguage.googleapis.com'],
   openrouter: ['openrouter.ai'],
   anthropic: ['api.anthropic.com'],

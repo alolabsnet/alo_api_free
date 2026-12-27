@@ -1,3 +1,35 @@
+# ALO AI — Continuation Status (2026-12-27)
+
+**The ALO AI Master Directive is NOT COMPLETE.** This section records the verified
+state of the continuation work; the body below describes the earlier baseline and
+is kept for history.
+
+## Changed in this continuation (branch `arena/fb922879-alo-api-free`)
+
+| Area | Change | Evidence | Status |
+|---|---|---|---|
+| GW-08 transcription | `POST /v1/audio/transcriptions` (multipart → `stt` model) | commit `15a59a2`; `tests/media.test.ts`, `tests/multipart.test.ts` | PARTIAL — mock-verified; live STT NOT TESTED |
+| PRV-ELEVENLABS | Dedicated adapter: TTS via `/v1/text-to-speech/{voice}`, `/v1/models` discovery (`can_do_text_to_speech`), health, host allowlist | `tests/specialty.test.ts` (17 tests in file) | PARTIAL — mock-verified; live NOT TESTED |
+| PRV-TAVILY | `POST /v1/search` (kind `search`) with field whitelist; client credentials never accepted from body; cancels upstream on client disconnect (mutation-checked) | `tests/specialty.test.ts` | PARTIAL — mock-verified; live NOT TESTED |
+| PRV-9ROUTER | Self-hosted OpenAI-compatible preset (`localhost:20128/v1`) | Upstream public docs reviewed | PARTIAL — endpoint template; live NOT TESTED |
+| OBS-ALERT | Rules (10 categories), dedupe, cooldown, resolve, audited history, webhook channel, admin API, interval evaluator | `tests/alerts.test.ts` (21 tests) | PARTIAL — gateway downtime is external-probe only; live webhook NOT TESTED |
+| Security | Failed admin sign-ins audited (no password stored); 429 rejections and state-write failures now recorded | SECURITY_FINDINGS F-23..F-25 | FIXED |
+
+Test suite: **145/145** (`npx tsx --test tests/*.test.ts`). Typecheck: `npx tsc --noEmit` clean.
+Production build: `npm run build` green.
+
+## Still open (not claimed complete)
+
+- Live provider verification for every provider (NOT TESTED: no owner-authorized credentials).
+- TST-FE: no DOM harness yet (F-18 OPEN).
+- Docker build and run: NOT TESTED (no daemon in the sandbox; F-19 OPEN).
+- Seven open-source integrations (Pocket TTS, V2, PhotoCraft, FluidVoice, Freefall, AFFiNE, SignuDoc): not reviewed in this continuation; AFFiNE and SignuDoc remain BLOCKED on owner decisions.
+- AgentOS and Coding Agent gaps listed in the feature matrix (AOS-*, COD-*).
+- Control Center panel for alerts: API only.
+- Ubuntu deployment procedure for api.alolabs.net: not written in this continuation; no deployment performed.
+
+---
+
 # ALO AI — Final Completion Report (Directive §24)
 
 Branch: `arena/90252f5d-alo-api-free` · Draft PR: #1 (`alolabsnet/alo_api_free`)

@@ -9,6 +9,7 @@ import type {
 import { decryptCredential, estimateTokenCount, sanitizeLogMessage } from './security.ts';
 import { executeGeminiRequest, executeGeminiStream, probeGeminiHealth } from './gemini.ts';
 import { fetchWithTimeout } from './httpClient.ts';
+import { elevenLabsDiscoverTtsModels, isSpecialtyProvider, specialtyBase } from './specialtyAdapters.ts';
 
 export interface NormalizedProviderError {
   status: number;
@@ -24,6 +25,8 @@ const HOST_ENV_KEY_MAP: Record<string, string> = {
   'api.anthropic.com': 'ANTHROPIC_API_KEY',
   'api.openai.com': 'OPENAI_API_KEY',
   'api.groq.com': 'GROQ_API_KEY',
+  'api.elevenlabs.io': 'ELEVENLABS_API_KEY',
+  'api.tavily.com': 'TAVILY_API_KEY',
   'api.cerebras.ai': 'CEREBRAS_API_KEY',
   'models.inference.ai.azure.com': 'GITHUB_MODELS_TOKEN',
   'api.mistral.ai': 'MISTRAL_API_KEY',
@@ -180,12 +183,26 @@ export async function checkProviderHealth(
     };
   }
 
+  if (provider.type === 'tavily') {
+    // Tavily exposes no free, side-effect-free health endpoint (every search
+    // consumes credits). Report honestly instead of spending credits to probe.
+    return {
+      status: 'unknown',
+      message: 'Tavily has no free health endpoint; the key is validated on the first search request.',
+      latencyMs: 0,
+      httpStatus: 0,
+    };
+  }
+
   const started = Date.now();
   try {
     let url = '';
     const headers: Record<string, string> = {};
     const cleanBase = normalizeCleanBase(provider.baseUrl);
-    if (provider.type === 'openrouter') {
+    if (provider.type === 'elevenlabs') {
+      url = `${specialtyBase(provider.baseUrl)}/v1/models`;
+      if (apiKey) headers['xi-api-key'] = apiKey;
+    } else if (provider.type === 'openrouter') {
       url = `${cleanBase}/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     } else if (provider.type === 'ollama') {
@@ -538,6 +555,44 @@ export async function discoverModelsFromProvider(
         notes: 'Discovered from vLLM /v1/models.',
       }));
       return { discovered, message: `Discovered ${discovered.length} vLLM models. Entered pending validation.` };
+    }
+
+    if (provider.type === 'elevenlabs') {
+      if (!apiKey) return { discovered: [], message: 'ELEVENLABS_API_KEY / stored credential is not configured.' };
+      const models = await elevenLabsDiscoverTtsModels(provider, apiKey);
+      const now = new Date().toISOString();
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = models.map((m) => ({
+        id: `elevenlabs:${m.providerModelId}`,
+        providerId: provider.id,
+        providerModelId: m.providerModelId,
+        displayName: m.displayName,
+        kind: 'tts',
+        classification: 'paid_hosted',
+        validationStatus: 'pending',
+        enabled: false,
+        contextWindow: m.maxInputChars ?? 5000,
+        inputModalities: ['text'],
+        outputModalities: ['audio'],
+        capabilities: { toolCalling: false, vision: false, streaming: false, reasoning: false, structuredOutput: false },
+        pricing: {
+          inputPerMillionUsd: 0,
+          outputPerMillionUsd: 0,
+          note: 'ElevenLabs bills per character by plan; no per-token price is modeled.',
+          source: 'policy_note',
+        },
+        rateLimitNote: 'Plan-based character and concurrency limits.',
+        availability: 'unverified',
+        priority: 7,
+        lastHealthCheckAt: now,
+        lastSuccessfulInferenceAt: null,
+        aliases: ['alo-audio'],
+        notes: 'Discovered from ElevenLabs GET /v1/models (can_do_text_to_speech). Entered pending validation.',
+      } as unknown as Omit<ModelRecord, 'createdAt' | 'updatedAt'>));
+      return { discovered, message: `Discovered ${discovered.length} ElevenLabs TTS models. Entered pending validation.` };
+    }
+
+    if (provider.type === 'tavily') {
+      return { discovered: [], message: 'Tavily has no model catalog. Register a model with kind "search" manually.' };
     }
 
     if (provider.type === 'openai' || provider.type === 'anthropic') {
@@ -1028,6 +1083,11 @@ export async function executeProviderModelRequest(
     throw err;
   }
 
+  if (isSpecialtyProvider(provider)) {
+    const err = new Error(`Provider ${provider.name} (${provider.type}) is a capability-only provider and cannot serve chat completions.`);
+    (err as Error & { status?: number }).status = 400;
+    throw err;
+  }
   if (provider.type === 'gemini') {
     return executeGeminiRequest(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
   }
@@ -1060,6 +1120,11 @@ export async function* executeProviderModelStream(
     throw err;
   }
 
+  if (isSpecialtyProvider(provider)) {
+    const err = new Error(`Provider ${provider.name} (${provider.type}) is a capability-only provider and cannot serve chat completions.`);
+    (err as Error & { status?: number }).status = 400;
+    throw err;
+  }
   if (provider.type === 'gemini') {
     yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
     return;

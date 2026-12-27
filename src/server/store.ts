@@ -14,6 +14,8 @@ import type {
   ModelValidationRun,
 } from './types.ts';
 import { seedIntegrations, seedTools } from './platform.ts';
+import { DEFAULT_ALERT_RULES, mergeAlertRules } from './alertRules.ts';
+import { recordSignal } from './signals.ts';
 
 /**
  * Data directory resolution (evaluated per load, not cached at import time,
@@ -445,6 +447,9 @@ function buildSeedState(): GatewayDatabaseState {
     circuitBreakers,
     requestLogs: [],
     validationRuns: [],
+    alertRules: DEFAULT_ALERT_RULES,
+    alertEvents: [],
+    alertLastEvaluatedAt: null,
     auditEvents: [
       {
         id: `aud_${crypto.randomUUID().slice(0, 8)}`,
@@ -545,6 +550,9 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   if (!Array.isArray(parsed.requestLogs)) parsed.requestLogs = [];
   if (!Array.isArray(parsed.validationRuns)) parsed.validationRuns = [];
   if (!Array.isArray(parsed.auditEvents)) parsed.auditEvents = [];
+  if (!Array.isArray(parsed.alertEvents)) parsed.alertEvents = [];
+  parsed.alertRules = mergeAlertRules(parsed.alertRules);
+  if (parsed.alertLastEvaluatedAt === undefined) parsed.alertLastEvaluatedAt = null;
   if (!Array.isArray(parsed.releaseGates)) parsed.releaseGates = [];
   if (!Array.isArray(parsed.organizations)) parsed.organizations = [];
   if (!Array.isArray(parsed.workspaces)) parsed.workspaces = [];
@@ -680,6 +688,16 @@ function syncEnvProviderFlags(state: GatewayDatabaseState): void {
 }
 
 export function saveState(state: GatewayDatabaseState): void {
+  try {
+    writeStateAtomically(state);
+  } catch (err) {
+    // Surface persistence failures to the alerting engine; the error still propagates.
+    recordSignal('storage_failure', 'state-file');
+    throw err;
+  }
+}
+
+function writeStateAtomically(state: GatewayDatabaseState): void {
   ensureDataDir();
   cachedState = state;
   const file = stateFilePath();

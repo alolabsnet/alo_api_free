@@ -36,6 +36,9 @@ program, commit-referenced) / ACCEPTED (documented residual) / OPEN.
 | F-20 | I | Admin session tokens held in browser memory only (never localStorage) | POSITIVE | Reduces token-theft persistence; session-lifetime XSS still possible in principle → CSP mitigates; logout invalidation test-verified |
 | F-21 | I | CSRF surface | POSITIVE/minimal | Auth is `Authorization: Bearer` header (not cookies); exact-match CORS; no cookie session to ride. Documented in THREAT_MODEL |
 | F-22 | L | Request logs capped at 1,000 / ledger 5,000 rows (in-state windows) | ACCEPTED | Bounds memory/CPU (anti-amplification); long-term retention needs external store (see F-15 triggers) |
+| F-23 | M | Failed admin sign-ins were neither audited nor counted; brute-force attempts were invisible to operators | FIXED (this change) | `login_failed` signal + `admin_login_failed` audit entry recording source IP only (password never stored); `security_incident` alert rule. Test: `alerts.test.ts` “failed admin sign-ins…” |
+| F-24 | M | Rate-limit (429) and daily-quota (429) rejections were returned but not recorded, so abuse and quota exhaustion were invisible | FIXED (this change) | Bounded `signals.ts` counters at both rejection sites; `rate_limit_abuse` and `quota_exhaustion` rules. Subjects are key record IDs, never key secrets |
+| F-25 | L | State-file write failures propagated with no operator signal | FIXED (this change) | `saveState` records `storage_failure` then rethrows (behavior unchanged); `storage_failure` critical rule. Test: “a failed evaluation save surfaces as a storage_failure signal” |
 
 No critical findings remain open. High findings F-01…F-05 are fixed with
 tests. This register is the input to `docs/security/REMEDIATION_REGISTER.md`.

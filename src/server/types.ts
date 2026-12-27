@@ -1,4 +1,4 @@
-export type ProviderType = 'gemini' | 'openrouter' | 'ollama' | 'vllm' | 'anthropic' | 'openai';
+export type ProviderType = 'gemini' | 'openrouter' | 'ollama' | 'vllm' | 'anthropic' | 'openai' | 'elevenlabs' | 'tavily';
 
 export type ModelClassification =
   | 'free_hosted'
@@ -416,7 +416,8 @@ export type ProviderCapabilityKind =
   | 'video-generation'
   | 'video-understanding'
   | 'computer-use'
-  | 'dictation';
+  | 'dictation'
+  | 'search';
 
 export type VerificationStatus =
   | 'not_implemented'
@@ -574,7 +575,54 @@ export interface AgentRunRecord {
   error: string | null;
 }
 
+export type AlertCategory =
+  | 'gateway_downtime'
+  | 'provider_failure'
+  | 'error_rate'
+  | 'latency'
+  | 'rate_limit_abuse'
+  | 'quota_exhaustion'
+  | 'agent_failure'
+  | 'job_failure'
+  | 'storage_failure'
+  | 'security_incident';
+
+export type AlertSeverity = 'info' | 'warning' | 'critical';
+
+export interface AlertRuleRecord {
+  enabled: boolean;
+  threshold: number;
+  windowMinutes: number;
+  severity: AlertSeverity;
+}
+
+export interface AlertDeliveryRecord {
+  channel: string;
+  ok: boolean;
+  at: string;
+  error: string | null;
+}
+
+export interface AlertEventRecord {
+  id: string;
+  category: AlertCategory;
+  severity: AlertSeverity;
+  fingerprint: string;
+  title: string;
+  detail: string;
+  status: 'firing' | 'resolved';
+  openedAt: string;
+  lastSeenAt: string;
+  lastNotifiedAt: string | null;
+  resolvedAt: string | null;
+  occurrences: number;
+  deliveries: AlertDeliveryRecord[];
+}
+
 export interface GatewayDatabaseState {
+  alertRules: Record<AlertCategory, AlertRuleRecord>;
+  alertEvents: AlertEventRecord[];
+  alertLastEvaluatedAt: string | null;
   organizations: OrganizationRecord[];
   workspaces: WorkspaceRecord[];
   projects: ProjectRecord[];

@@ -32,6 +32,14 @@ import { appendRequestLog, loadState, saveState } from './store.ts';
 import { fetchWithTimeout } from './httpClient.ts';
 import { resolveProviderApiKey } from './providers.ts';
 import { buildMultipart, parseMultipart, readRawBodyCapped, type MultipartPart } from './multipart.ts';
+import {
+  SpecialtyUpstreamError,
+  SpecialtyValidationError,
+  buildTavilySearchBody,
+  elevenLabsSynthesize,
+  tavilySearch,
+  validateElevenLabsSpeechInput,
+} from './specialtyAdapters.ts';
 
 const MAX_TRANSCRIPTION_UPLOAD_BYTES = 25_000_000;
 
@@ -78,6 +86,11 @@ function resolveCapabilityModel(
     // Gemini/Anthropic SDK adapters speak chat-shaped APIs; the generic
     // OpenAI-compatible pass-through below only applies to compatible provider types.
     if (provider.type === 'gemini' || provider.type === 'anthropic') continue;
+    // Specialty adapters (ElevenLabs, Tavily) are reachable only through their
+    // dedicated paths; a generic pass-through must never send them a request.
+    if (provider.type === 'elevenlabs' && model.kind !== 'tts') continue;
+    if (provider.type === 'tavily' && model.kind !== 'search') continue;
+    if (model.kind === 'search' && provider.type !== 'tavily') continue;
     if (apiKey.allowedModels.length > 0
       && !apiKey.allowedModels.includes(model.id)
       && !apiKey.allowedModels.includes(model.providerModelId)) {
@@ -162,6 +175,117 @@ interface CapabilitySpec {
 const MAX_JSON_RESPONSE_CHARS = 5_000_000;
 const MAX_AUDIO_RESPONSE_BYTES = 25_000_000;
 
+
+interface SpecialtyServeContext {
+  res: Response;
+  keyRecord: ApiKeyRecord;
+  state: GatewayDatabaseState;
+  resolved: ResolvedCapabilityModel;
+  body: Record<string, unknown>;
+  started: number;
+  requestedRaw: string | null;
+  isMediaAlias: boolean;
+}
+
+/** Cancel the upstream call when the client disconnects before the response finishes. */
+function cancelOnClientClose(res: Response): AbortController {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller;
+}
+
+function specialtyStatus(err: unknown): { status: number; message: string } {
+  if (err instanceof SpecialtyValidationError) return { status: 400, message: err.message };
+  if (err instanceof SpecialtyUpstreamError) {
+    const upstream = err.status >= 400 && err.status < 500 ? err.status : 502;
+    return { status: upstream, message: err.message.slice(0, 300) };
+  }
+  if (err instanceof Error && err.name === 'AbortError') return { status: 499, message: 'Client disconnected.' };
+  return { status: 502, message: `Upstream request failed: ${(err instanceof Error ? err.message : 'unknown').slice(0, 200)}` };
+}
+
+async function serveElevenLabsSpeech(ctx: SpecialtyServeContext): Promise<void> {
+  const { res, keyRecord, state, resolved, body, started, requestedRaw, isMediaAlias } = ctx;
+  const log = (httpStatus: number) => logCapabilityRequest(state, {
+    apiKey: keyRecord, requestedModel: requestedRaw,
+    resolvedAlias: isMediaAlias ? requestedRaw : null,
+    resolved, httpStatus, latencyMs: Date.now() - started,
+  });
+  const apiKey = resolveProviderApiKey(state, resolved.provider);
+  if (!apiKey) {
+    log(503);
+    sendOpenAiError(res, 503, `No credential configured for ${resolved.provider.name}.`, 'service_unavailable');
+    return;
+  }
+  try {
+    const input = validateElevenLabsSpeechInput({
+      text: body.input,
+      voiceId: body.voice,
+      modelId: resolved.model.providerModelId,
+      outputFormat: body.response_format === 'mp3' ? 'mp3_44100_128' : body.response_format,
+    });
+    const controller = cancelOnClientClose(res);
+    const result = await elevenLabsSynthesize(resolved.provider, apiKey, input, { signal: controller.signal, timeoutMs: 60_000 });
+    log(200);
+    res.setHeader('Content-Type', result.contentType);
+    res.status(200).send(result.audio);
+  } catch (err) {
+    const mapped = specialtyStatus(err);
+    log(mapped.status);
+    if (!res.headersSent) sendOpenAiError(res, mapped.status, mapped.message, 'upstream_error');
+  }
+}
+
+export function registerSearchRoute(app: Express, authenticateApiKey: AuthenticateApiKey): void {
+  // POST /v1/search — Tavily-backed web search. Capability kind 'search'.
+  // Request fields are whitelisted by buildTavilySearchBody; the gateway
+  // credential is never taken from the request body.
+  app.post('/v1/search', asyncHandler(async (req, res) => {
+    const keyRecord = authenticateApiKey(req, res);
+    if (!keyRecord) return;
+    const started = Date.now();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const requestedRaw = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : null;
+    const state = loadState();
+    const resolved = resolveCapabilityModel(state, ['search'], requestedRaw, keyRecord);
+    if (!resolved) {
+      logCapabilityRequest(state, {
+        apiKey: keyRecord, requestedModel: requestedRaw, resolvedAlias: null,
+        resolved: null, httpStatus: 503, latencyMs: Date.now() - started,
+      });
+      sendOpenAiError(
+        res, 503,
+        'No search model is currently registered and eligible. Register an enabled model with capability kind search on a Tavily provider (allowed for this API key and routing policy).',
+        'service_unavailable',
+      );
+      return;
+    }
+    const log = (httpStatus: number) => logCapabilityRequest(state, {
+      apiKey: keyRecord, requestedModel: requestedRaw, resolvedAlias: null,
+      resolved, httpStatus, latencyMs: Date.now() - started,
+    });
+    const apiKey = resolveProviderApiKey(state, resolved.provider);
+    if (!apiKey) {
+      log(503);
+      sendOpenAiError(res, 503, `No credential configured for ${resolved.provider.name}.`, 'service_unavailable');
+      return;
+    }
+    try {
+      const searchBody = buildTavilySearchBody(body);
+      const controller = cancelOnClientClose(res);
+      const result = await tavilySearch(resolved.provider, apiKey, searchBody, { signal: controller.signal, timeoutMs: 30_000 });
+      log(200);
+      res.status(200).json(result);
+    } catch (err) {
+      const mapped = specialtyStatus(err);
+      log(mapped.status);
+      if (!res.headersSent) sendOpenAiError(res, mapped.status, mapped.message, 'upstream_error');
+    }
+  }));
+}
+
 export function registerMediaRoutes(app: Express, authenticateApiKey: AuthenticateApiKey): void {
   const makeHandler = (spec: CapabilitySpec) => asyncHandler(async (req, res) => {
     const keyRecord = authenticateApiKey(req, res);
@@ -188,6 +312,13 @@ export function registerMediaRoutes(app: Express, authenticateApiKey: Authentica
         `(allowed for this API key and routing policy) to use this endpoint.`,
         'service_unavailable',
       );
+      return;
+    }
+
+    if (resolved.provider.type === 'elevenlabs') {
+      await serveElevenLabsSpeech({
+        res, keyRecord, state, resolved, body, started, requestedRaw, isMediaAlias,
+      });
       return;
     }
 
@@ -275,6 +406,8 @@ export function registerMediaRoutes(app: Express, authenticateApiKey: Authentica
     }
     res.status(upstreamResponse.status).json(parsed);
   });
+
+  registerSearchRoute(app, authenticateApiKey);
 
   app.post('/v1/embeddings', makeHandler({
     label: 'embeddings',
