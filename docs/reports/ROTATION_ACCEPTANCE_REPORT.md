@@ -305,3 +305,91 @@ mock-verified scope**; security **PASSED with one accepted residual (CSRF
 token/Origin allowlist)**; reliability **PASSED within single-instance scope**;
 live providers, staging, browser E2E and cluster deployment remain **NOT
 TESTED/BLOCKED**. ALO AI is **not** complete.
+
+---
+
+## 11. Follow-up pass — cross-process reliability, CSRF and DOM harness (2026-12-27)
+
+This pass closed three gaps that section 10 listed as open. It does **not**
+change the accepted rotation behaviour, does not enable the loop flag (still
+default OFF) and makes no new live-provider claims.
+
+### 11.1 Gap A — cross-process guard/state correctness (was F-15/OPS-MULTI)
+
+- `src/core/storage/fileLock.ts` (new): advisory lock files with pid/host/expiry
+  metadata, atomic `wx` creation, TTL-based takeover of dead owners, explicit
+  lease helper (`tryAcquireLease`) and `FileLockTimeoutError`. Emergency bypass
+  only via `ALO_FILE_LOCK_DISABLED=1` (logged); lock dir override
+  `ALO_FILE_LOCK_DIR`.
+- `src/core/gateway/durableGuards.ts` (new): file-backed token reservations and
+  RPM windows, used through `accountGuardShared.ts`. The engine now **awaits**
+  shared reserve/consume/release calls; store peeks use the shared backend; store
+  transactions take the `gateway-store` lock; scheduled ticks are fenced by the
+  `rotation-loop-tick` lease (`ttl = max(15 s, intervalMs)`), counting
+  `skippedDuplicateTicks` and logging `rotation.tick_skipped_duplicate`.
+- Evidence, independent OS processes (not threads, not mocks):
+  `tests/integration/multiProcess.test.ts` — 6/6. Exactly 7 of 15 requested
+  100-token reservations are admitted against a 700-token quota spread over 3
+  processes; a crashed holder's reservation is counted and reclaimed after its
+  TTL; 30 concurrent events from 3 processes all persist; 30 simultaneous usage
+  increments total exactly 90 tokens; a store transaction completes after the
+  dead lock owner's lease expires (≥ 1 s wait); exactly one of two processes wins
+  the tick lease.
+- Unit coverage: `fileLock.test.ts` 7/7, `durableGuards.test.ts` 11/11,
+  `rotationSchedulerLease.test.ts` 3/3.
+
+**Honest scope:** this makes the guard/quota/scheduler paths safe for multiple
+processes **sharing one data directory on one host** (flock-free advisory files;
+network filesystems are not claimed). It does not make the HTTP tier
+horizontally scalable: the JSON gateway store still has a single writer per data
+directory and there is no shared DB/Redis (DB-PG remains a documented decision).
+Run one replica per data directory unless the store is moved to a shared
+database. See `docs/operations/SCALABILITY.md`.
+
+### 11.2 Gap B — CSRF protection completed (was SEC-CSRF residual)
+
+- Session token payload is now `{exp, csrf}` HMAC-signed; `POST /api/session`
+  returns `csrfToken` and sets a readable `SameSite=Strict` `alo_csrf` cookie plus
+  the HttpOnly session cookie. `DELETE /api/session` clears both.
+- Cookie-authenticated mutations (POST/PUT/PATCH/DELETE) require **both** a
+  same-origin `Origin`/`Referer` (host match, or `ALO_ALLOWED_ADMIN_ORIGINS`
+  allowlist) **and** `x-alo-csrf` matching the signed session. Header credentials
+  (`x-alo-admin-token`/`Authorization`) bypass CSRF checks by construction.
+- The console installs a fetch wrapper (`src/lib/csrf.ts`, booted from
+  `src/main.tsx`) that adds `x-alo-csrf` to same-origin mutations only; tokens are
+  never sent cross-origin, and safe methods are untouched.
+- Evidence — rejection **and** authorized-success tests:
+  `tests/unit/adminCsrf.test.ts` 8/8 (missing/forged token, cross-origin and
+  malformed origins, safe methods exempt, header bypass, unregistered
+  validators fail closed) and `tests/integration/csrf.test.ts` 7/7 against the
+  production bundle (per-session token binding, same-origin success, foreign
+  token rejection, admin-header bypass, cookie GET unaffected).
+  `tests/unit/csrfFetch.dom.test.ts` 2/2 covers the browser wrapper.
+
+### 11.3 Gap C — maintained DOM harness (was F-18/browser E2E)
+
+- `tests/helpers/dom.ts` (new) provides jsdom globals, `act()`-based render,
+  click/type helpers and a recording fetch mock. It is a **DOM harness**, not a
+  real browser: no layout engine, no browser binary, no network.
+- `tests/unit/rotationControl.dom.test.ts` 7/7: loading state, server-derived
+  values (interval, RPM, quota, reservations, skipped ticks), sweep button body
+  `{includeNeedsReauth}` toggling, start/stop state transitions, 401/403
+  surfacing, refresh re-reads status/history/report.
+- `tests/unit/gatewayHub.dom.test.ts` 2/2: all **15** admin sections render and
+  Rotation Control opens the live panel (status + agent report fetched).
+- Real-browser E2E (Playwright/Chromium) remains **NOT TESTED**.
+
+### 11.4 Gate roll-up for this pass
+
+| Check | Result |
+| --- | --- |
+| `npm run lint` (both tsconfigs) | PASS |
+| `npm run check:architecture` | PASS (67 files, 0 violations) |
+| `npm run build` | PASS |
+| `npm run test:unit` | 380 tests — 376 pass, 0 fail, 4 pre-existing design-system TODOs |
+| `npm run test:integration` | 108/108 PASS |
+| `npm run check:coverage` | PASS (rotationLoop 91.1%, auth.ts 78.3%, all gated modules ≥ threshold) |
+| Existing cookie-auth POST tests | updated to send `x-alo-csrf` (`rotationApi.test.ts`) |
+
+Not claimed: live provider calls, staging, production deploy, merged PR,
+real-browser E2E, cluster-wide HTTP scaling. ALO AI is still **not complete**.

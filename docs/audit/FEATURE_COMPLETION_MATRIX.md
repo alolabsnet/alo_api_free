@@ -331,3 +331,21 @@ Gate impact (honest): rotation surface PASSED for the mock-verified implemented
 scope; security PASSED with SEC-CSRF as an accepted residual; reliability PASSED
 within single-instance scope; live providers, staging, browser E2E and cluster
 deployment remain NOT TESTED/BLOCKED. The program is **not** complete.
+
+## Addendum — reliability, CSRF, DOM harness (2026-12-27, same feature branch)
+
+Follow-up to the rotation program; code is committed on branch
+`arena/4a75b131-alo-api-free`. Evidence: `docs/reports/ROTATION_ACCEPTANCE_REPORT.md` §11,
+`docs/operations/SCALABILITY.md`.
+
+| ID | Item | Previous | Now | Evidence |
+|---|---|---|---|---|
+| OPS-MULTI | Multi-process safety of guards/quota/scheduler | PARTIAL (single process) | **PARTIAL — cross-process correct on one host/data dir** | `tests/integration/multiProcess.test.ts` 6/6 with independent OS processes; file locks + durable guards + tick lease. HTTP tier still one writer per store. |
+| SEC-CSRF | CSRF on admin mutations | PARTIAL (SameSite only) | **IMPLEMENTED** | double-submit session-bound token + Origin/Referer policy; rejection and success tests: `adminCsrf.test.ts` 8, `csrf.test.ts` 7, `csrfFetch.dom.test.ts` 2 |
+| ROT-UI | Control Center rotation panel | IMPLEMENTED (markup-verified) | **IMPLEMENTED (DOM-verified)** | `rotationControl.dom.test.ts` 7/7 (jsdom): actions, state, error surfacing |
+| NAV-15 | All 15 admin sections reachable | UNVERIFIED | **DOM-VERIFIED** | `gatewayHub.dom.test.ts` 2/2 |
+| TST-ROT | Test evidence | 338 unit / 95 integration | **380 unit (376 pass, 4 todo) / 108 integration / coverage gate green** | §11.4 |
+| E2E-BROWSER | Real-browser E2E (Playwright/Chromium) | NOT TESTED | **NOT TESTED** | DOM harness is jsdom; no browser binary or CI browser run |
+
+Residuals: shared-DB HTTP scaling, monthly/per-route quota caps,
+same-provider retry, live provider/staging verification, real-browser E2E.

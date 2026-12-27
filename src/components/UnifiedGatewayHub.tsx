@@ -1,19 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  Check,
   CheckCircle2,
   Cloud,
   Code2,
-  Copy,
   Database,
   Download,
   FileText,
   Gauge,
-  Globe,
   HeartPulse,
   Key,
   Layers,
@@ -25,11 +21,9 @@ import {
   RotateCcw,
   Route,
   Search,
-  Server,
   Shield,
   Sliders,
   Sparkles,
-  Terminal,
   Trash2,
   Users,
   Zap
@@ -43,8 +37,7 @@ import {
   CustomProvider,
   GatewayStateSnapshot,
   ProviderAccount,
-  ProviderCapability,
-  SmartCombo
+  ProviderCapability
 } from "../types";
 import { ECOSYSTEM_GATEWAYS, EcosystemCategory, EcosystemGatewayItem } from "../data/gatewayEcosystem";
 import { copyTextToClipboard } from "../core/utils/clipboard";
@@ -148,7 +141,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   const [acctSecret, setAcctSecret] = useState("");
   const [acctBaseUrl, setAcctBaseUrl] = useState("");
   const [acctPriority, setAcctPriority] = useState(1);
-  const [acctWeight, setAcctWeight] = useState(100);
+  const [acctWeight] = useState(100);
   const [acctQuota, setAcctQuota] = useState(1500000);
   const [acctExpiresAt, setAcctExpiresAt] = useState("");
 
@@ -217,12 +210,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   const [auditView, setAuditView] = useState<"admin" | "requests">("admin");
 
   // Proxy Form & Ecosystem
-  const [proxyName, setProxyName] = useState("");
-  const [proxyUrl, setProxyUrl] = useState("");
-  const [proxyProtocol, setProxyProtocol] = useState<"gateway_sidecar" | "http" | "https" | "socks5">(
-    "gateway_sidecar"
-  );
-  const [ecoCategory, setEcoCategory] = useState<"All" | EcosystemCategory>("All");
+  const [ecoCategory] = useState<"All" | EcosystemCategory>("All");
   const [ecoSearch, setEcoSearch] = useState("");
 
   const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";

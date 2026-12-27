@@ -115,6 +115,7 @@ describe("rotation loop control plane", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ adminToken: server.adminToken })
     });
+    const exchangeBody = await exchange.json();
     const cookie = (exchange.headers.get("set-cookie") || "").split(";")[0];
     assert.ok(cookie.includes("alo_admin_session="));
 
@@ -127,7 +128,7 @@ describe("rotation loop control plane", () => {
 
     const tick = await fetch(url("/api/gateway/rotation/tick"), {
       method: "POST",
-      headers: { cookie, "content-type": "application/json" },
+      headers: { cookie, "x-alo-csrf": exchangeBody.csrfToken, "content-type": "application/json" },
       body: JSON.stringify({ includeNeedsReauth: false })
     });
     assert.equal(tick.status, 200, "the console can trigger a sweep with its session");

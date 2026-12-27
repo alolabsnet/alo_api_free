@@ -68,6 +68,8 @@ interface LoopStatus {
   nextTickAt?: string;
   tickCount: number;
   failureCount: number;
+  /** Scheduled ticks skipped because another process held the lease. */
+  skippedDuplicateTicks?: number;
   inFlight: boolean;
   lastError?: string;
   lastTick?: TickRecord;
@@ -520,7 +522,11 @@ export default function RotationControlCenter({
             }
             hint={status?.lastTickAt ? `last ${fmtTime(status.lastTickAt)}` : "no tick yet"}
           />
-          <Stat label="Sweeps" value={status?.tickCount ?? 0} hint={`${status?.failureCount ?? 0} failed`} />
+          <Stat
+            label="Sweeps"
+            value={status?.tickCount ?? 0}
+            hint={`${status?.failureCount ?? 0} failed · ${status?.skippedDuplicateTicks ?? 0} skipped`}
+          />
           <Stat
             label="Default strategy"
             value={<span className="text-xs">{String(defaultStrategy).replace(/_/g, " ")}</span>}
