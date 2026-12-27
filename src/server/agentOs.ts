@@ -16,6 +16,7 @@ import type { AllowlistedCommand } from './codeAgent.ts';
 import { healthCheckIntegration, isApprovalTransitionValid } from './platform.ts';
 
 const MAX_STEPS = 20;
+const DEFAULT_MAX_RUNTIME_MS = 600_000;
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().slice(0, 10)}`;
@@ -30,6 +31,7 @@ export interface CreateRunInput {
   task: string;
   steps: { tool: string; args: Record<string, unknown> }[];
   actor: string;
+  maxRuntimeMs?: number;
 }
 
 export function createAgentRun(
@@ -74,6 +76,9 @@ export function createAgentRun(
     actor: input.actor,
     createdAt: now,
     updatedAt: now,
+    cancelRequested: false,
+    maxRuntimeMs: input.maxRuntimeMs ?? agent?.maxRuntimeMs ?? DEFAULT_MAX_RUNTIME_MS,
+    error: null,
   };
 
   if (gated) {
@@ -108,7 +113,7 @@ function requireStringArg(args: Record<string, unknown>, key: string): string {
   return value;
 }
 
-async function executeStep(state: GatewayDatabaseState, step: AgentRunStepRecord): Promise<Record<string, unknown>> {
+async function executeStep(state: GatewayDatabaseState, run: AgentRunRecord, step: AgentRunStepRecord): Promise<Record<string, unknown>> {
   switch (step.tool) {
     case 'workspace.write': {
       const workspaceId = requireStringArg(step.args, 'workspaceId');
@@ -163,6 +168,32 @@ async function executeStep(state: GatewayDatabaseState, step: AgentRunStepRecord
       }
       return { status: probe.status, detail: probe.detail, httpStatus: probe.httpStatus };
     }
+    case 'agentos.delegate': {
+      // Agent-to-agent delegation: create and (when not approval-gated)
+      // execute a child run inline, bounded in depth and audited.
+      const rawDepth = typeof step.args.depth === 'number' ? step.args.depth : 0;
+      if (rawDepth > 2) throw new Error('Delegation depth exceeds the maximum of 2.');
+      const childStepsRaw = step.args.steps;
+      if (!Array.isArray(childStepsRaw)) throw new Error('agentos.delegate requires a steps array.');
+      const childSteps = (childStepsRaw as { tool: string; args?: Record<string, unknown> }[]).map((s) => ({
+        tool: s.tool,
+        args: s.tool === 'agentos.delegate'
+          ? { ...(s.args || {}), depth: ((s.args?.depth as number) || 0) + 1 }
+          : (s.args || {}),
+      }));
+      const child = createAgentRun(state, {
+        agentId: typeof step.args.agentId === 'string' ? step.args.agentId : null,
+        task: requireStringArg(step.args, 'task'),
+        steps: childSteps,
+        actor: run.actor,
+        maxRuntimeMs: run.maxRuntimeMs,
+      });
+      if (child.approvalRequired) {
+        return { childRunId: child.run.id, childStatus: 'awaiting_approval', approvalId: child.run.approvalId };
+      }
+      const executed = await executeAgentRun(state, child.run.id);
+      return { childRunId: executed.id, childStatus: executed.status };
+    }
     default:
       throw new Error(`Tool "${step.tool}" has no executor.`);
   }
@@ -182,14 +213,27 @@ export async function executeAgentRun(state: GatewayDatabaseState, runId: string
   appendAudit(state, run.actor, 'agent_run_started', run.id, run.task.slice(0, 200));
 
   let failed = false;
+  let cancelled = false;
+  const startedAtMs = Date.now();
   for (const step of run.steps) {
-    if (failed) {
+    if (failed || cancelled) {
+      step.status = 'skipped';
+      continue;
+    }
+    if (run.cancelRequested) {
+      cancelled = true;
+      step.status = 'skipped';
+      continue;
+    }
+    if (Date.now() - startedAtMs >= run.maxRuntimeMs) {
+      failed = true;
+      run.error = `Run exceeded its max runtime of ${run.maxRuntimeMs}ms before step "${step.tool}".`;
       step.status = 'skipped';
       continue;
     }
     step.status = 'running';
     try {
-      step.result = await executeStep(state, step);
+      step.result = await executeStep(state, run, step);
       step.status = 'succeeded';
     } catch (err) {
       step.status = 'failed';
@@ -197,9 +241,27 @@ export async function executeAgentRun(state: GatewayDatabaseState, runId: string
       failed = true;
     }
   }
-  run.status = failed ? 'failed' : 'succeeded';
+  run.status = cancelled ? 'cancelled' : failed ? 'failed' : 'succeeded';
   run.updatedAt = new Date().toISOString();
-  appendAudit(state, run.actor, failed ? 'agent_run_failed' : 'agent_run_succeeded', run.id, run.task.slice(0, 200));
+  appendAudit(state, run.actor, cancelled ? 'agent_run_cancelled' : failed ? 'agent_run_failed' : 'agent_run_succeeded', run.id, run.task.slice(0, 200));
+  return run;
+}
+
+/** Cancel a run. Queued/awaiting runs cancel immediately; a running run is
+ * flagged and stops at the next step boundary (steps are atomic). */
+export function cancelAgentRun(state: GatewayDatabaseState, runId: string, actor: string): AgentRunRecord {
+  const run = state.agentRuns.find((r) => r.id === runId);
+  if (!run) throw new Error(`Agent run ${runId} was not found.`);
+  if (['succeeded', 'failed', 'rejected', 'cancelled'].includes(run.status)) {
+    throw new Error(`Run in status "${run.status}" cannot be cancelled.`);
+  }
+  if (run.status === 'running') {
+    run.cancelRequested = true;
+  } else {
+    run.status = 'cancelled';
+  }
+  run.updatedAt = new Date().toISOString();
+  appendAudit(state, actor, 'agent_run_cancelled', run.id, run.task.slice(0, 200));
   return run;
 }
 

@@ -12,7 +12,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { appendAudit, loadState, saveState } from './store.ts';
 import { computeQuotaBalances, probeHttpEndpoint } from './platform.ts';
-import { createAgentRun, decideApproval } from './agentOs.ts';
+import { cancelAgentRun, createAgentRun, decideApproval } from './agentOs.ts';
 import { enqueueJob, kickJobProcessing, JOB_KINDS } from './jobs.ts';
 import {
   ALLOWLISTED_COMMANDS,
@@ -171,6 +171,52 @@ export function registerPlatformRoutes(app: Express, requireAdmin: AdminMiddlewa
       pendingApprovals: state.approvals.filter((a) => a.status === 'pending').length,
       integrationsByStatus,
       quota: { entries: state.quotaLedger.length, trackedKeys: balances.size, netTokens },
+    });
+  }));
+
+  // ---- Observability metrics (computed from the bounded in-state logs) ----
+  app.get('/admin/platform/metrics', guard, asyncHandler(async (_req, res) => {
+    const state = loadState();
+    const logs = state.requestLogs;
+    const statusClasses: Record<string, number> = { '2xx': 0, '4xx': 0, '5xx': 0, other: 0 };
+    let streamed = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    const latencies: number[] = [];
+    for (const log of logs) {
+      const status = log.httpStatus || 0;
+      if (status >= 200 && status < 300) statusClasses['2xx'] += 1;
+      else if (status >= 400 && status < 500) statusClasses['4xx'] += 1;
+      else if (status >= 500) statusClasses['5xx'] += 1;
+      else statusClasses.other += 1;
+      if (log.streamed) streamed += 1;
+      inputTokens += log.inputTokens || 0;
+      outputTokens += log.outputTokens || 0;
+      if (typeof log.latencyMs === 'number' && log.latencyMs >= 0) latencies.push(log.latencyMs);
+    }
+    latencies.sort((a, b) => a - b);
+    const avgLatencyMs = latencies.length ? Math.round(latencies.reduce((sum, v) => sum + v, 0) / latencies.length) : 0;
+    const p95LatencyMs = latencies.length ? latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * 0.95))] : 0;
+    const errors = (statusClasses['4xx'] || 0) + (statusClasses['5xx'] || 0);
+    res.json({
+      window: {
+        total: logs.length,
+        newest: logs[0]?.timestamp ?? null,
+        oldest: logs[logs.length - 1]?.timestamp ?? null,
+      },
+      statusClasses,
+      errorRate: logs.length ? Number((errors / logs.length).toFixed(4)) : 0,
+      streamed,
+      avgLatencyMs,
+      p95LatencyMs,
+      tokens: { input: inputTokens, output: outputTokens },
+      quotaEntries: state.quotaLedger.length,
+      jobs: {
+        queued: state.platformJobs.filter((j) => j.status === 'queued').length,
+        running: state.platformJobs.filter((j) => j.status === 'running').length,
+        failed: state.platformJobs.filter((j) => j.status === 'failed').length,
+      },
+      pendingApprovals: state.approvals.filter((a) => a.status === 'pending').length,
     });
   }));
 
@@ -466,6 +512,18 @@ export function registerPlatformRoutes(app: Express, requireAdmin: AdminMiddlewa
     saveState(state);
     if (!created.approvalRequired) kickJobProcessing();
     res.status(201).json({ run: created.run, approvalRequired: created.approvalRequired });
+  }));
+
+  app.post('/admin/platform/runs/:id/cancel', guard, asyncHandler(async (req, res) => {
+    const id = idParam(req, res); if (!id) return;
+    const state = loadState();
+    try {
+      const run = cancelAgentRun(state, id, actorOf(res));
+      saveState(state);
+      res.json({ run });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Cancel failed.' });
+    }
   }));
 
   // ---- Integration registry ----

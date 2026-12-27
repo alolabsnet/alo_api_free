@@ -35,6 +35,10 @@ export function enqueueJob(
   if (!JOB_KINDS.includes(kind)) {
     throw new Error(`Unknown job kind "${kind}".`);
   }
+  const rawScheduled = payload.scheduledAt;
+  const scheduledAt = typeof rawScheduled === 'string' && !Number.isNaN(Date.parse(rawScheduled))
+    ? new Date(rawScheduled).toISOString()
+    : null;
   const job: PlatformJob = {
     id: `job_${crypto.randomUUID().slice(0, 10)}`,
     kind,
@@ -47,6 +51,7 @@ export function enqueueJob(
     createdAt: nowIso(),
     startedAt: null,
     finishedAt: null,
+    scheduledAt,
   };
   state.platformJobs.unshift(job);
   if (state.platformJobs.length > MAX_JOBS_RETAINED) state.platformJobs.length = MAX_JOBS_RETAINED;
@@ -111,7 +116,24 @@ export async function processDueJobs(): Promise<number> {
   let processed = 0;
   try {
     const state = loadState();
-    const due = state.platformJobs.filter((j) => j.status === 'queued').slice(0, MAX_JOBS_PER_SWEEP);
+    // Recover jobs interrupted by a restart: requeue (bounded attempts)
+    // instead of leaving them stuck in 'running' forever.
+    let recoveredAny = false;
+    for (const orphan of state.platformJobs) {
+      if (orphan.status !== 'running') continue;
+      if (orphan.attempts >= 3) {
+        orphan.status = 'failed';
+        orphan.error = 'Job exceeded max attempts; recovered as failed after restart.';
+        orphan.finishedAt = nowIso();
+      } else {
+        orphan.status = 'queued';
+      }
+      recoveredAny = true;
+    }
+    if (recoveredAny) saveState(state);
+    const due = state.platformJobs
+      .filter((j) => j.status === 'queued' && (!j.scheduledAt || Date.parse(j.scheduledAt) <= Date.now()))
+      .slice(0, MAX_JOBS_PER_SWEEP);
     for (const job of due) {
       job.status = 'running';
       job.attempts += 1;

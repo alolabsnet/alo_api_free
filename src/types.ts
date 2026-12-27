@@ -5,7 +5,10 @@ export type RouteAlias =
   | 'alo-free-coding'
   | 'alo-local'
   | 'alo-fast'
-  | 'alo-reasoning';
+  | 'alo-reasoning'
+  | 'alo-image'
+  | 'alo-video'
+  | 'alo-audio';
 
 export type ModelClassification =
   | 'free_hosted'

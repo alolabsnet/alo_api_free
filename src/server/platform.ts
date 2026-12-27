@@ -112,6 +112,7 @@ export function seedTools(): ToolRecord[] {
     mk({ id: 'tool_workspace_verify', name: 'workspace.verify', kind: 'builtin', requiresApproval: false, description: 'Independently run npm test and npm run lint in a workspace and record the evidence.' }),
     mk({ id: 'tool_codeagent_run', name: 'codeagent.run', kind: 'builtin', requiresApproval: true, description: 'Run a fixed-argv allowlisted command (node/git/npm checks) inside a Code Agent workspace.' }),
     mk({ id: 'tool_integration_healthcheck', name: 'integration.healthcheck', kind: 'builtin', requiresApproval: false, description: 'Probe a registered integration endpoint over HTTP and record reachability.' }),
+    mk({ id: 'tool_agentos_delegate', name: 'agentos.delegate', kind: 'builtin', requiresApproval: false, description: 'Create and execute a child AgentOS run from within a run (depth-bounded, approval rules still apply).' }),
   ];
 }
 

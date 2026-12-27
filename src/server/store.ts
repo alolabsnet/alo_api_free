@@ -354,6 +354,9 @@ function buildSeedState(): GatewayDatabaseState {
       'alo-local': [],
       'alo-fast': ['gemini:gemini-3.5-flash-lite', 'gemini:gemini-helium'],
       'alo-reasoning': ['gemini:gemini-4-carbon', 'gemini:gemini-4-neon', 'gemini:gemini-helium'],
+      'alo-image': [],
+      'alo-video': [],
+      'alo-audio': [],
     },
     updatedAt: ts,
   };
@@ -547,6 +550,7 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   if (!Array.isArray(parsed.projects)) parsed.projects = [];
   if (!Array.isArray(parsed.quotaLedger)) parsed.quotaLedger = [];
   if (!Array.isArray(parsed.platformJobs)) parsed.platformJobs = [];
+  parsed.platformJobs.forEach((j) => { if (j.scheduledAt === undefined) j.scheduledAt = null; });
   if (!Array.isArray(parsed.approvals)) parsed.approvals = [];
   if (!Array.isArray(parsed.codeWorkspaces)) parsed.codeWorkspaces = [];
   if (!Array.isArray(parsed.agentRuns)) parsed.agentRuns = [];
@@ -555,6 +559,13 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   if (!Array.isArray(parsed.tools) || parsed.tools.length === 0) parsed.tools = seedTools();
   if (parsed.routingPolicy?.aliasBindings && !Array.isArray(parsed.routingPolicy.aliasBindings['alo-free-coding'])) {
     parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
+  }
+  if (parsed.routingPolicy?.aliasBindings) {
+    for (const mediaAlias of ['alo-image', 'alo-video', 'alo-audio'] as const) {
+      if (!Array.isArray(parsed.routingPolicy.aliasBindings[mediaAlias])) {
+        parsed.routingPolicy.aliasBindings[mediaAlias] = [];
+      }
+    }
   }
   return parsed;
 }

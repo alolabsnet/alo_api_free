@@ -18,6 +18,9 @@ const ROUTE_ALIASES: Set<string> = new Set([
   'alo-local',
   'alo-fast',
   'alo-reasoning',
+  'alo-image',
+  'alo-video',
+  'alo-audio',
 ]);
 
 export interface RoutingCandidate {
@@ -154,10 +157,34 @@ export function selectRoutingCandidates(
 ): RoutingSelectionResult {
   const policy = state.routingPolicy;
   const rawReqModel = (req.requestedModel || policy.defaultAlias).trim();
-  const isAlias = ROUTE_ALIASES.has(rawReqModel);
-  const resolvedAlias = isAlias ? (rawReqModel as RouteAlias) : null;
+  // alo/* namespace: alo/<name> maps to the alo-<name> alias when one exists
+  // (e.g. alo/auto -> alo-auto, alo/image -> alo-image). Unknown suffixes fall
+  // through to direct model lookup and fail with a model_discovery rejection.
+  let aliasRequest = rawReqModel;
+  if (rawReqModel.startsWith('alo/')) {
+    const mapped = `alo-${rawReqModel.slice(4).trim().toLowerCase()}`;
+    if (ROUTE_ALIASES.has(mapped)) aliasRequest = mapped;
+  }
+  const isAlias = ROUTE_ALIASES.has(aliasRequest);
+  const resolvedAlias = isAlias ? (aliasRequest as RouteAlias) : null;
 
   const rejectedReasons: { modelId: string; reason: string }[] = [];
+
+  // Capability aliases are served by their capability endpoints, never by
+  // chat completions. Reject explicitly so clients get an actionable error
+  // instead of a silently misrouted chat request.
+  if (resolvedAlias === 'alo-image' || resolvedAlias === 'alo-video' || resolvedAlias === 'alo-audio') {
+    const capabilityEndpoint: Record<string, string> = {
+      'alo-image': '/v1/images/generations',
+      'alo-video': '/v1/video/generations',
+      'alo-audio': '/v1/audio/speech',
+    };
+    rejectedReasons.push({
+      modelId: resolvedAlias,
+      reason: `Alias "${resolvedAlias}" is a capability route served by ${capabilityEndpoint[resolvedAlias]}, not by chat completions. Register a model with the matching capability kind, then call the capability endpoint.`,
+    });
+    return { candidates: [], resolvedAlias, rejectedReasons, diagnosticCategory: 'capability_filtering' };
+  }
   const allowPaid =
     policy.enablePaidModels && policy.allowPaidFallback && (!apiKey || apiKey.allowPaidModels);
 

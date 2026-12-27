@@ -113,6 +113,7 @@ import type {
 
 const PORT = Number(process.env.PORT || 3000);
 import { registerPlatformRoutes } from './src/server/platformRoutes.ts';
+import { registerMediaRoutes } from './src/server/mediaRoutes.ts';
 import { kickJobProcessing } from './src/server/jobs.ts';
 const app = express();
 {
@@ -3739,6 +3740,7 @@ function apiPrefixNotFound(req: Request, res: Response) {
 // Platform foundation routes (organizations, quota ledger, jobs, approvals,
 // tools/agents, integrations, AgentOS runs, Code Agent workspaces).
 registerPlatformRoutes(app, requireAdmin);
+registerMediaRoutes(app, authenticateApiKey);
 // Drain any jobs queued before a restart.
 kickJobProcessing();
 

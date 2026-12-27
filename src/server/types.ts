@@ -19,7 +19,10 @@ export type RouteAlias =
   | 'alo-free-coding'
   | 'alo-local'
   | 'alo-fast'
-  | 'alo-reasoning';
+  | 'alo-reasoning'
+  | 'alo-image'
+  | 'alo-video'
+  | 'alo-audio';
 
 export type DiagnosticCategory =
   | 'none'
@@ -467,6 +470,7 @@ export interface PlatformJob {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  scheduledAt: string | null;
 }
 
 export interface ApprovalRecord {
@@ -501,6 +505,7 @@ export interface AgentRecord {
   toolIds: string[];
   requiresApproval: boolean;
   status: 'active' | 'disabled';
+  maxRuntimeMs?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -545,12 +550,16 @@ export interface AgentRunRecord {
   id: string;
   agentId: string | null;
   task: string;
-  status: 'queued' | 'awaiting_approval' | 'running' | 'succeeded' | 'failed' | 'rejected';
+  status: 'queued' | 'awaiting_approval' | 'running' | 'succeeded' | 'failed' | 'rejected'
+  | 'cancelled';
   steps: AgentRunStepRecord[];
   approvalId: string | null;
   actor: string;
   createdAt: string;
   updatedAt: string;
+  cancelRequested?: boolean;
+  maxRuntimeMs: number;
+  error: string | null;
 }
 
 export interface GatewayDatabaseState {
