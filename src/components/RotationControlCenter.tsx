@@ -666,7 +666,7 @@ export default function RotationControlCenter({
               <Stat label="Cooled down" value={report.summary.accountsCooledDown} />
               <Stat label="Need re-auth" value={report.summary.accountsRequiringReauth} />
               <Stat label="Unchanged" value={report.summary.accountsUnchanged} />
-              <Stat label="Probe failures" value={report.summary.probesFailed} />
+              <Stat label="Account probe failures" value={report.summary.probesFailed} />
             </div>
             {report.accounts.length === 0 ? (
               <p className="text-[11px] font-mono text-gray-500">

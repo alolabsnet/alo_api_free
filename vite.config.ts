@@ -1,7 +1,7 @@
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
-import path from 'path';
-import {defineConfig} from 'vite';
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import path from "path";
+import { defineConfig } from "vite";
 
 export default defineConfig(() => {
   return {
@@ -20,20 +20,25 @@ export default defineConfig(() => {
         external: [
           /(^|[\\/])toolRegistry(\.[a-z]+)?$/,
           /(^|[\\/])(outboundTransport|safeFetch|sandboxRunner)(\.[a-z]+)?$/,
-          /core[\\/]search[\\/]/,
-        ],
-      },
+          /core[\\/]search[\\/]/
+        ]
+      }
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
+        "@": path.resolve(__dirname, ".")
+      }
     },
     server: {
+      // Preview/proxy hosts used by hosted sandboxes. Requests with a Host
+      // header outside this list are rejected by Vite (403), which breaks the
+      // proxied preview; add deployment-specific hosts via ALO_DEV_ALLOWED_HOSTS
+      // (comma separated) instead of editing this file.
+      allowedHosts: [".e2b.app", ...(process.env.ALO_DEV_ALLOWED_HOSTS || "").split(",").filter(Boolean)],
       // HMR can be switched off with DISABLE_HMR=true. File watching is then
       // disabled as well, which reduces CPU use in constrained containers.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
+      hmr: process.env.DISABLE_HMR !== "true",
+      watch: process.env.DISABLE_HMR === "true" ? null : {}
+    }
   };
 });
