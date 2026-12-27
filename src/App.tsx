@@ -32,6 +32,8 @@ import { RoutingView } from './components/RoutingView';
 import { KeysView } from './components/KeysView';
 import { PlaygroundView } from './components/PlaygroundView';
 import { PlatformView } from './components/PlatformView';
+import { GatewayView, StreamingMonitorView, ApprovalsQueueView, MediaSurfaceView, SecurityCenterView, SystemHealthView, ConfigurationView } from './components/ControlCenterViews';
+import { Globe, Radio, ClipboardCheck, Mic, Clapperboard, Image as ImageIcon, FileSignature, Activity, Settings } from 'lucide-react';
 import { Bot } from 'lucide-react';
 import { LogsView } from './components/LogsView';
 import { DocsView } from './components/DocsView';
@@ -48,6 +50,17 @@ const NAV_ITEMS: { id: NavSection; label: string; group: string; icon: React.Com
   { id: 'keys', label: 'API Keys', group: 'Control Plane', icon: KeyRound },
   { id: 'playground', label: 'Playground & Thinking', group: 'Operations', icon: Terminal },
   { id: 'platform', label: 'Platform & Agents', group: 'Operations', icon: Bot },
+  { id: 'gateway', label: 'AI Gateway', group: 'Control Plane', icon: Globe },
+  { id: 'configuration', label: 'Configuration', group: 'Control Plane', icon: Settings },
+  { id: 'streaming', label: 'Streaming Monitor', group: 'Operations', icon: Radio },
+  { id: 'approvals', label: 'Approval Queue', group: 'Operations', icon: ClipboardCheck },
+  { id: 'security', label: 'Security Center', group: 'Operations', icon: ShieldCheck },
+  { id: 'systemhealth', label: 'System Health', group: 'Operations', icon: Activity },
+  { id: 'voice', label: 'Voice Studio', group: 'Surfaces', icon: Mic },
+  { id: 'video', label: 'Video Factory', group: 'Surfaces', icon: Clapperboard },
+  { id: 'image', label: 'Image Studio', group: 'Surfaces', icon: ImageIcon },
+  { id: 'knowledge', label: 'Knowledge Workspace', group: 'Surfaces', icon: BookOpen },
+  { id: 'signing', label: 'Document Signing', group: 'Surfaces', icon: FileSignature },
   { id: 'logs', label: 'Logs & Diagnostics', group: 'Operations', icon: FileText },
   { id: 'docs', label: 'Docs & Guides', group: 'Operations', icon: BookOpen },
   { id: 'user', label: 'User Portal', group: 'Views', icon: UserCheck },
@@ -403,6 +416,39 @@ export default function App() {
                     isAdmin={Boolean(adminActor)}
                     onRequireAdmin={() => setAuthModalOpen(true)}
                   />
+                )}
+                {section === 'gateway' && (
+                  <GatewayView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'configuration' && (
+                  <ConfigurationView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} onOpenRouting={() => navigate('routing')} />
+                )}
+                {section === 'streaming' && (
+                  <StreamingMonitorView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'approvals' && (
+                  <ApprovalsQueueView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'security' && (
+                  <SecurityCenterView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'systemhealth' && (
+                  <SystemHealthView isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'voice' && (
+                  <MediaSurfaceView integrationId="pocket-tts" title="Voice Studio" isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'video' && (
+                  <MediaSurfaceView integrationId="v2-video" title="Video Factory" isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'image' && (
+                  <MediaSurfaceView integrationId="photocraft" title="Image Studio" isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'knowledge' && (
+                  <MediaSurfaceView integrationId="affine" title="Knowledge Workspace" isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
+                )}
+                {section === 'signing' && (
+                  <MediaSurfaceView integrationId="signudoc" title="Document Signing" isAdmin={Boolean(adminActor)} onRequireAdmin={() => setAuthModalOpen(true)} />
                 )}
                 {section === 'playground' && (
                   <PlaygroundView
