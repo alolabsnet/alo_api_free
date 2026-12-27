@@ -24,6 +24,22 @@ First run (development only): open the dashboard, click **Unlock Admin Access**,
 the admin password. In production the UI claim is disabled — set `ALO_ADMIN_PASSCODE` first
 (see [Production deployment](#production-deployment)).
 
+## One-command production setup (Ubuntu)
+
+```bash
+./alo-gateway setup            # deps + tests + build + secure .env + start + health + security probes (idempotent)
+./alo-gateway status           # pid + health
+./alo-gateway production-check # readiness gates
+```
+
+Operator CLI: `start|stop|restart|update|doctor|backup|restore|test|logs|providers discover|verify|models refresh|security audit`.
+See [docs/INSTALLATION.md](docs/INSTALLATION.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Gateway docs: [Initial Audit](ALO_AI_GATEWAY_INITIAL_AUDIT.md) ·
+[Implementation Plan](ALO_AI_GATEWAY_IMPLEMENTATION_PLAN.md) ·
+[Risk Register](ALO_AI_GATEWAY_RISK_REGISTER.md) ·
+[Free Provider Catalog](ALO_AI_GATEWAY_FREE_PROVIDER_CATALOG.md) ·
+[Provider Verification](ALO_AI_GATEWAY_PROVIDER_VERIFICATION.md).
+
 ## Commands
 
 | Command | Purpose |
