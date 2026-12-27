@@ -465,6 +465,50 @@ function getDefaultState(): GatewayStoreFile {
   };
 }
 
+/**
+ * Thrown when the persisted store exists but cannot be parsed or fails the
+ * structural check, and no usable backup exists. The gateway fails closed:
+ * nothing is ever written over a corrupt file (that previously wiped every
+ * provider account and encrypted credential on the next admin change).
+ */
+export class GatewayStoreCorruptError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GatewayStoreCorruptError";
+  }
+}
+
+/** Structural validation of a parsed store. Returns null when valid. */
+export function validateStoreShape(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "store root is not an object";
+  const v = value as Record<string, unknown>;
+  for (const field of ["keys", "accounts", "combos", "ledger", "auditLogs", "videoJobs"]) {
+    if (v[field] !== undefined && !Array.isArray(v[field])) return `"${field}" must be an array`;
+  }
+  if (v.tunnel !== undefined && (typeof v.tunnel !== "object" || v.tunnel === null)) return '"tunnel" must be an object';
+  return null;
+}
+
+function quarantineStoreFile(storePath: string, reason: string): string {
+  const quarantined = `${storePath}.corrupt-${Date.now()}`;
+  fs.copyFileSync(storePath, quarantined);
+  fs.chmodSync(quarantined, 0o600);
+  console.error(`[gatewayStore] quarantined unreadable store (${reason}) -> ${path.basename(quarantined)}`);
+  return quarantined;
+}
+
+/** Parses a store file; throws on read errors (not corruption) and returns null when unparseable/invalid. */
+function readStoreFile(file: string): GatewayStoreFile | null {
+  const raw = fs.readFileSync(file, "utf-8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return validateStoreShape(parsed) === null ? (parsed as GatewayStoreFile) : null;
+}
+
 export function loadGatewayStore(): GatewayStoreFile {
   if (activeTx) return activeTx.store;
   ensureTmpDir();
@@ -474,35 +518,53 @@ export function loadGatewayStore(): GatewayStoreFile {
     saveGatewayStore(initial);
     return initial;
   }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(storePath, "utf-8"));
-    const defaults = getDefaultState();
-    const existingCombos: SmartCombo[] =
-      Array.isArray(parsed.combos) && parsed.combos.length > 0 ? parsed.combos : [];
+  // Read errors (EACCES, EISDIR, ...) propagate to the caller as storage failures.
+  const parsed = readStoreFile(storePath) ?? recoverFromBackup(storePath);
+  const defaults = getDefaultState();
+  const existingCombos: SmartCombo[] =
+    Array.isArray(parsed.combos) && parsed.combos.length > 0 ? parsed.combos : [];
 
-    // Backward-compatible upgrade: merge any missing built-in stable aliases / default combos
-    const existingIds = new Set(existingCombos.map((c) => c.id));
-    const mergedCombos = [...existingCombos];
-    for (const defCombo of defaults.combos) {
-      if (!existingIds.has(defCombo.id)) {
-        mergedCombos.push(defCombo);
-      }
+  // Backward-compatible upgrade: merge any missing built-in stable aliases / default combos
+  const existingIds = new Set(existingCombos.map((c) => c.id));
+  const mergedCombos = [...existingCombos];
+  for (const defCombo of defaults.combos) {
+    if (!existingIds.has(defCombo.id)) {
+      mergedCombos.push(defCombo);
     }
-
-    return {
-      version: 2,
-      keys: Array.isArray(parsed.keys) ? parsed.keys : [],
-      accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
-      combos: mergedCombos.length > 0 ? mergedCombos : defaults.combos,
-      proxies: Array.isArray(parsed.proxies) ? parsed.proxies : defaults.proxies,
-      tunnel: { ...defaults.tunnel, ...(parsed.tunnel || {}) },
-      ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
-      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-      videoJobs: Array.isArray(parsed.videoJobs) ? parsed.videoJobs : []
-    };
-  } catch {
-    return getDefaultState();
   }
+
+  return {
+    version: 2,
+    keys: Array.isArray(parsed.keys) ? parsed.keys : [],
+    accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+    combos: mergedCombos.length > 0 ? mergedCombos : defaults.combos,
+    proxies: Array.isArray(parsed.proxies) ? parsed.proxies : defaults.proxies,
+    tunnel: { ...defaults.tunnel, ...(parsed.tunnel || {}) },
+    ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
+    auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+    videoJobs: Array.isArray(parsed.videoJobs) ? parsed.videoJobs : []
+  };
+}
+
+/**
+ * Corrupt primary store: quarantine a copy, then restore from the last good
+ * backup (<store>.bak, written before every save). If there is no valid backup
+ * the gateway refuses to start with a store it cannot trust.
+ */
+function recoverFromBackup(storePath: string): GatewayStoreFile {
+  const reason = "unparseable or invalid structure";
+  quarantineStoreFile(storePath, reason);
+  const backupPath = `${storePath}.bak`;
+  if (fs.existsSync(backupPath)) {
+    const restored = readStoreFile(backupPath);
+    if (restored) {
+      console.error("[gatewayStore] restored store from last good backup");
+      return restored;
+    }
+  }
+  throw new GatewayStoreCorruptError(
+    "Gateway store is corrupt and no valid backup exists. A copy was quarantined; restore from a backup before continuing."
+  );
 }
 
 interface ActiveTransaction {
@@ -529,6 +591,25 @@ export function saveGatewayStore(data: GatewayStoreFile) {
   const tmpFile = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
   fs.renameSync(tmpFile, target);
+  refreshBackupAfterCommit(target);
+}
+
+/**
+ * Refreshes <store>.bak from the just-committed store so the backup always
+ * holds the latest good state (recovery point = last successful write). The
+ * copy goes through a temp file and rename so a crash never leaves a partial
+ * backup. Failure is logged, not thrown: the primary write already succeeded.
+ */
+function refreshBackupAfterCommit(target: string) {
+  try {
+    const backup = `${target}.bak`;
+    const tmp = `${backup}.${process.pid}.tmp`;
+    fs.copyFileSync(target, tmp, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, backup);
+  } catch (err: any) {
+    console.error(`[gatewayStore] could not refresh backup: ${String(err?.code || err?.message || err)}`);
+  }
 }
 
 /**
@@ -568,6 +649,7 @@ export function mutateGatewayStore<T>(mutator: (store: GatewayStoreFile) => T | 
           mode: 0o600
         });
         fs.renameSync(tmpFile, target);
+        refreshBackupAfterCommit(target);
       }
       return result;
     } finally {
@@ -735,6 +817,82 @@ export function rollDailyUsageWindow<T extends { usedTokensToday: number; usageD
   record.usedTokensToday = 0;
   record.usageDayKey = today;
   return record;
+}
+
+/**
+ * In-flight capacity reservations per ALO key.
+ *
+ * verifyAloApiKey() checks quota against USAGE THAT HAS ALREADY COMPLETED, so a
+ * burst of concurrent requests could all pass the check and overspend the
+ * daily token quota or USD budget. A reservation adds the estimated cost of
+ * each in-flight request to the check and is released when the request ends.
+ *
+ * The check and the reservation happen in one synchronous block (no await
+ * between them), so within this process they cannot interleave. Reservations
+ * are intentionally NOT persisted: after a restart no request is in flight.
+ * Limitation: single-process only (see docs/operations/SCALABILITY.md).
+ */
+const keyReservations = new Map<string, { tokens: number; usd: number }>();
+
+export interface CapacityEstimate {
+  tokens: number;
+  usd: number;
+}
+
+export interface CapacityReservation {
+  ok: boolean;
+  statusCode?: number;
+  error?: string;
+  release?: () => void;
+}
+
+export function reserveAloKeyCapacity(keyId: string, estimate: CapacityEstimate): CapacityReservation {
+  const store = loadGatewayStore();
+  const key = store.keys.find((k) => k.id === keyId);
+  if (!key) return { ok: false, statusCode: 401, error: "Invalid ALO API Key." };
+  const today = currentUtcDayKey();
+  const usedToday = key.usageDayKey && key.usageDayKey !== today ? 0 : key.usedTokensToday || 0;
+  const reserved = keyReservations.get(keyId) || { tokens: 0, usd: 0 };
+
+  if (key.dailyTokenQuota && usedToday + reserved.tokens + estimate.tokens > key.dailyTokenQuota) {
+    return {
+      ok: false,
+      statusCode: 429,
+      error: `Daily token quota would be exceeded by in-flight and requested tokens for ALO key "${key.name}".`
+    };
+  }
+  if (
+    key.budgetLimitUsd !== undefined &&
+    key.budgetLimitUsd > 0 &&
+    (key.spentUsd || 0) + reserved.usd + estimate.usd > key.budgetLimitUsd
+  ) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: `USD budget would be exceeded by in-flight and requested spend for ALO key "${key.name}".`
+    };
+  }
+
+  const next = { tokens: reserved.tokens + estimate.tokens, usd: reserved.usd + estimate.usd };
+  keyReservations.set(keyId, next);
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      const current = keyReservations.get(keyId);
+      if (!current) return;
+      const remaining = { tokens: Math.max(0, current.tokens - estimate.tokens), usd: Math.max(0, current.usd - estimate.usd) };
+      if (remaining.tokens === 0 && remaining.usd === 0) keyReservations.delete(keyId);
+      else keyReservations.set(keyId, remaining);
+    }
+  };
+}
+
+/** Test/diagnostic view of outstanding reservations (no secrets). */
+export function getOutstandingReservations(): Record<string, { tokens: number; usd: number }> {
+  return Object.fromEntries(keyReservations.entries());
 }
 
 export function createAloApiKey(input: {

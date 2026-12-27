@@ -14,6 +14,7 @@ import {
   estimateTextTokens,
   NormalizedMessage
 } from "./compressor";
+import { reserveAloKeyCapacity, type CapacityEstimate } from "./gatewayStore";
 import { findProviderSpec } from "./providerRegistry";
 import { checkUpstreamUrl, checkUpstreamUrlSyntax } from "../security/ssrf";
 import { outboundFetch } from "../security/outboundTransport";
@@ -41,6 +42,8 @@ export interface GatewayExecutionRequest {
   aloKeyId: string;
   aloKeyName: string;
   projectScope?: string;
+  /** Correlation id from the HTTP layer; minted here when absent. */
+  requestId?: string;
 }
 
 export interface GatewayExecutionResponse {
@@ -306,16 +309,15 @@ function extractRateLimitHeaders(headers: Headers): Partial<ConfirmedProviderQuo
   };
 }
 
-function estimateUsdCost(
-  provider: string,
-  model: string,
-  inputTokens: number,
-  outputTokens: number,
-  isFreeHint?: boolean
-): { cost: number; saved: number } {
+/**
+ * Whether a provider/model pair is known to be free to call. Used for cost
+ * accounting and for tiering models that are not part of a configured route.
+ * Unknown or paid models are classified as paid, so they are never reported as
+ * free spend.
+ */
+export function isFreeTierModel(provider: string, model: string): boolean {
   const lower = model.toLowerCase();
-  const isFree =
-    isFreeHint ||
+  return (
     lower.includes(":free") ||
     lower === "openrouter/free" ||
     provider === "groq" ||
@@ -325,7 +327,19 @@ function estimateUsdCost(
     provider === "lmstudio" ||
     provider === "cerebras" ||
     lower === "gemini-2.0-flash" ||
-    lower === "gemini-2.0-flash-lite";
+    lower === "gemini-2.0-flash-lite"
+  );
+}
+
+function estimateUsdCost(
+  provider: string,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  isFreeHint?: boolean
+): { cost: number; saved: number } {
+  const lower = model.toLowerCase();
+  const isFree = isFreeHint || isFreeTierModel(provider, model);
 
   const commercialBaseline = (inputTokens / 1_000_000) * 2.5 + (outputTokens / 1_000_000) * 10.0;
   if (isFree) {
@@ -793,7 +807,64 @@ export async function verifyAccountConnection(accountId: string): Promise<{
   }
 }
 
+/**
+ * Public entry point. For ALO-key requests it first reserves the estimated token
+ * and USD cost of the call (see reserveAloKeyCapacity), so concurrent requests
+ * cannot overspend a quota, and releases the reservation however the call ends.
+ */
 export async function executeGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExecutionResponse> {
+  const requestId = req.requestId || `req_${crypto.randomBytes(12).toString("hex")}`;
+  const withId = { ...req, requestId };
+  if (!req.aloKeyId) return runGatewayChat(withId);
+
+  const estimate = estimateReservation(withId);
+  const reservation = reserveAloKeyCapacity(req.aloKeyId, estimate);
+  if (!reservation.ok) {
+    return {
+      success: false,
+      id: `chatcmpl-${crypto.randomBytes(8).toString("hex")}`,
+      model: req.model,
+      provider: "",
+      content: "",
+      inputTokens: 0,
+      outputTokens: 0,
+      tokenSource: "estimated",
+      tokensSaved: 0,
+      savingsPercent: 0,
+      latencyMs: 0,
+      estimatedCostUsd: 0,
+      savedCostUsd: 0,
+      failoverAttempts: 0,
+      statusCode: reservation.statusCode,
+      error: reservation.error,
+      trace: []
+    } as GatewayExecutionResponse;
+  }
+  try {
+    return await runGatewayChat(withId);
+  } finally {
+    reservation.release();
+  }
+}
+
+/**
+ * Conservative pre-call estimate: prompt tokens (~4 chars/token) plus the
+ * requested max output tokens. Cost uses the cheapest available pricing for the
+ * model's tier, so the reservation never under-counts paid spend.
+ */
+function estimateReservation(req: GatewayExecutionRequest): CapacityEstimate {
+  const promptChars = req.messages.reduce((sum, m) => sum + String(m.content ?? "").length, 0);
+  const inputTokens = Math.ceil(promptChars / 4);
+  const outputTokens = Math.max(1, req.maxTokens ?? 4096);
+  const tokens = inputTokens + outputTokens;
+  const modelRef = req.model.includes(":") ? req.model.split(":").slice(1).join(":") : req.model;
+  const providerRef = req.model.includes(":") ? req.model.split(":")[0].toLowerCase() : "";
+  const isFree = isFreeTierModel(providerRef, modelRef);
+  const { cost } = estimateUsdCost(providerRef, modelRef, inputTokens, outputTokens, isFree);
+  return { tokens, usd: cost };
+}
+
+async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExecutionResponse> {
   const startTime = Date.now();
   const store = loadGatewayStore();
   const matchedCombo: SmartCombo | undefined = store.combos.find(
@@ -808,9 +879,13 @@ export async function executeGatewayChat(req: GatewayExecutionRequest): Promise<
 
   const compressed = applyGatewayCompression(req.messages, compressionMode, loopGuard);
 
-  const targets = matchedCombo
-    ? matchedCombo.targets.filter((t) => matchedCombo.allowPaidFallback || t.tier === "free")
-    : [{ ...inferProviderFromModel(req.model), tier: "free" as const }];
+  const targets: Array<{ provider: string; model: string; tier: "free" | "paid"; accountId?: string; timeoutMs?: number }> =
+    matchedCombo
+      ? matchedCombo.targets.filter((t) => matchedCombo.allowPaidFallback || t.tier === "free")
+      : (() => {
+          const inferred = inferProviderFromModel(req.model);
+          return [{ ...inferred, tier: isFreeTierModel(inferred.provider, inferred.model) ? ("free" as const) : ("paid" as const) }];
+        })();
 
   const trace: AttemptTrace[] = [];
   let failoverAttempts = 0;
@@ -928,6 +1003,7 @@ export async function executeGatewayChat(req: GatewayExecutionRequest): Promise<
           accountLabel: candidate.account?.label,
           model: target.model,
           protocol: req.protocol,
+          requestId: req.requestId,
           serviceKind: req.serviceKind || matchedCombo?.serviceKind || "chat",
           status,
           latencyMs: totalLatency,

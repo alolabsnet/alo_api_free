@@ -11,6 +11,10 @@ let baseUrl = "";
 const calls: Array<{ url: string; model: string; auth?: string }> = [];
 type MockMode = "primary500" | "all503" | "all401";
 let mode: MockMode = "primary500";
+// A real ALO key: the engine refuses to attribute usage to an unknown key id.
+let aloKeyId = "";
+let keyId_fail = "";
+let keyId_401 = "";
 
 before(async () => {
   useTempGatewayDataDir("alo-failover-");
@@ -60,6 +64,9 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
+  aloKeyId = (await store.createAloApiKey({ name: "failover-test", scopes: ["chat"] })).key.id;
+  keyId_fail = (await store.createAloApiKey({ name: "failover-fail", scopes: ["chat"] })).key.id;
+  keyId_401 = (await store.createAloApiKey({ name: "failover-401", scopes: ["chat"] })).key.id;
   await store.upsertProviderAccount({
     provider: "custom",
     label: "primary",
@@ -88,7 +95,7 @@ describe("provider failover accounting", () => {
       model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
-      aloKeyId: "key-test",
+      aloKeyId: aloKeyId,
       aloKeyName: "test"
     });
     assert.equal(result.success, true, result.error);
@@ -101,7 +108,7 @@ describe("provider failover accounting", () => {
   });
 
   it("records exactly one ledger row per request, marked as failover", async () => {
-    const rows = store.loadGatewayStore().ledger.filter((r) => r.aloKeyId === "key-test");
+    const rows = store.loadGatewayStore().ledger.filter((r) => r.aloKeyId === aloKeyId);
     assert.equal(rows.length, 1, "failed retries must not create extra ledger rows");
     assert.equal(rows[0].status, "failover");
     assert.equal(rows[0].failoverAttempts, 1);
@@ -116,13 +123,14 @@ describe("provider failover accounting", () => {
       model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
-      aloKeyId: "key-fail",
+      aloKeyId: keyId_fail,
       aloKeyName: "fail"
     });
     assert.equal(result.success, false);
     assert.equal(result.statusCode, 502);
+    assert.equal(store.getOutstandingReservations()[keyId_fail], undefined, "failed request released its reservation");
     assert.ok(result.trace.every((t) => t.status === "error"));
-    const rows = store.loadGatewayStore().ledger.filter((r) => r.aloKeyId === "key-fail");
+    const rows = store.loadGatewayStore().ledger.filter((r) => r.aloKeyId === keyId_fail);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].status, "error");
   });
@@ -133,7 +141,7 @@ describe("provider failover accounting", () => {
       model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
-      aloKeyId: "key-401",
+      aloKeyId: keyId_401,
       aloKeyName: "401"
     });
     const accounts = store.loadGatewayStore().accounts.filter((a) => a.provider === "custom");

@@ -11,6 +11,9 @@ import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import { ZipArchive } from "archiver";
 import { createUnifiedGatewayV1Router, createGatewayControlRouter } from "./src/core/gateway/gatewayRouter";
+import { resolveRequestId } from "./src/core/security/requestContext";
+import { LoginThrottle } from "./src/core/security/loginThrottle";
+import { strictTransportSecurityValue } from "./src/core/security/headers";
 import { asyncRoute, wrapAsyncRoutes } from "./src/core/utils/asyncRoute";
 import { createGracefulShutdown, installProcessGuards } from "./src/core/utils/processLifecycle";
 import {
@@ -228,8 +231,20 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+// Request correlation: every response carries X-Request-Id, and the same id is
+// attached to the request for logs and error bodies. Safe inbound ids are kept.
+app.use((req, res, next) => {
+  const requestId = resolveRequestId(req.headers["x-request-id"]);
+  (req as any).requestId = requestId;
+  res.locals.requestId = requestId;
+  res.setHeader("X-Request-Id", requestId);
+  next();
+});
+
 // Custom lightweight security headers middleware (Helmet-like, iframe-friendly)
 app.use((req, res, next) => {
+  const hsts = strictTransportSecurityValue(process.env.NODE_ENV === "production");
+  if (hsts) res.setHeader("Strict-Transport-Security", hsts);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-XSS-Protection", "1; mode=block");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -369,11 +384,21 @@ function hasValidSession(req: express.Request): boolean {
 }
 
 /** Daily session exchange: verifies the admin token and issues the cookie. */
+// Brute-force protection for the admin token: per-IP failure lockout (see loginThrottle.ts).
+const adminLoginThrottle = new LoginThrottle();
 app.post("/api/session", (req, res) => {
+  const throttleKey = clientIp(req);
+  const lockedFor = adminLoginThrottle.retryAfterSeconds(throttleKey);
+  if (lockedFor > 0) {
+    res.setHeader("Retry-After", String(lockedFor));
+    return res.status(429).json({ success: false, error: "Too many failed login attempts. Try again later." });
+  }
   const presented = String(req.body?.adminToken || "").trim() || req.headers["x-alo-admin-token"];
   if (!verifyAdminToken(String(presented || ""))) {
+    adminLoginThrottle.recordFailure(throttleKey);
     return res.status(401).json({ success: false, error: "Invalid admin token." });
   }
+  adminLoginThrottle.recordSuccess(throttleKey);
   const token = createSessionToken();
   if (!token) return res.status(503).json({ success: false, error: "Admin token not configured." });
   res.setHeader(

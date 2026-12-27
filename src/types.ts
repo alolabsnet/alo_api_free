@@ -635,6 +635,8 @@ export interface QuotaLedgerEntry {
   accountLabel?: string;
   model: string;
   protocol: "openai" | "anthropic" | "gemini" | "playground";
+  /** Correlation id of the HTTP request that produced this entry (X-Request-Id). */
+  requestId?: string;
   serviceKind: ServiceKind;
   status: "success" | "failover" | "error";
   latencyMs: number;

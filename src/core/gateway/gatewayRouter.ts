@@ -223,6 +223,7 @@ export function createUnifiedGatewayV1Router() {
       typeof headerCompression === "string" ? headerCompression : normalized.compression
     ) as CompressionMode | undefined;
 
+    const requestId = String(res.locals.requestId || (req as any).requestId || "");
     const result = await executeGatewayChat({
       model: normalized.model,
       messages: normalized.messages,
@@ -233,7 +234,8 @@ export function createUnifiedGatewayV1Router() {
       serviceKind: "chat",
       aloKeyId: aloKey.id,
       aloKeyName: aloKey.name,
-      projectScope: aloKey.projectScope
+      projectScope: aloKey.projectScope,
+      requestId
     });
 
     if (!result.success) {
@@ -241,6 +243,7 @@ export function createUnifiedGatewayV1Router() {
         error: {
           message: result.error || "Gateway execution failed",
           type: "gateway_error",
+          request_id: requestId || undefined,
           alo_trace: result.trace
         }
       });
