@@ -54,6 +54,8 @@ extraction scans cannot see these names — this table is the contract:
 | api.cohere.ai | `COHERE_API_KEY` |
 | integrate.api.nvidia.com | `NVIDIA_API_KEY` |
 | router.huggingface.co | `HF_TOKEN` |
+| api.elevenlabs.io | `ELEVENLABS_API_KEY` |
+| api.tavily.com | `TAVILY_API_KEY` |
 | api.sambanova.ai | `SAMBANOVA_API_KEY` |
 | api.siliconflow.cn | `SILICONFLOW_API_KEY` |
 | llm.chutes.ai | `CHUTES_API_KEY` |
@@ -80,3 +82,10 @@ backfills + structural guards) and backup restore (Zod schemas).
 Drift rule: when adding a `process.env` read, add the row here and to
 `.env.example` in the same commit (Phase-2-established convention, kept by
 extraction-diff checks in audits).
+
+## Alerting (added with OBS-ALERT)
+
+| Variable | Purpose | Required | Default when unset | Sensitivity |
+|---|---|---|---|---|
+| `ALO_ALERT_WEBHOOK_URL` | HTTPS webhook that receives alert open/reminder/resolve notifications. Must be `https://`, no embedded credentials; delivery uses the SSRF-safe HTTP client. | No | No external channel (alerts are still recorded in history and the audit log) | S — treat the URL as a secret if it embeds a token |
+| `ALO_ALERT_EVAL_INTERVAL_SECONDS` | Interval for periodic alert evaluation. `0` disables the timer (use `POST /admin/alerts/evaluate`). Minimum effective value 10. | No | `60` | — |

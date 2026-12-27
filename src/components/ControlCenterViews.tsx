@@ -4,6 +4,7 @@ import {
   Globe, Image as ImageIcon, Loader2, Mic, Play, Radio, Settings, ShieldCheck, XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../api';
+import { AlertsPanel } from './AlertsPanel';
 
 /**
  * Control Center completion views (Directive §14). Every view renders data
@@ -78,7 +79,7 @@ const CAPABILITY_ENDPOINTS: [string, string, string][] = [
   ['POST', '/v1/images/generations', 'Image generation — kind "image-generation" / "image-editing"'],
   ['POST', '/v1/video/generations', 'Video generation — kind "video-generation" / "video-understanding"'],
   ['POST', '/v1/audio/speech', 'Speech synthesis — kind "tts" / "stt" / "dictation"'],
-  ['POST', '/v1/audio/transcriptions', 'Transcription — currently 501 (not implemented, see docs)'],
+  ['POST', '/v1/audio/transcriptions', 'Transcription (multipart) — needs a registered stt model; 503 otherwise'],
   ['GET', '/v1/usage', 'Usage reporting for the authenticated key'],
 ];
 
@@ -309,6 +310,7 @@ export function SecurityCenterView({ isAdmin, onRequireAdmin }: ViewProps) {
           </ul>
           <p className="text-[11px] text-slate-500 mt-3">Full control inventory and residual risks: docs/security/.</p>
         </section>
+        <AlertsPanel isAdmin={isAdmin} onRequireAdmin={onRequireAdmin} />
       </div>
     </div>
   );

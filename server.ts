@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { recordSignal } from './src/server/signals.ts';
+import { runAlertEvaluation, channelsFromEnv } from './src/server/alerts.ts';
+import { evaluateAlertConditions, validateAlertRulesPatch, ALERT_CATEGORIES } from './src/server/alertRules.ts';
 import {
   loadState,
   saveState,
@@ -190,6 +193,8 @@ function allowedCorsOrigins(): string[] {
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
+  // Always vary on Origin so shared caches never serve one origin's CORS decision to another.
+  res.setHeader('Vary', 'Origin');
   if (origin) {
     let originValue: string | null = null;
     try {
@@ -199,7 +204,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     }
     if (originValue && allowedCorsOrigins().includes(originValue)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     }
@@ -300,6 +304,7 @@ function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
   res.setHeader('X-RateLimit-Limit', String(keyRecord.rateLimitRpm));
   res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
   if (!rl.allowed) {
+    recordSignal('rate_limited', keyRecord.id);
     res.setHeader('Retry-After', String(rl.resetSeconds));
     res.status(429).json({
       type: 'error',
@@ -318,6 +323,7 @@ function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
     .filter((l) => l.keyId === keyRecord.id && new Date(l.timestamp).getTime() >= startOfDay.getTime())
     .reduce((sum, l) => sum + l.inputTokens + l.outputTokens, 0);
   if (usedToday >= keyRecord.dailyTokenLimit) {
+    recordSignal('daily_quota_exhausted', keyRecord.id);
     res.status(429).json({
       type: 'error',
       error: {
@@ -1410,6 +1416,7 @@ app.post('/api/auth/claim-admin', (req, res) => {
 
 app.post('/api/auth/login', (req, res) => {
   if (!checkRateLimit(`admin_login:${clientIp(req)}`, 10).allowed) {
+    recordSignal('login_rate_limited', clientIp(req));
     res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
     return;
   }
@@ -1432,6 +1439,12 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   if (!valid) {
+    // Failed sign-ins were previously unrecorded. Record the source address only
+    // (never the submitted password) for alerting and audit.
+    const ip = clientIp(req);
+    recordSignal('login_failed', ip);
+    appendAudit(state, 'anonymous', 'admin_login_failed', 'auth', `Invalid admin sign-in from ${ip}.`);
+    saveState(state);
     res.status(401).json({ error: 'Invalid admin credentials.' });
     return;
   }
@@ -3790,6 +3803,57 @@ app.get('/api/docs/:docId', (req, res) => {
 });
 
 // --- JSON 404 for unmatched API routes (must precede SPA static fallback) ---
+// ---------------------------------------------------------------- Alerting
+// Admin-only. Rules and history are persisted; notifications go through the
+// channel abstraction in src/server/alerts.ts (webhook via ALO_ALERT_WEBHOOK_URL).
+app.get('/admin/alerts', requireAdmin, (_req, res) => {
+  const state = loadState();
+  const conditions = evaluateAlertConditions(state, state.alertRules);
+  res.json({
+    rules: state.alertRules,
+    categories: ALERT_CATEGORIES,
+    events: state.alertEvents.slice(0, 100),
+    firing: state.alertEvents.filter((e) => e.status === 'firing').length,
+    currentConditions: conditions.map((c) => ({ category: c.category, severity: c.severity, title: c.title, detail: c.detail })),
+    lastEvaluatedAt: state.alertLastEvaluatedAt,
+    channels: channelsFromEnv().map((c) => ({ name: c.name, configured: true })),
+    evaluationIntervalSeconds: alertIntervalSeconds(),
+    note: 'Gateway downtime is detected by an external probe against GET /health, not in-process.',
+  });
+});
+
+app.put('/admin/alerts/rules', requireAdmin, (req, res) => {
+  const checked = validateAlertRulesPatch(req.body ?? {});
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.message });
+    return;
+  }
+  const state = loadState();
+  const changed: string[] = [];
+  for (const category of ALERT_CATEGORIES) {
+    const patch = checked.patch[category];
+    if (!patch) continue;
+    state.alertRules[category] = { ...state.alertRules[category], ...patch };
+    changed.push(category);
+  }
+  appendAudit(state, 'super-admin', 'alert_rules_updated', 'alerts', `Updated rules: ${changed.join(', ') || 'none'}.`);
+  saveState(state);
+  res.json({ rules: state.alertRules, changed });
+});
+
+app.post('/admin/alerts/evaluate', requireAdmin, asyncHandler(async (_req, res) => {
+  const state = loadState();
+  const { summary, conditions } = await runAlertEvaluation(state, { channels: channelsFromEnv() });
+  res.json({ summary, conditions: conditions.map((c) => ({ category: c.category, severity: c.severity, title: c.title })) });
+}));
+
+function alertIntervalSeconds(): number {
+  const raw = Number(process.env.ALO_ALERT_EVAL_INTERVAL_SECONDS ?? 60);
+  if (!Number.isFinite(raw) || raw < 0) return 60;
+  return raw === 0 ? 0 : Math.max(10, Math.floor(raw));
+}
+
+
 app.use('/api', (req: Request, res: Response) => {
   res.status(404).json({
     type: 'error',
@@ -3902,10 +3966,23 @@ export async function startServer() {
     });
   }
 
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
     loadState();
   });
+
+  // Periodic alert evaluation (default every 60 s; 0 disables). Unref'd so it never
+  // holds the process open; cleared on shutdown.
+  const alertIntervalMs = alertIntervalSeconds() * 1000;
+  const alertTimer = alertIntervalMs > 0
+    ? setInterval(() => {
+        runAlertEvaluation(loadState(), { channels: channelsFromEnv() }).catch((err) => {
+          console.error('[ALO AI Gateway] Alert evaluation failed:', (err as Error).message);
+        });
+      }, alertIntervalMs)
+    : null;
+  alertTimer?.unref();
 
   // Graceful shutdown: stop accepting connections, drain in-flight requests,
   // then exit. Force-exit after 10s so orchestrators are not held hostage.
@@ -3914,6 +3991,7 @@ export async function startServer() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[ALO AI Gateway] Received ${signal}; shutting down gracefully...`);
+    if (alertTimer) clearInterval(alertTimer);
     const force = setTimeout(() => {
       console.error('[ALO AI Gateway] Graceful shutdown timed out; forcing exit.');
       process.exit(1);

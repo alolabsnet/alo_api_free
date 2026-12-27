@@ -206,10 +206,56 @@ paths:
   /v1/audio/transcriptions:
     post:
       tags: [Capabilities]
-      summary: "Transcription — NOT IMPLEMENTED (501 by design; needs multipart parser + stt kind model)"
+      summary: "Audio transcription — multipart upload forwarded to an enabled stt-kind model (verified against mock upstream only)"
       security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: { type: string, format: binary, description: 'Audio file, max 25 MB' }
+                model: { type: string, description: 'Exact model id or alo-audio alias' }
+                language: { type: string }
+                prompt: { type: string }
+                response_format: { type: string }
+                temperature: { type: number }
       responses:
-        '501': { description: Not implemented, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '200': { description: Upstream transcription body (JSON or text) }
+        '400': { description: Not multipart or missing file part, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '413': { description: Upload exceeds 25 MB }
+        '503': { description: No eligible stt model registered, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/search:
+    post:
+      tags: [Capabilities]
+      summary: "Web search via a Tavily provider (kind search). Dedicated adapter; request fields are whitelisted; the gateway credential is never taken from the body."
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, maxLength: 400 }
+                model: { type: string, description: 'Optional exact model id of a search-kind model' }
+                search_depth: { type: string, enum: [basic, advanced, fast, ultra-fast] }
+                topic: { type: string, enum: [general, news, finance] }
+                time_range: { type: string, enum: [day, week, month, year, d, w, m, y] }
+                max_results: { type: integer, minimum: 0, maximum: 20 }
+                chunks_per_source: { type: integer, minimum: 1, maximum: 3 }
+                include_answer: { oneOf: [{ type: boolean }, { type: string, enum: [basic, advanced] }] }
+                include_domains: { type: array, maxItems: 20, items: { type: string } }
+                exclude_domains: { type: array, maxItems: 20, items: { type: string } }
+      responses:
+        '200': { description: Upstream Tavily search JSON (query, results, answer, response_time, usage) }
+        '400': { description: Invalid field, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible search model or credential, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
   /v1/usage:
     get:
       tags: [Inference]
@@ -282,6 +328,39 @@ paths:
       summary: Bounded observability aggregates over the request-log window
       security: [{ AdminBearer: [] }]
       responses: { '200': { description: "{ window, statusClasses, errorRate, streamed, avgLatencyMs, p95LatencyMs, tokens, quotaEntries, jobs, pendingApprovals }" } }
+  /admin/alerts:
+    get:
+      tags: [Admin]
+      summary: Alert rules, persisted history, current conditions, notification channels
+      description: Rules are read from persisted state. currentConditions are computed on request from bounded signal counters (process-local, single instance). Channel names are reported; webhook URLs and secrets are never returned.
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ rules, categories, events (latest 100), firing, currentConditions[], lastEvaluatedAt, channels[{name, configured}], evaluationIntervalSeconds, note }" }
+        '401': { description: Unauthorized }
+  /admin/alerts/rules:
+    put:
+      tags: [Admin]
+      summary: Partially update alert rules (strict schema; unknown categories or fields rejected)
+      description: Audited as alert_rules_updated. Error-rate threshold must be a ratio; latency and rate thresholds must be non-negative.
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, description: 'Map of category to partial rule { enabled, threshold, windowMinutes, severity }' }
+      responses:
+        '200': { description: "{ rules, changed[] }" }
+        '400': { description: Validation error }
+        '401': { description: Unauthorized }
+  /admin/alerts/evaluate:
+    post:
+      tags: [Admin]
+      summary: Run one alert evaluation now (opens, reminds, resolves; delivers to configured channels)
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ summary: { evaluatedAt, conditions, opened, reminded, resolved, deliveries, failedDeliveries, firing }, conditions[] }" }
+        '401': { description: Unauthorized }
+        '500': { description: Evaluation failed (error body, no secrets) }
   /admin/platform/organizations:
     get:
       tags: [Platform]

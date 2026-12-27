@@ -22,14 +22,18 @@ Status key: FIXED / ACCEPTED / OPEN with owner action where applicable.
 | F-15 | M | Single-instance JSON store / in-memory sessions | ACCEPTED | Revisit triggers + PG/Redis sketch in ARCHITECTURE_MAP; owner decision if HA required |
 | F-16 | M | Workspace npm scripts execute workspace code | ACCEPTED | By-design; mitigations: admin-only, approval-gated AgentOS path, containment, audit. Owner accepts residual risk or disables Code Agent routes at proxy |
 | F-17 | L | Loopback integration probes | ACCEPTED | Admin-configured only; hostname-gated; metadata blocked |
-| F-18 | L | No frontend DOM tests | OPEN | Add harness (jsdom/testing-library) in a future change; current evidence = build + contract tests. Owner: schedule if desired |
+| F-18 | L | No frontend DOM tests | OPEN (PARTIAL) | jsdom harness in `tests/dom/` covers AdminAuthModal and AlertsPanel (13 tests). Dashboard, providers, models, routing, playground, streaming, responsive, a11y still uncovered. |
 | F-19 | L | Docker build unverified locally | OPEN | Confirm green CI run on PR #1 / owner machine `docker build` |
 | F-20 | I | Memory-only admin tokens | POSITIVE | Keep; logout invalidation tested |
 | F-21 | I | CSRF surface minimal (bearer, no cookies) | POSITIVE | Keep header-auth model; revisit if cookie auth ever added |
 | F-22 | L | Bounded in-state log/ledger windows (1k/5k) | ACCEPTED | Anti-amplification by design; external retention ships with F-15 migration |
+| F-23 | H | `npm audit`: jsdom 26 pulled parse5 GHSA-wp8c-jm64-5g84 (DoS, high) and @types/jsdom | FIXED | Upgraded to jsdom 31.3.0 and @types/jsdom 30; `npm audit` 0 vulnerabilities. jsdom 31 needs Node ^22.22.2 or newer (sandbox Node 22.22.3). |
+| F-24 | M | Alerting: gateway downtime cannot be detected in-process; webhook delivery untested live | ACCEPTED (PARTIAL) | External probe against `/health` documented in `docs/operations/ALERTING.md`; owner to provision the probe and a receiver. Not deployed. |
+| F-25 | L | Specialty providers (ElevenLabs, Tavily, 9Router) verified only against loopback mock upstreams | OPEN (NOT TESTED live) | Requires owner-authorized credentials and a running 9Router. Do not claim live support until one real call per provider succeeds. |
 
 Gate B (Security) assessment: authentication/authorization, encryption
 requirements, SSRF/network controls, and public/admin separation are
 **verified by tests**; findings register complete. Residuals F-15…F-19 are
 documented above with owners/next actions — the gate is not claimed PASSED
-while F-18/F-19 remain open.
+while F-18 (PARTIAL: login and alerts panel covered by DOM tests) and F-19
+(Docker build NOT TESTED) remain open.

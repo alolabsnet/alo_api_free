@@ -31,11 +31,14 @@ program, commit-referenced) / ACCEPTED (documented residual) / OPEN.
 | F-15 | M | Single-instance JSON store; in-memory sessions/rate buckets | ACCEPTED | Documented limit; PG/Redis evaluation + triggers in ARCHITECTURE_MAP; no horizontal-scale claim made |
 | F-16 | M | Code Agent `npm test/lint/build` executes workspace-defined scripts | ACCEPTED (by design) | Admin-only; AgentOS path approval-gated; no shell; contained FS; every run audit-logged with evidence. Residual risk stated in `docs/security/security-baseline.md` |
 | F-17 | L | Integration probes may target loopback workers | ACCEPTED (controlled) | Admin-configured endpoints only; loopback allowed by explicit hostname check; metadata/private still blocked by httpClient |
-| F-18 | L | No frontend DOM/component tests (no harness in repo) | OPEN | Mitigated by production build + backend contract tests; adding a harness is future work (REQ-TST-FE) |
+| F-18 | L | No frontend DOM/component tests (no harness in repo) | OPEN (PARTIAL) | jsdom harness added (`tests/dom/`, 13 tests: admin login/claim modal, alerts panel states). Still open for dashboard, providers, models, routing, playground, streaming, responsive and a11y views (REQ-TST-FE). |
 | F-19 | L | Docker image build unverified (no daemon in sandbox) | OPEN | CI on GitHub exercises it; Dockerfile standard multi-stage; do not claim success until CI green (Gate J) |
 | F-20 | I | Admin session tokens held in browser memory only (never localStorage) | POSITIVE | Reduces token-theft persistence; session-lifetime XSS still possible in principle → CSP mitigates; logout invalidation test-verified |
 | F-21 | I | CSRF surface | POSITIVE/minimal | Auth is `Authorization: Bearer` header (not cookies); exact-match CORS; no cookie session to ride. Documented in THREAT_MODEL |
 | F-22 | L | Request logs capped at 1,000 / ledger 5,000 rows (in-state windows) | ACCEPTED | Bounds memory/CPU (anti-amplification); long-term retention needs external store (see F-15 triggers) |
+| F-23 | M | Failed admin sign-ins were neither audited nor counted; brute-force attempts were invisible to operators | FIXED (this change) | `login_failed` signal + `admin_login_failed` audit entry recording source IP only (password never stored); `security_incident` alert rule. Test: `alerts.test.ts` “failed admin sign-ins…” |
+| F-24 | M | Rate-limit (429) and daily-quota (429) rejections were returned but not recorded, so abuse and quota exhaustion were invisible | FIXED (this change) | Bounded `signals.ts` counters at both rejection sites; `rate_limit_abuse` and `quota_exhaustion` rules. Subjects are key record IDs, never key secrets |
+| F-25 | L | State-file write failures propagated with no operator signal | FIXED (this change) | `saveState` records `storage_failure` then rethrows (behavior unchanged); `storage_failure` critical rule. Test: “a failed evaluation save surfaces as a storage_failure signal” |
 
 No critical findings remain open. High findings F-01…F-05 are fixed with
 tests. This register is the input to `docs/security/REMEDIATION_REGISTER.md`.
