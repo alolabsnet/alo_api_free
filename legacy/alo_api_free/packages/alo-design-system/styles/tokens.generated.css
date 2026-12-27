@@ -1,0 +1,198 @@
+/* GENERATED FILE. Do not edit. Source: packages/alo-design-system/tokens/tokens.json */
+/* Regenerate: node packages/alo-design-system/scripts/build-tokens.mjs */
+
+:root {
+  color-scheme: light;
+  --alo-canvas: #F6F8FC;
+  --alo-surface: #FFFFFF;
+  --alo-surface-elevated: #FFFFFF;
+  --alo-surface-subtle: #EEF2F8;
+  --alo-field: #FFFFFF;
+  --alo-foreground: #101D50;
+  --alo-muted: #5E6E85;
+  --alo-on-primary: #FFFFFF;
+  --alo-on-accent: #101D50;
+  --alo-line: #E2E8F0;
+  --alo-line-strong: #7A879C;
+  --alo-primary: #1454B8;
+  --alo-primary-hover: #0F4497;
+  --alo-primary-soft: #EEF4FC;
+  --alo-brand: #1454B8;
+  --alo-secondary: #101D50;
+  --alo-secondary-hover: #1A2B6E;
+  --alo-accent: #F4510B;
+  --alo-accent-hover: #D94408;
+  --alo-accent-text: #B83A06;
+  --alo-success: #047857;
+  --alo-success-soft: #ECFDF5;
+  --alo-warning: #92400E;
+  --alo-warning-soft: #FFFBEB;
+  --alo-error: #B91C1C;
+  --alo-error-soft: #FEF2F2;
+  --alo-info: #1454B8;
+  --alo-info-soft: #EEF4FC;
+  --alo-focus: #1454B8;
+  --alo-shadow: rgba(16, 29, 80, 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --alo-canvas: #0B1020;
+  --alo-surface: #121A33;
+  --alo-surface-elevated: #1A2446;
+  --alo-surface-subtle: #0F1730;
+  --alo-field: #0B1020;
+  --alo-foreground: #E8EDF7;
+  --alo-muted: #9AA8C2;
+  --alo-on-primary: #FFFFFF;
+  --alo-on-accent: #0B1020;
+  --alo-line: #243056;
+  --alo-line-strong: #5C6B92;
+  --alo-primary: #1454B8;
+  --alo-primary-hover: #0F4497;
+  --alo-primary-soft: #13203F;
+  --alo-brand: #7FA8F5;
+  --alo-secondary: #1A2446;
+  --alo-secondary-hover: #243056;
+  --alo-accent: #FF6A2E;
+  --alo-accent-hover: #FF7A3D;
+  --alo-accent-text: #FF7A3D;
+  --alo-success: #34D399;
+  --alo-success-soft: #0F2A22;
+  --alo-warning: #FBBF24;
+  --alo-warning-soft: #2B2110;
+  --alo-error: #F87171;
+  --alo-error-soft: #2E1516;
+  --alo-info: #7FA8F5;
+  --alo-info-soft: #13203F;
+  --alo-focus: #7FA8F5;
+  --alo-shadow: rgba(0, 0, 0, 0.45);
+}
+
+@theme inline {
+  --color-canvas: var(--alo-canvas);
+  --color-surface: var(--alo-surface);
+  --color-surface-elevated: var(--alo-surface-elevated);
+  --color-surface-subtle: var(--alo-surface-subtle);
+  --color-field: var(--alo-field);
+  --color-foreground: var(--alo-foreground);
+  --color-muted: var(--alo-muted);
+  --color-on-primary: var(--alo-on-primary);
+  --color-on-accent: var(--alo-on-accent);
+  --color-line: var(--alo-line);
+  --color-line-strong: var(--alo-line-strong);
+  --color-primary: var(--alo-primary);
+  --color-primary-hover: var(--alo-primary-hover);
+  --color-primary-soft: var(--alo-primary-soft);
+  --color-brand: var(--alo-brand);
+  --color-secondary: var(--alo-secondary);
+  --color-secondary-hover: var(--alo-secondary-hover);
+  --color-accent: var(--alo-accent);
+  --color-accent-hover: var(--alo-accent-hover);
+  --color-accent-text: var(--alo-accent-text);
+  --color-success: var(--alo-success);
+  --color-success-soft: var(--alo-success-soft);
+  --color-warning: var(--alo-warning);
+  --color-warning-soft: var(--alo-warning-soft);
+  --color-error: var(--alo-error);
+  --color-error-soft: var(--alo-error-soft);
+  --color-info: var(--alo-info);
+  --color-info-soft: var(--alo-info-soft);
+  --color-focus: var(--alo-focus);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+  --shadow-elevation-1: 0 1px 2px var(--alo-shadow);
+  --shadow-elevation-2: 0 4px 12px var(--alo-shadow);
+  --shadow-elevation-3: 0 12px 32px var(--alo-shadow);
+  --ease-alo: cubic-bezier(0.2, 0, 0, 1);
+  --duration-alo-fast: 120ms;
+  --duration-alo-base: 200ms;
+}
+
+@utility type-display {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+@utility type-h1 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+
+@utility type-h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.005em;
+  font-weight: 600;
+}
+
+@utility type-h3 {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0em;
+  font-weight: 600;
+}
+
+@utility type-body-lg {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0em;
+  font-weight: 400;
+}
+
+@utility type-body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0em;
+  font-weight: 400;
+}
+
+@utility type-small {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0em;
+  font-weight: 400;
+}
+
+@utility type-caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  font-weight: 500;
+}
+
+@utility type-label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+@utility type-technical {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

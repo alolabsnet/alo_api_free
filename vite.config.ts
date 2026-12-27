@@ -1,55 +1,38 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import {defineConfig} from 'vite';
-
-// ESM-safe __dirname (Vite's native config loader deprecates the CJS shim).
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
-    plugins: [
-      react(),
-      tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
+    plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        // Server-only modules must never enter the browser bundle. They are
+        // reached from browser-shared code only via guarded dynamic imports
+        // (runTool -> toolRegistry, resilience -> outboundTransport) that
+        // return early in the browser (`typeof window` checks), but Rollup
+        // still bundles them — and hard-fails on their named Node-builtin
+        // imports ("Readable" is not exported by "__vite-browser-external").
+        // Externalising prunes the whole server cluster from the client
+        // graph; the esbuild server bundle (dist/server.cjs) still inlines
+        // them, and the guarded dynamic imports never execute in a browser.
+        external: [
+          /(^|[\\/])toolRegistry(\.[a-z]+)?$/,
+          /(^|[\\/])(outboundTransport|safeFetch|sandboxRunner)(\.[a-z]+)?$/,
+          /core[\\/]search[\\/]/,
+        ],
       },
-    ],
-    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
-    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
-    optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
     server: {
-      // Sandbox live previews are served from *.e2b.app; Vite rejects unknown hosts with 403.
-      allowedHosts: ['.e2b.app', 'localhost', '127.0.0.1'],
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
+      // HMR can be switched off with DISABLE_HMR=true. File watching is then
+      // disabled as well, which reduces CPU use in constrained containers.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

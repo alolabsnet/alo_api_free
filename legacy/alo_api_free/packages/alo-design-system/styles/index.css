@@ -1,0 +1,65 @@
+/* ALO Labs design system: single stylesheet entry.
+   Imported once by src/index.css. Tokens live in tokens/tokens.json (generated CSS below). */
+@import "tailwindcss";
+@import "./tokens.generated.css";
+
+/* Dark mode: toggle the `dark` class on <html>. Semantic tokens switch automatically. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--alo-canvas);
+    color: var(--alo-foreground);
+  }
+
+  body {
+    background-color: var(--alo-canvas);
+    color: var(--alo-foreground);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  /* One visible focus treatment for every interactive element (WCAG 2.4.7 / 2.4.11). */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--alo-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle scrollbars for dense data panels. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--alo-line-strong);
+  border-radius: 3px;
+}
+
+/* Reduced motion: remove animation and smooth scrolling (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

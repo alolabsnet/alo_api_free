@@ -1,0 +1,613 @@
+#!/usr/bin/env node
+/**
+ * ALO AI Gateway operator CLI.
+ *
+ *   ./alo-gateway setup                 Idempotent first-time/production setup
+ *   ./alo-gateway start|stop|restart    Process lifecycle (pidfile + logfile)
+ *   ./alo-gateway status                PID, uptime, health
+ *   ./alo-gateway update                git pull + deps + build + restart
+ *   ./alo-gateway doctor                Environment diagnostics
+ *   ./alo-gateway backup                Snapshot data dir (+ manifest/sha256)
+ *   ./alo-gateway restore <dir>         Verified restore from a backup
+ *   ./alo-gateway test [-- <paths>]     Run the test suite
+ *   ./alo-gateway logs [-f] [--tail N]  Tail gateway log
+ *   ./alo-gateway providers discover    Health-check + discover models per provider
+ *   ./alo-gateway providers verify      Health-check providers only
+ *   ./alo-gateway models refresh        (Re)discover models on enabled providers
+ *   ./alo-gateway security audit        Unauthenticated-exposure probes
+ *   ./alo-gateway production-check      Production readiness gate (exit != 0 = blocked)
+ *
+ * Secrets are read from ./.env (or the process environment). They are never
+ * printed. Setup is idempotent: existing .env values, users, keys,
+ * credentials and the data directory are never overwritten or deleted.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const RUNTIME_DIR = path.join(ROOT, '.alo-gateway');
+const PID_FILE = path.join(RUNTIME_DIR, 'gateway.pid');
+const LOG_FILE = path.join(RUNTIME_DIR, 'gateway.log');
+const ENV_FILE = path.join(ROOT, '.env');
+const BACKUP_ROOT = path.join(ROOT, 'backups');
+
+// ---------------------------------------------------------------- utilities
+function readEnvFile(file) {
+  const out = {};
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m) continue;
+      let v = m[2];
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      out[m[1]] = v;
+    }
+  } catch { /* no .env yet */ }
+  return out;
+}
+let fileEnv = readEnvFile(ENV_FILE);
+function reloadEnv() { fileEnv = readEnvFile(ENV_FILE); }
+function env(name, fallback = '') {
+  return (process.env[name] ?? fileEnv[name] ?? fallback).trim();
+}
+function port() {
+  const p = Number.parseInt(env('PORT', '3000'), 10);
+  return Number.isFinite(p) && p > 0 ? p : 3000;
+}
+function baseUrl() {
+  return `http://127.0.0.1:${port()}`;
+}
+function dataDir() {
+  return env('ALO_GATEWAY_DATA_DIR') || env('GATEWAY_DATA_DIR') || path.join(ROOT, 'data');
+}
+const paint = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
+const ok = (s) => console.log(`  ${paint('32', 'PASS')} ${s}`);
+const warn = (s) => console.log(`  ${paint('33', 'WARN')} ${s}`);
+const fail = (s) => console.log(`  ${paint('31', 'FAIL')} ${s}`);
+const info = (s) => console.log(`  ${s}`);
+const head = (s) => console.log(`\n${paint('36', '==')} ${s}`);
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit', shell: false, ...opts });
+  return r.status ?? 1;
+}
+function capture(cmd, args) {
+  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8' });
+  return { status: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+}
+async function httpJson(urlPath, { method = 'GET', token, body, timeoutMs = 15000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
+  try {
+    const resp = await fetch(`${baseUrl()}${urlPath}`, {
+      method,
+      signal: controller.signal,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await resp.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = text; }
+    return { status: resp.status, data, headers: resp.headers };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function adminToken() {
+  const passcode = env('ALO_ADMIN_PASSCODE');
+  if (!passcode) throw new Error('ALO_ADMIN_PASSCODE is not set (in environment or .env). Run ./alo-gateway setup first.');
+  const { status, data } = await httpJson('/api/auth/login', { method: 'POST', body: { password: passcode } });
+  if (status !== 200 || !data?.token) throw new Error(`Admin login failed (HTTP ${status}). Check ALO_ADMIN_PASSCODE and that the gateway is running.`);
+  return data.token;
+}
+function readPid() {
+  try {
+    const pid = Number.parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10);
+    if (!Number.isFinite(pid)) return null;
+    process.kill(pid, 0);
+    return pid;
+  } catch { return null; }
+}
+function ensureRuntime() {
+  fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+}
+async function waitHealthy(timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const { status } = await httpJson('/health', { timeoutMs: 3000 });
+      if (status === 200) return true;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+// ---------------------------------------------------------------- commands
+async function cmdStart() {
+  ensureRuntime();
+  const existing = readPid();
+  if (existing) { info(`Gateway already running (pid ${existing}).`); return 0; }
+  const distServer = path.join(ROOT, 'dist', 'server.js');
+  if (!fs.existsSync(distServer)) {
+    fail('dist/server.js not found. Run ./alo-gateway setup (or npm run build) first.');
+    return 1;
+  }
+  const logFd = fs.openSync(LOG_FILE, 'a');
+  const childEnv = { ...fileEnv, ...process.env, PORT: String(port()) };
+  const child = spawn(process.execPath, [distServer], {
+    cwd: ROOT, detached: true, stdio: ['ignore', logFd, logFd], env: childEnv,
+  });
+  child.unref();
+  fs.writeFileSync(PID_FILE, `${child.pid}\n`);
+  info(`Gateway starting (pid ${child.pid}) on port ${port()}...`);
+  if (await waitHealthy()) { ok(`Healthy at ${baseUrl()}/health`); return 0; }
+  fail(`Gateway did not become healthy within 60s. See ${LOG_FILE} (./alo-gateway logs).`);
+  return 1;
+}
+
+async function cmdStop() {
+  const pid = readPid();
+  if (!pid) { info('Gateway is not running (no live pidfile).'); return 0; }
+  try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); } catch { break; }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+  fs.rmSync(PID_FILE, { force: true });
+  ok(`Gateway stopped (pid ${pid}).`);
+  return 0;
+}
+
+async function cmdRestart() {
+  await cmdStop();
+  return cmdStart();
+}
+
+async function cmdStatus() {
+  const pid = readPid();
+  head('ALO AI Gateway status');
+  if (pid) {
+    let started = 'unknown';
+    try { started = fs.statSync(PID_FILE).birthtime.toISOString(); } catch { /* ignore */ }
+    info(`Process: running (pid ${pid}, pidfile written ${started})`);
+  } else {
+    info('Process: not running (no live pidfile)');
+  }
+  try {
+    const { status, data } = await httpJson('/health', { timeoutMs: 5000 });
+    if (status === 200) {
+      ok(`Health HTTP 200 — ${JSON.stringify(data).slice(0, 200)}`);
+    } else {
+      warn(`Health endpoint returned HTTP ${status}.`);
+    }
+  } catch (err) {
+    warn(`Health check failed: ${err.message}`);
+  }
+  info(`Base URL (from PORT=${port()}): ${baseUrl()}`);
+  info(`Data dir: ${dataDir()}`);
+  info(`Log file: ${LOG_FILE}`);
+  return pid ? 0 : 1;
+}
+
+function cmdDoctor() {
+  head('Doctor — environment diagnostics');
+  let failures = 0;
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  if (nodeMajor >= 18) ok(`Node ${process.version}`); else { fail(`Node ${process.version} — >= 18 required`); failures++; }
+  if (fs.existsSync(path.join(ROOT, 'node_modules'))) ok('Dependencies installed (node_modules present)');
+  else { fail('node_modules missing — run: npm ci'); failures++; }
+  if (fs.existsSync(path.join(ROOT, 'dist', 'server.js'))) ok('Build artifact dist/server.js present');
+  else warn('dist/server.js missing — run ./alo-gateway setup or npm run build');
+  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
+  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('PROVIDER_CREDENTIAL_ENCRYPTION_KEY set (value not shown)');
+  else { fail('PROVIDER_CREDENTIAL_ENCRYPTION_KEY missing/short — production requires a persistent key; run setup'); failures++; }
+  if (env('ALO_ADMIN_PASSCODE').length >= 12) ok('ALO_ADMIN_PASSCODE set (length ok, value not shown)');
+  else { warn('ALO_ADMIN_PASSCODE missing/short — admin bootstrap will be unavailable; run setup'); }
+  try {
+    fs.mkdirSync(dataDir(), { recursive: true });
+    fs.accessSync(dataDir(), fs.constants.W_OK);
+    ok(`Data dir writable: ${dataDir()}`);
+  } catch { fail(`Data dir not writable: ${dataDir()}`); failures++; }
+  const docker = capture('docker', ['--version']);
+  if (docker.status === 0) ok(`Docker available (${docker.out.trim().split('\n')[0]})`);
+  else warn('Docker not available on PATH — local process mode only (fine for single-instance)');
+  const git = capture('git', ['--version']);
+  if (git.status === 0) ok(`Git available (${git.out.trim()})`);
+  else warn('Git not available — update command will be unavailable');
+  info(`\nDoctor ${failures === 0 ? 'passed' : `found ${failures} blocking problem(s)`}.`);
+  return failures === 0 ? 0 : 1;
+}
+
+async function cmdBackup() {
+  const src = dataDir();
+  if (!fs.existsSync(src)) { fail(`Data dir does not exist: ${src}`); return 1; }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(BACKUP_ROOT, stamp);
+  fs.mkdirSync(dest, { recursive: true });
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  walk(src);
+  const manifest = { createdAt: new Date().toISOString(), sourceDataDir: src, files: [] };
+  for (const file of files) {
+    const rel = path.relative(src, file);
+    const target = path.join(dest, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(file, target);
+    manifest.files.push({ path: rel, sha256: sha256File(target), bytes: fs.statSync(target).size });
+  }
+  fs.writeFileSync(path.join(dest, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  ok(`Backup written: ${dest} (${manifest.files.length} file(s), manifest.json included)`);
+  info('NOTE: .env (secrets) is NOT included. Store it separately and keep the encryption key with the backup.');
+  return 0;
+}
+
+async function cmdRestore(backupDir) {
+  if (!backupDir) { fail('Usage: ./alo-gateway restore <backup-dir>'); return 1; }
+  const src = path.resolve(backupDir);
+  const manifestPath = path.join(src, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) { fail(`No manifest.json in ${src} — refusing to restore unverified data.`); return 1; }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  for (const f of manifest.files) {
+    const file = path.join(src, f.path);
+    if (!fs.existsSync(file)) { fail(`Backup file missing: ${f.path}`); return 1; }
+    if (sha256File(file) !== f.sha256) { fail(`Checksum mismatch: ${f.path} — backup corrupt, restore aborted.`); return 1; }
+  }
+  ok(`Verified ${manifest.files.length} file(s) against manifest.`);
+  const pid = readPid();
+  if (pid) { info('Stopping gateway before restore...'); await cmdStop(); }
+  const dest = dataDir();
+  const snapshot = `${dest}.pre-restore-${Date.now()}`;
+  if (fs.existsSync(dest)) fs.renameSync(dest, snapshot);
+  fs.mkdirSync(dest, { recursive: true });
+  for (const f of manifest.files) {
+    const target = path.join(dest, f.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(src, f.path), target);
+  }
+  ok(`Restored into ${dest} (previous contents kept at ${snapshot}).`);
+  return cmdStart();
+}
+
+function cmdTest(extraArgs) {
+  const args = ['test', ...(extraArgs.length ? extraArgs : [])];
+  // Default: full suite via npm test. With args: npx tsx --test <paths>.
+  if (extraArgs.length) return run('npx', ['tsx', '--test', ...extraArgs]);
+  return run('npm', args);
+}
+
+function cmdLogs(args) {
+  const follow = args.includes('-f') || args.includes('--follow');
+  const tailIdx = args.indexOf('--tail');
+  const tail = tailIdx >= 0 ? Math.max(1, Number.parseInt(args[tailIdx + 1] || '100', 10) || 100) : 100;
+  if (!fs.existsSync(LOG_FILE)) { info(`No log file yet at ${LOG_FILE}.`); return 0; }
+  const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/);
+  console.log(lines.slice(-tail).join('\n'));
+  if (follow) {
+    info('— following (Ctrl-C to stop) —');
+    let pos = fs.statSync(LOG_FILE).size;
+    const iv = setInterval(() => {
+      try {
+        const size = fs.statSync(LOG_FILE).size;
+        if (size > pos) {
+          const fd = fs.openSync(LOG_FILE, 'r');
+          const buf = Buffer.alloc(size - pos);
+          fs.readSync(fd, buf, 0, buf.length, pos);
+          fs.closeSync(fd);
+          process.stdout.write(buf.toString('utf8'));
+          pos = size;
+        }
+      } catch { /* rotated/truncated */ }
+    }, 500);
+    process.on('SIGINT', () => { clearInterval(iv); process.exit(0); });
+  }
+  return 0;
+}
+
+async function cmdProviders(action) {
+  const token = await adminToken();
+  const { status, data } = await httpJson('/admin/providers', { token });
+  const providers = Array.isArray(data) ? data : (data?.providers ?? data?.data);
+  if (status !== 200 || !Array.isArray(providers)) { fail(`Could not list providers (HTTP ${status}).`); return 1; }
+  head(`Providers ${action} — ${providers.length} configured`);
+  let failures = 0;
+  for (const p of providers) {
+    const label = `${p.name} [${p.id}]`;
+    if (action === 'verify') {
+      try {
+        const r = await httpJson(`/admin/providers/${encodeURIComponent(p.id)}/finish-connect`, { method: 'POST', token, body: { healthCheck: true, discover: false }, timeoutMs: 30000 });
+        const healthy = r.data?.healthStatus ?? 'unknown';
+        info(`${label}: health -> ${healthy} (HTTP ${r.status})`);
+        if (r.status !== 200) failures++;
+      } catch (err) { warn(`${label}: health check error: ${err.message}`); failures++; }
+    } else {
+      try {
+        const r = await httpJson(`/admin/providers/${encodeURIComponent(p.id)}/finish-connect`, { method: 'POST', token, body: { healthCheck: true, discover: true }, timeoutMs: 60000 });
+        if (r.status === 200) ok(`${label}: health=${r.data.healthStatus} discovered=${r.data.discoveredCount} registered=${r.data.registeredCount}`);
+        else { warn(`${label}: finish-connect HTTP ${r.status} — ${JSON.stringify(r.data).slice(0, 160)}`); failures++; }
+      } catch (err) { warn(`${label}: finish-connect error: ${err.message}`); failures++; }
+    }
+  }
+  info(failures === 0 ? 'All providers processed.' : `${failures} provider(s) had problems (see above).`);
+  return failures === 0 ? 0 : 1;
+}
+
+async function cmdModelsRefresh() {
+  return cmdProviders('discover');
+}
+
+async function cmdSecurityAudit() {
+  head('Security audit — unauthenticated exposure probes');
+  let failures = 0;
+  const probes = [
+    ['GET /admin/overview', '/admin/overview', { method: 'GET' }],
+    ['GET /admin/keys', '/admin/keys', { method: 'GET' }],
+    ['POST /api/decisions/classify', '/api/decisions/classify', { method: 'POST', body: {} }],
+    ['POST /api/thinking/analyze', '/api/thinking/analyze', { method: 'POST', body: {} }],
+    ['POST /api/playground/run', '/api/playground/run', { method: 'POST', body: {} }],
+    // /v1/models is an intentional public catalog (discoverability); probed separately below for secret leakage.
+  ];
+  for (const [label, urlPath, opts] of probes) {
+    try {
+      const { status } = await httpJson(urlPath, { ...opts, timeoutMs: 8000 });
+      if (status === 401 || status === 403) ok(`${label} -> HTTP ${status} (auth required)`);
+      else { fail(`${label} -> HTTP ${status} (EXPECTED 401/403!)`); failures++; }
+    } catch (err) { fail(`${label}: probe error: ${err.message}`); failures++; }
+  }
+  // Public catalog endpoints must not leak secrets or config status.
+  for (const [label, urlPath] of [['GET /v1/models', '/v1/models'], ['GET /v1/providers', '/v1/providers']]) {
+    try {
+      const { status, data } = await httpJson(urlPath, { timeoutMs: 8000 });
+      const raw = JSON.stringify(data ?? '');
+      const leaked = ['accountHint', 'encryptedAccessToken', 'apiKey', 'hasEnvKey', 'hasStoredCredential', 'ownerEmail', 'ciphertext'].filter((k) => raw.includes(`"${k}"`));
+      if (status === 200 && leaked.length === 0) ok(`${label} public but secret-free`);
+      else { fail(`${label} -> HTTP ${status}${leaked.length ? ` leaks: ${leaked.join(', ')}` : ''}`); failures++; }
+    } catch (err) { fail(`${label}: probe error: ${err.message}`); failures++; }
+  }
+  // Security headers on the public health endpoint.
+  try {
+    const { status, headers } = await httpJson('/health', { timeoutMs: 8000 });
+    if (status === 200) {
+      const present = ['x-content-type-options', 'content-security-policy'].filter((h) => headers.get(h));
+      if (present.length === 2) ok('Security headers present on /health (nosniff + CSP)');
+      else warn(`Missing security headers on /health: ${['x-content-type-options', 'content-security-policy'].filter((h) => !headers.get(h)).join(', ')}`);
+    }
+  } catch (err) { warn(`/health probe failed: ${err.message}`); }
+  // Config posture (booleans only — never values).
+  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
+  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('Persistent encryption key configured');
+  else { fail('No persistent encryption key — stored credentials will use an ephemeral dev key and be lost on restart'); failures++; }
+  try {
+    const token = await adminToken();
+    const { data } = await httpJson('/admin/routing', { token });
+    const policy = data?.routingPolicy ?? data;
+    if (policy) {
+      if (policy.allowPaidFallback === false) ok('Paid fallback is DISABLED in routing policy');
+      else { warn(`Paid fallback state: allowPaidFallback=${policy.allowPaidFallback} — directive requires OFF unless explicitly enabled by an admin`); }
+      if (policy.enablePaidModels === false) ok('Paid models disabled in routing policy');
+    }
+  } catch (err) { warn(`Could not read routing policy for posture check: ${err.message}`); }
+  info(failures === 0 ? '\nSecurity audit: no blocking findings.' : `\nSecurity audit: ${failures} blocking finding(s).`);
+  return failures === 0 ? 0 : 1;
+}
+
+async function cmdProductionCheck() {
+  head('Production readiness check');
+  const blockers = [];
+  const notes = [];
+  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
+  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('Persistent credential encryption key configured');
+  else blockers.push('PROVIDER_CREDENTIAL_ENCRYPTION_KEY missing/short — stored credentials would be undecryptable after restart');
+  if (env('ALO_ADMIN_PASSCODE').length >= 12) ok('Admin passcode configured');
+  else blockers.push('ALO_ADMIN_PASSCODE missing/short — no secure admin bootstrap');
+  const cors = env('ALO_CORS_ORIGINS');
+  if (cors && cors.includes('*')) blockers.push('ALO_CORS_ORIGINS contains wildcard *');
+  else if (cors) ok('CORS origins explicitly configured');
+  else notes.push('ALO_CORS_ORIGINS unset — gateway default (same-origin + APP_URL) applies; set explicitly for production');
+  const appUrl = env('APP_URL') || env('ALO_APP_URL');
+  if (/^https:\/\//.test(appUrl)) ok(`APP_URL is HTTPS (${appUrl})`);
+  else if (env('NODE_ENV') === 'production') blockers.push(`APP_URL must be an HTTPS origin in production (current: ${appUrl || 'unset'}) — terminate TLS at a reverse proxy`);
+  else notes.push(`APP_URL is not set to an HTTPS origin (current: ${appUrl || 'unset'}) — put the gateway behind TLS before exposing it`);
+  try {
+    const { status } = await httpJson('/health', { timeoutMs: 5000 });
+    if (status === 200) ok('Gateway healthy');
+    else blockers.push(`Health endpoint HTTP ${status}`);
+  } catch { blockers.push('Gateway not reachable on /health — start it with ./alo-gateway start'); }
+  try {
+    const token = await adminToken();
+    const { data } = await httpJson('/admin/routing', { token });
+    const policy = data?.routingPolicy ?? data;
+    if (policy?.allowPaidFallback === false) ok('Paid fallback disabled (free-first invariant)');
+    else if (policy) blockers.push('Paid fallback is ENABLED — directive requires it OFF by default');
+  } catch (err) { notes.push(`Routing policy check skipped: ${err.message}`); }
+  if (fs.existsSync(BACKUP_ROOT) && fs.readdirSync(BACKUP_ROOT).length > 0) ok('At least one backup exists under backups/');
+  else notes.push('No backups yet — run ./alo-gateway backup (and schedule it)');
+  notes.push('Single-instance JSON store: suitable for one gateway host. For multi-instance HA, migrate to PostgreSQL + Redis (see docs/operations/BACKUP_AND_RESTORE.md).');
+  for (const n of notes) warn(n);
+  if (blockers.length) {
+    head('NOT PRODUCTION READY — blockers:');
+    for (const b of blockers) fail(b);
+    return 1;
+  }
+  head('PRODUCTION READY (configuration gates passed; provider credentials and live upstreams still require per-provider TESTING — see PROVIDER_GUIDE.md)');
+  return 0;
+}
+
+async function cmdUpdate() {
+  head('Update — git pull, deps, build, restart');
+  const dirty = capture('git', ['status', '--porcelain']);
+  if (dirty.status === 0 && dirty.out.trim()) {
+    fail('Working tree has uncommitted changes. Commit or stash them first — update refuses to overwrite local work.');
+    return 1;
+  }
+  if (run('git', ['pull', '--ff-only']) !== 0) { fail('git pull --ff-only failed.'); return 1; }
+  if (run('npm', ['ci']) !== 0) { fail('npm ci failed.'); return 1; }
+  if (run('npm', ['run', 'build']) !== 0) { fail('Build failed.'); return 1; }
+  ok('Updated and rebuilt.');
+  return cmdRestart();
+}
+
+async function cmdSetup() {
+  ensureRuntime();
+  head('ALO AI Gateway setup — phase 1/9: environment inspection');
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  info(`Node ${process.version}; platform ${process.platform}/${process.arch}; root ${ROOT}`);
+  if (nodeMajor < 18) { fail('Node >= 18 required.'); return 1; }
+  ok('Node version acceptable');
+
+  head('phase 2/9: repository preparation (deps, typecheck, tests, build)');
+  if (run('npm', ['ci']) !== 0) { fail('npm ci failed — see output above.'); return 1; }
+  ok('Dependencies installed from lockfile');
+  if (run('npx', ['tsc', '--noEmit']) !== 0) { fail('Typecheck failed.'); return 1; }
+  ok('TypeScript strict check passed');
+  if (run('npm', ['test']) !== 0) { fail('Test suite failed. Setup aborted before deployment.'); return 1; }
+  ok('Test suite passed');
+  if (run('npm', ['run', 'build']) !== 0) { fail('Build failed.'); return 1; }
+  ok('Build produced dist/server.js + SPA');
+
+  head('phase 3/9: configuration (idempotent; existing values never overwritten)');
+  const updates = {};
+  const setIfMissing = (name, value, why) => {
+    if ((fileEnv[name] ?? '').trim()) { info(`${name}: already set in .env (kept)`); return; }
+    updates[name] = value;
+    info(`${name}: generated (${why}; value not printed)`);
+  };
+  setIfMissing('PROVIDER_CREDENTIAL_ENCRYPTION_KEY', crypto.randomBytes(32).toString('hex'), 'persistent 256-bit key');
+  setIfMissing('ALO_ADMIN_PASSCODE', crypto.randomBytes(18).toString('base64url'), 'initial admin bootstrap passcode — retrieve from .env on the host');
+  setIfMissing('PORT', '3000', 'default gateway port');
+  if (Object.keys(updates).length) {
+    const prefix = fs.existsSync(ENV_FILE) ? '' : '# ALO AI Gateway — generated by ./alo-gateway setup\n';
+    const lines = Object.entries(updates).map(([k, v]) => `${k}=${v}`);
+    fs.appendFileSync(ENV_FILE, `${prefix}${lines.join('\n')}\n`);
+    reloadEnv();
+    ok(`Wrote ${Object.keys(updates).length} new setting(s) to .env`);
+  } else {
+    ok('.env already complete — nothing changed');
+  }
+  info('Secrets live only in .env (git-ignored). Never commit or print them.');
+
+  head('phase 4/9: infrastructure (data dir, compose sanity)');
+  fs.mkdirSync(dataDir(), { recursive: true });
+  ok(`Data dir ready: ${dataDir()}`);
+  const compose = path.join(ROOT, 'docker-compose.yml');
+  if (fs.existsSync(compose)) {
+    const d = capture('docker', ['compose', 'config', '-q']);
+    if (d.status === 0) ok('docker-compose.yml validates (docker compose config)');
+    else warn('docker-compose.yml present but docker validation unavailable/failed — local process mode will be used');
+  } else {
+    info('No docker-compose.yml — local process mode (single-instance JSON store).');
+  }
+
+  head('phase 5/9: deployment (start + health)');
+  const started = await cmdStart();
+  if (started !== 0) { fail('Gateway failed to start — inspect ./alo-gateway logs.'); return 1; }
+
+  head('phase 6/9: provider discovery (verified presets + local engines)');
+  try {
+    const token = await adminToken();
+    const { data } = await httpJson('/admin/providers/presets', { token });
+    const presets = Array.isArray(data) ? data : (data?.presets ?? []);
+    info(`${presets.length} verified provider presets available in the admin UI.`);
+    const checks = [
+      ['Ollama (default)', 'http://127.0.0.1:11434/api/tags'],
+      ['vLLM (default)', 'http://127.0.0.1:8000/v1/models'],
+      ['LM Studio (default)', 'http://127.0.0.1:1234/v1/models'],
+    ];
+    for (const [label, url] of checks) {
+      try {
+        const c = new AbortController();
+        const t = setTimeout(() => c.abort(), 2500);
+        const r = await fetch(url, { signal: c.signal });
+        clearTimeout(t);
+        info(`${label}: reachable (HTTP ${r.status}) at ${url} — add it in /admin/ai/providers if not present`);
+      } catch { info(`${label}: not reachable at ${url} (optional — gateway works without local engines)`); }
+    }
+  } catch (err) {
+    warn(`Provider catalog check skipped: ${err.message}`);
+  }
+  info('No credentials are fabricated. Connect providers in the admin UI (OAuth/API key/local) — see PROVIDER_GUIDE.md.');
+
+  head('phase 7/9: security verification');
+  await cmdSecurityAudit();
+
+  head('phase 8/9: final verification (health + routing policy)');
+  try {
+    const token = await adminToken();
+    const { data } = await httpJson('/admin/routing', { token });
+    const policy = data?.routingPolicy ?? data;
+    if (policy?.allowPaidFallback === false) ok('Free-first invariant: paid fallback OFF');
+    else warn('Paid fallback state could not be confirmed OFF — check Admin → Routing');
+  } catch (err) { warn(`Routing verification skipped: ${err.message}`); }
+
+  head('phase 9/9: final report');
+  info(`Gateway URL (local): ${baseUrl()}`);
+  info(`Admin UI:            ${baseUrl()}/admin`);
+  info(`Health:              ${baseUrl()}/health`);
+  info(`Logs:                ./alo-gateway logs`);
+  info(`Backup:              ./alo-gateway backup`);
+  info('');
+  info('Next manual steps (cannot be automated safely):');
+  info('  1. Put the gateway behind HTTPS (reverse proxy / TLS) and set APP_URL + ALO_CORS_ORIGINS.');
+  info('  2. In the admin UI: connect providers, then run discovery (Providers → Finish connect).');
+  info('  3. Create client API keys for Claude Code / OpenAI-compatible apps (Admin → API Keys).');
+  info('  4. Run ./alo-gateway production-check and resolve every blocker.');
+  ok('Setup complete (idempotent — safe to re-run).');
+  return 0;
+}
+
+// ---------------------------------------------------------------- main
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  const SUBCOMMANDS = new Set(['providers', 'models', 'security']);
+  const sub = SUBCOMMANDS.has(command) && rest[0] && !rest[0].startsWith('-') ? rest[0] : null;
+  const argsAfter = sub ? rest.slice(1) : rest;
+  switch (command) {
+    case 'setup': return cmdSetup();
+    case 'start': return cmdStart();
+    case 'stop': return cmdStop();
+    case 'restart': return cmdRestart();
+    case 'status': return cmdStatus();
+    case 'doctor': return cmdDoctor();
+    case 'update': return cmdUpdate();
+    case 'backup': return cmdBackup();
+    case 'restore': return cmdRestore(argsAfter[0]);
+    case 'test': return cmdTest(argsAfter);
+    case 'logs': return cmdLogs(argsAfter);
+    case 'production-check': return cmdProductionCheck();
+    case 'security': if (sub === 'audit') return cmdSecurityAudit(); break;
+    case 'providers':
+      if (sub === 'discover') return cmdProviders('discover');
+      if (sub === 'verify') return cmdProviders('verify');
+      break;
+    case 'models': if (sub === 'refresh') return cmdModelsRefresh(); break;
+    default:
+      console.log(`ALO AI Gateway CLI\n\nUsage:\n  ./alo-gateway setup                         Idempotent setup (9 phases)\n  ./alo-gateway start|stop|restart|status   Process lifecycle\n  ./alo-gateway update                        git pull + deps + build + restart\n  ./alo-gateway doctor                        Environment diagnostics\n  ./alo-gateway backup | restore <dir>        Verified backup/restore\n  ./alo-gateway test [paths...]               Run tests\n  ./alo-gateway logs [-f] [--tail N]          Tail logs\n  ./alo-gateway providers discover|verify     Provider health + model discovery\n  ./alo-gateway models refresh                Rediscover models on enabled providers\n  ./alo-gateway security audit                Unauthenticated-exposure probes\n  ./alo-gateway production-check              Production readiness gate\n`);
+      return command ? 1 : 0;
+  }
+  console.error(`Unknown or incomplete command: ${[command, sub].filter(Boolean).join(' ')}`);
+  return 1;
+}
+
+main()
+  .then((code) => process.exit(code ?? 0))
+  .catch((err) => {
+    console.error(`alo-gateway: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });

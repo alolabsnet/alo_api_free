@@ -1,6 +1,8 @@
 {
-  "name": "ALO AI Gateway",
-  "description": "Multi-provider AI inference gateway and control plane for ALO Labs featuring free-first routing, Anthropic and OpenAI protocol compatibility, API key governance, and Gemini Decisions routing.",
+  "name": "ALO AI",
+  "description": "Multi-provider AI Orchestration console. Manage and compare OpenAI, Claude, Gemini, DeepSeek, and more in a resilient developer-grade dashboard with multi-agent orchestration.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

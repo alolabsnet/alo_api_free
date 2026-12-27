@@ -1,0 +1,1509 @@
+# ALO AI GATEWAY
+## MASTER ENGINEERING, IMPLEMENTATION, INTEGRATION & PRODUCTION DEPLOYMENT SPECIFICATION
+
+**Project:** ALO AI Gateway  
+**Parent Platform:** ALO Labs  
+**Primary Domain:** ai.alolabs.net  
+**Parent Website:** https://alolabs.net  
+**Deployment Target:** Existing ALO Labs Ubuntu infrastructure  
+**Primary Users:** Personal account + ALO Labs users  
+**Infrastructure Strategy:** Hybrid (self-owned gateway + external free-tier providers + local models)  
+**Primary Objective:** Maximum legitimate free inference availability with intelligent routing and automatic fallback  
+**API Authentication:** Existing ALO Labs API-key infrastructure  
+**Architecture Type:** Multi-provider AI inference gateway and model management platform
+
+---
+
+# SECTION 1 — PROJECT MISSION
+
+Build a production-grade, self-managed AI inference gateway under the ALO Labs ecosystem.
+
+The platform must allow the owner and authorized ALO Labs users to access multiple AI models through a single unified ALO API key.
+
+Users must not need to configure individual upstream provider credentials.
+
+ALO AI Gateway will securely manage upstream provider integrations, model discovery, routing, quotas, availability, health checks, inference requests, streaming responses, usage accounting, and fallback mechanisms.
+
+The platform must support:
+
+1. Claude Code.
+2. Claude Desktop where compatible gateway configuration is supported.
+3. OpenAI-compatible clients.
+4. Custom applications using ALO API keys.
+5. Local AI inference engines.
+6. External hosted free-tier AI providers.
+7. Paid providers when explicitly enabled.
+8. Future AI tools and agent applications.
+
+The gateway must remain operational even when one external provider becomes unavailable, rate-limited, or quota-exhausted, provided another compatible and available target exists.
+
+**Critical requirement:** Never describe a model as unlimited, permanently free, or available unless its actual provider policy and availability support that claim.
+
+---
+
+# SECTION 2 — EXISTING ALO LABS PROJECT IS THE CANONICAL FOUNDATION
+
+Before writing code, inspect the existing production ALO Labs project.
+
+Canonical repository/workspace:
+
+`/home/user/alolabs`
+
+Production website:
+
+`https://alolabs.net`
+
+The existing ALO Labs application is the canonical platform.
+
+The implementation must reuse existing:
+
+- Authentication.
+- User accounts.
+- Sessions.
+- Admin and super-admin authorization.
+- API-key management conventions.
+- Subscription and access management.
+- Database infrastructure and migration conventions.
+- Dashboard components.
+- Existing UI design system.
+- Logging and operational conventions.
+
+The previously established ALO Labs implementation uses Next.js and an existing SQLite/Drizzle foundation. Verify the actual current repository and production state before relying on these assumptions.
+
+## Absolute restrictions
+
+DO NOT:
+
+- Create a second independent user authentication system.
+- Create an unrelated API-key ecosystem.
+- Replace the existing ALO Labs database.
+- Introduce an unnecessary second user database.
+- Break existing products or dashboard functionality.
+- Modify unrelated product behavior without authorization.
+- Replace the existing production deployment configuration without an audit.
+- Copy production secrets into GitHub.
+- Assume that a local development build is equivalent to production deployment.
+
+All ALO AI Gateway authorization must ultimately be governed by ALO Labs.
+
+A separate operational database or inference cache is permitted only when justified, isolated, documented, and consistent with the existing platform architecture.
+
+---
+
+# SECTION 3 — REQUIRED SYSTEM ARCHITECTURE
+
+Build the following logical architecture.
+
+                         ALO LABS
+                             |
+                   Existing Authentication
+                             |
+                    Existing API Keys
+                             |
+                       ALO AI GATEWAY
+                             |
+                 Unified API Authentication
+                             |
+                  Request Normalization
+                             |
+                   Intelligent Router
+                             |
+             Capability and Availability Filter
+                             |
+                   Provider Selection
+                             |
+          +------------------+------------------+
+          |                  |                  |
+     FREE PROVIDERS     LOCAL INFERENCE     PAID PROVIDERS
+          |                  |                  |
+      Gemini API          Ollama              Anthropic
+      OpenRouter          vLLM                OpenAI
+      Other APIs          Future Engines      Other APIs
+          |                  |                  |
+          +------------------+------------------+
+                             |
+                     Response Normalizer
+                             |
+                  Streaming / Non-streaming
+                             |
+                   Usage and Cost Tracking
+                             |
+                     ALO LABS DASHBOARD
+
+This is a logical architecture, not a requirement to deploy every component as a separate service.
+
+Prefer a modular implementation with minimal operational complexity.
+
+---
+
+# SECTION 4 — DOMAIN AND API STRUCTURE
+
+Primary gateway domain:
+
+`https://ai.alolabs.net`
+
+Recommended endpoints:
+
+## Core endpoints
+
+- GET `/health`
+- GET `/ready`
+- GET `/v1/models`
+- GET `/v1/providers`
+- GET `/v1/models/availability`
+- POST `/v1/messages`
+- POST `/v1/messages/count_tokens` (only where accurate compatibility is implemented)
+- POST `/v1/chat/completions`
+- POST `/v1/responses` (only when compatibility is implemented)
+- POST `/v1/embeddings` (when supported)
+- GET `/v1/usage`
+
+## Administrative endpoints
+
+- GET `/admin/providers`
+- POST `/admin/providers`
+- PATCH `/admin/providers/:id`
+- DELETE `/admin/providers/:id`
+- GET `/admin/models`
+- POST `/admin/models/discover`
+- PATCH `/admin/models/:id`
+- GET `/admin/routing`
+- PATCH `/admin/routing`
+- GET `/admin/health`
+- GET `/admin/usage`
+- GET `/admin/errors`
+
+All administrative endpoints must require existing ALO Labs administrative authorization.
+
+Do not expose administrative operations through ordinary user API keys.
+
+---
+
+# SECTION 5 — SINGLE ALO API KEY SYSTEM
+
+This is one of the highest-priority requirements.
+
+Use the existing ALO Labs API-key mechanism.
+
+A user should be able to create an AI Gateway key through the existing dashboard or authorized API-key management interface.
+
+Example:
+
+`sk-alo-ai-xxxxxxxxxxxxxxxx`
+
+The example is illustrative, not a real credential.
+
+## API key requirements
+
+- Reuse the existing API-key issuance system.
+- Reuse existing key ownership and authorization.
+- Support revocation.
+- Support expiration where supported.
+- Support product-level permissions.
+- Support per-user rate limits.
+- Support usage limits.
+- Support optional model restrictions.
+- Support audit records.
+- Hash keys at rest using an appropriate secure one-way hash.
+- Display full secrets only at creation time.
+- Never log raw API keys.
+- Never store provider credentials in user-visible API-key records.
+
+## Authentication compatibility
+
+Support:
+
+1. Bearer token authentication.
+2. Anthropic-compatible `x-api-key` authentication.
+3. Appropriate Claude Code authentication conventions.
+
+Normalize these methods into the existing ALO Labs authentication and authorization layer.
+
+The gateway must resolve:
+
+- User identity.
+- API-key identity.
+- Product permissions.
+- Model permissions.
+- Usage limits.
+- Subscription status.
+- Tenant or organizational boundaries where supported by the existing platform.
+
+Do not invent a parallel tenant system.
+
+---
+
+# SECTION 6 — PROVIDER INTEGRATION FRAMEWORK
+
+Create a modular provider adapter architecture.
+
+Each provider adapter must implement a consistent interface.
+
+Conceptual interface:
+
+- discoverModels()
+- checkHealth()
+- checkAvailability()
+- getCapabilities()
+- estimateRequestCost()
+- translateRequest()
+- executeRequest()
+- executeStream()
+- normalizeResponse()
+- normalizeError()
+- getQuotaStatus()
+
+Actual method signatures must follow the chosen implementation language and architecture.
+
+## Initial providers
+
+### A. OpenRouter
+
+Website: https://openrouter.ai/
+
+Implement:
+
+- API authentication.
+- Model discovery.
+- Free model filtering.
+- Provider availability checks.
+- Rate-limit handling.
+- Quota monitoring where exposed.
+- Streaming.
+- Tool calling where supported.
+- Context-window metadata.
+- Provider error normalization.
+
+Do not assume every OpenRouter model is free.
+
+Use the provider's current pricing and model metadata rather than hardcoded assumptions.
+
+### B. Google Gemini API
+
+Documentation:
+
+https://ai.google.dev/gemini-api/docs
+
+Implement:
+
+- Model discovery where supported.
+- Free-tier eligibility tracking.
+- Rate limits.
+- Usage limits.
+- Streaming.
+- Function calling where supported.
+- Capability mapping.
+- Quota exhaustion detection.
+
+Never assume every Gemini model or account has free access.
+
+### C. Ollama
+
+Website:
+
+https://ollama.com/
+
+Implement:
+
+- Local server connection.
+- Local model discovery.
+- Model availability checks.
+- Streaming.
+- Model loading status where available.
+- Context configuration.
+- Tool-calling capability checks.
+- Memory and GPU resource monitoring where possible.
+
+### D. vLLM
+
+Website:
+
+https://github.com/vllm-project/vllm
+
+Implement:
+
+- OpenAI-compatible inference.
+- Model discovery where supported.
+- Streaming.
+- Health monitoring.
+- GPU and resource monitoring where available.
+- Concurrency configuration.
+- Timeout and overload handling.
+
+### E. Future provider adapters
+
+Design the system to add:
+
+- Hugging Face inference services.
+- Additional free-tier inference APIs.
+- Anthropic API.
+- OpenAI API.
+- Other compatible providers.
+
+A provider must not be activated merely because its model appears in a discovery response.
+
+It must pass authentication, availability, capability, and inference validation.
+
+---
+
+# SECTION 7 — FREE MODEL DISCOVERY AND MANAGEMENT
+
+Build a dynamic model registry.
+
+The system must distinguish:
+
+1. Free-tier hosted models.
+2. Free models with restricted quotas.
+3. Locally hosted models.
+4. Paid hosted models.
+5. Disabled models.
+6. Unverified models.
+
+Each model record should include, when available:
+
+- Provider ID.
+- Provider model ID.
+- Display name.
+- Context window.
+- Input modalities.
+- Output modalities.
+- Tool-calling support.
+- Streaming support.
+- Reasoning capability.
+- Structured output support.
+- Pricing.
+- Free-tier status.
+- Rate limits.
+- Availability.
+- Last health-check time.
+- Last successful inference time.
+- Administrative status.
+
+## Discovery rules
+
+Model discovery must not automatically enable every discovered model.
+
+New models must enter a pending-validation state.
+
+The validation process should:
+
+1. Discover the model.
+2. Retrieve provider metadata.
+3. Check access permissions.
+4. Check pricing and free-tier status.
+5. Verify capabilities.
+6. Execute a safe test request.
+7. Verify streaming where supported.
+8. Verify tool calling where claimed.
+9. Mark the model validated or failed.
+
+Provide manual approval and automatic revalidation policies.
+
+Do not send expensive or unnecessary test requests.
+
+---
+
+# SECTION 8 — MAXIMUM FREE USAGE ENGINE
+
+This is the primary product objective.
+
+Build a Free Usage Optimization Engine.
+
+Its purpose is to maximize legitimate available free inference while respecting every provider's policies.
+
+It must not bypass provider quotas, rotate accounts to evade limits, create unauthorized accounts, or misrepresent traffic.
+
+## Routing priority
+
+Default priority:
+
+1. Available and validated local models.
+2. Available external free-tier models.
+3. Other eligible free-tier providers.
+4. Paid providers only when explicitly permitted by the user's policy.
+
+The Super Admin must be able to change this priority.
+
+## Free model selection
+
+When a request arrives:
+
+1. Authenticate the ALO API key.
+2. Identify the requested model or automatic routing preference.
+3. Determine the required capabilities.
+4. Find compatible validated models.
+5. Exclude unhealthy providers.
+6. Exclude exhausted or unavailable quotas.
+7. Apply model priority.
+8. Select an eligible target.
+9. Dispatch the request.
+10. Monitor the response.
+
+## Important fallback rule
+
+A fallback model must be compatible with the original request.
+
+For example:
+
+- A tool-calling request cannot silently fall back to a model that lacks tool calling.
+- A vision request cannot fall back to a text-only model.
+- A large-context request cannot fall back to a model with insufficient context capacity.
+- A structured-output request cannot silently lose required response guarantees.
+
+If no compatible free target exists, return an honest, structured error.
+
+Never silently switch to a paid model unless the user's configured policy explicitly permits it.
+
+---
+
+# SECTION 9 — AUTOMATIC FALLBACK AND RECOVERY ENGINE
+
+Implement a dedicated fallback engine.
+
+Handle:
+
+- HTTP 429.
+- HTTP 500.
+- HTTP 502.
+- HTTP 503.
+- HTTP 504.
+- Connection errors.
+- Provider timeouts.
+- Quota exhaustion.
+- Provider overload.
+- Invalid model identifiers.
+- Unsupported capabilities.
+
+## Retry strategy
+
+Use:
+
+- Bounded retries.
+- Exponential backoff.
+- Randomized jitter.
+- Provider-specific cooldowns.
+- Circuit breakers.
+- Per-provider concurrency limits.
+- Request deadlines.
+- Idempotency protection where appropriate.
+
+Do not retry indefinitely.
+
+Do not duplicate non-idempotent operations.
+
+## Streaming safety
+
+Streaming requests require special handling.
+
+Before a response begins, the gateway may select another compatible provider after a dispatch failure.
+
+After response content has already been delivered to the client, do not silently restart the request on a different model and concatenate incompatible outputs.
+
+Return a controlled stream error if safe recovery is impossible.
+
+The client must receive an accurate error.
+
+## Circuit breaker states
+
+- CLOSED: Normal operation.
+- OPEN: Provider temporarily blocked.
+- HALF_OPEN: Limited recovery testing.
+
+Store circuit-breaker state using an appropriate shared mechanism if multiple gateway instances are deployed.
+
+---
+
+# SECTION 10 — CLAUDE CODE COMPATIBILITY
+
+This section is mandatory.
+
+The gateway must provide genuine Anthropic Messages API compatibility, not just an endpoint with the correct URL.
+
+Required support:
+
+- POST `/v1/messages`
+- Anthropic request structure.
+- System instructions.
+- User and assistant messages.
+- Text content blocks.
+- Tool definitions.
+- Tool-use content blocks.
+- Tool results.
+- Streaming SSE events.
+- Stop reasons.
+- Usage metadata.
+- Error mapping.
+- Context handling.
+- Model selection.
+
+Support Claude Code's actual protocol requirements through documented and tested compatibility.
+
+## Model routing
+
+Users should be able to configure a preferred model.
+
+Provide aliases such as:
+
+- `alo-auto`
+- `alo-free`
+- `alo-coding`
+- `alo-local`
+- `alo-fast`
+- `alo-reasoning`
+
+Aliases must resolve to real, validated models according to routing policy.
+
+Do not promise that arbitrary third-party models can fully reproduce Anthropic-specific behavior.
+
+## Claude Code configuration
+
+Provide an installation guide using the gateway domain and ALO API key.
+
+Example for compatible Bearer authentication:
+
+```bash
+export ANTHROPIC_BASE_URL="https://ai.alolabs.net"
+export ANTHROPIC_AUTH_TOKEN="YOUR_ALO_API_KEY"
+
+claude
+```
+
+Where `x-api-key` authentication is used instead, test and document the supported Claude Code authentication configuration.
+
+Do not assume the two authentication methods are interchangeable in every client version.
+
+Also test model selection, model aliases, streaming, tool calls, and long-context sessions with actual Claude Code versions.
+
+---
+
+# SECTION 11 — CLAUDE DESKTOP COMPATIBILITY
+
+Provide a separate configuration guide for Claude Desktop.
+
+The gateway should support the appropriate Anthropic-compatible inference endpoint.
+
+Document:
+
+- Gateway base URL.
+- API key.
+- Authentication header.
+- Model discovery.
+- Model picker configuration.
+- Streaming timeout.
+- Error diagnostics.
+
+Do not confuse Claude Desktop's gateway configuration with MCP server configuration.
+
+Test actual Claude Desktop compatibility before declaring it supported.
+
+---
+
+# SECTION 12 — OPENAI-COMPATIBLE API
+
+Provide a separate OpenAI-compatible API interface.
+
+Initial endpoint:
+
+`POST /v1/chat/completions`
+
+Support:
+
+- Standard messages.
+- Streaming.
+- Model aliases.
+- Usage metadata.
+- Tool calls where supported.
+- Structured errors.
+- Request timeouts.
+
+Add embeddings only when a provider and tested implementation support them.
+
+The OpenAI-compatible endpoint and Anthropic-compatible endpoint must use the same authentication, routing, quotas, usage tracking, and provider infrastructure.
+
+Avoid implementing separate independent business logic for each protocol.
+
+---
+
+# SECTION 13 — ADMINISTRATION DASHBOARD
+
+Create an ALO AI Gateway section inside the existing ALO Labs Super Admin dashboard.
+
+Suggested route:
+
+`/admin/ai`
+
+The interface must use the existing ALO Labs design system.
+
+## Dashboard pages
+
+### 1. Overview
+
+Show:
+
+- Total requests.
+- Successful requests.
+- Failed requests.
+- Active providers.
+- Available models.
+- Free-tier requests.
+- Local inference requests.
+- Paid inference requests.
+- Token usage.
+- Estimated cost.
+- Provider health.
+
+### 2. Providers
+
+Allow Super Admin to:
+
+- Add provider.
+- Edit provider.
+- Enable/disable provider.
+- Test provider connection.
+- Configure credentials.
+- View health.
+- View quota information.
+- Configure priority.
+
+### 3. Model Registry
+
+Show:
+
+- Model name.
+- Provider.
+- Model ID.
+- Free/paid/local classification.
+- Context window.
+- Capabilities.
+- Health.
+- Availability.
+- Last validation.
+- Active/inactive status.
+
+Allow authorized administrators to approve, reject, enable, disable, and test models.
+
+### 4. Routing Management
+
+Allow configuration of:
+
+- Default model.
+- Free model priority.
+- Local model priority.
+- Fallback chains.
+- Capability requirements.
+- Provider cooldown.
+- Timeout.
+- Retry limits.
+- Paid fallback policy.
+
+### 5. API Keys
+
+Integrate with the existing ALO API-key interface.
+
+Show:
+
+- Key owner.
+- Key status.
+- Creation date.
+- Last used.
+- Request usage.
+- Token usage.
+- Permissions.
+
+Do not expose stored secrets.
+
+### 6. Usage and Analytics
+
+Provide:
+
+- Daily requests.
+- Requests by provider.
+- Requests by model.
+- Free vs paid usage.
+- Input/output tokens.
+- Estimated provider costs.
+- Failed requests.
+- Fallback events.
+- Rate-limit events.
+
+Make clear which usage figures are provider-reported, estimated, or unavailable.
+
+### 7. Logs and Diagnostics
+
+Show:
+
+- Request ID.
+- Timestamp.
+- User or key reference.
+- Requested model.
+- Selected provider/model.
+- Routing decision.
+- Fallback reason.
+- HTTP status.
+- Latency.
+- Error category.
+
+Never log raw API keys, provider secrets, or sensitive request contents by default.
+
+---
+
+# SECTION 14 — USER DASHBOARD
+
+Suggested route:
+
+`/dashboard/ai`
+
+Users should be able to:
+
+- View available models.
+- See free-tier and local model classifications.
+- Select an approved model.
+- Use automatic model selection.
+- View their API key.
+- Generate or revoke keys through the existing ALO mechanism.
+- View their usage.
+- View rate limits.
+- View recent request statistics.
+- See whether a request used a local or external model.
+- See when no free compatible model is available.
+
+Do not allow ordinary users to access provider credentials or administrative routing configuration.
+
+---
+
+# SECTION 15 — DATA MODEL AND STORAGE
+
+First inspect the existing ALO Labs database schema.
+
+Use existing database and migration conventions.
+
+Introduce only the additional tables needed for AI Gateway functionality.
+
+Suggested logical entities:
+
+1. ai_providers
+2. ai_provider_credentials
+3. ai_models
+4. ai_model_capabilities
+5. ai_model_health
+6. ai_routing_policies
+7. ai_fallback_policies
+8. ai_usage_records
+9. ai_request_logs
+10. ai_provider_quota_snapshots
+11. ai_circuit_breaker_states
+12. ai_model_validation_runs
+
+These are proposed logical entities, not a mandate to create redundant tables.
+
+Reuse existing users, subscriptions, API keys, and authorization records.
+
+## Database requirements
+
+- Proper indexes.
+- Foreign-key integrity.
+- Migration rollback strategy.
+- Appropriate data retention.
+- Transactional usage accounting.
+- No plaintext secrets.
+- No unnecessary sensitive data retention.
+
+If Redis or another cache is needed, justify the dependency and document the deployment requirements.
+
+Do not introduce unnecessary infrastructure merely for architectural appearance.
+
+---
+
+# SECTION 16 — SECURITY REQUIREMENTS
+
+Treat this as a public-facing API service.
+
+Implement:
+
+- HTTPS/TLS.
+- Secure API-key validation.
+- Encrypted upstream credentials.
+- Environment-based secret management.
+- Strict administrative authorization.
+- Rate limiting.
+- Request size limits.
+- Input validation.
+- Output validation.
+- SSRF protection.
+- Safe provider URL configuration.
+- DNS/IP restrictions where appropriate.
+- Protection against arbitrary internal network access.
+- CORS restrictions.
+- Audit logging.
+- Secure error responses.
+- Dependency vulnerability checks.
+
+## Provider credential security
+
+Provider credentials must:
+
+- Be stored encrypted at rest.
+- Be accessible only to authorized backend processes.
+- Never be returned to frontend APIs.
+- Never be exposed in browser bundles.
+- Never be committed to Git.
+- Never appear in logs.
+
+Do not allow ordinary users to enter arbitrary provider URLs that the gateway will fetch without strict validation.
+
+## Abuse protection
+
+Implement:
+
+- Per-key request limits.
+- Per-user quotas.
+- Per-model limits.
+- Concurrent request limits.
+- Request deadlines.
+- Maximum input sizes.
+- Usage anomaly detection.
+- Administrative suspension controls.
+
+Prevent unauthorized relay, key sharing abuse, and denial-of-service patterns.
+
+---
+
+# SECTION 17 — LOCAL INFERENCE INFRASTRUCTURE
+
+Support Ollama as the initial local inference integration.
+
+Support vLLM as an optional higher-performance inference backend.
+
+Local inference should be independently configurable.
+
+The system must inspect:
+
+- Available memory.
+- Available GPU resources where applicable.
+- Model size.
+- Context size.
+- Concurrency.
+- Model loading status.
+- Inference latency.
+
+Do not assume the production Ubuntu server has a GPU.
+
+Do not automatically download large models without explicit administrator approval and resource checks.
+
+If local hardware cannot run a model, report that limitation and keep external provider routing available.
+
+---
+
+# SECTION 18 — OBSERVABILITY AND MONITORING
+
+Implement:
+
+- Structured application logs.
+- Request correlation IDs.
+- Provider health monitoring.
+- Model health monitoring.
+- Latency tracking.
+- Error tracking.
+- Fallback metrics.
+- Usage metrics.
+- Resource monitoring.
+- Operational readiness checks.
+
+Recommended monitoring concepts:
+
+- Request rate.
+- Error rate.
+- p50/p95/p99 latency.
+- Provider availability.
+- Model availability.
+- Quota exhaustion.
+- Fallback frequency.
+- Streaming interruption rate.
+- Local inference resource usage.
+
+Create a diagnostic report that identifies whether a failure originated from:
+
+1. ALO authentication.
+2. API-key authorization.
+3. Model discovery.
+4. Capability filtering.
+5. Provider credentials.
+6. Provider quota.
+7. Provider availability.
+8. Local inference.
+9. Request translation.
+10. Streaming.
+11. Database.
+12. Network or TLS.
+
+The gateway must not report generic 503 errors without an internal diagnostic reason.
+
+Do not expose sensitive internal diagnostics to public API responses.
+
+---
+
+# SECTION 19 — TESTING AND QUALITY ASSURANCE
+
+Testing is mandatory.
+
+No phase may be marked complete based solely on code generation.
+
+## A. Unit tests
+
+Test:
+
+- Authentication.
+- API-key permissions.
+- Provider adapters.
+- Model discovery.
+- Capability matching.
+- Routing.
+- Fallback decisions.
+- Quota interpretation.
+- Error normalization.
+- Usage calculations.
+- Streaming event translation.
+
+## B. Integration tests
+
+Test:
+
+- Each provider adapter.
+- ALO Labs authentication.
+- Database migrations.
+- Provider credential encryption.
+- Model registry.
+- Request routing.
+- Fallback.
+- Rate limits.
+- Dashboard APIs.
+
+Use mocks for deterministic tests and real provider tests when credentials and permitted quota are available.
+
+## C. Claude Code acceptance tests
+
+Verify:
+
+1. Claude Code authenticates using an ALO API key.
+2. The gateway receives `/v1/messages`.
+3. The model alias resolves correctly.
+4. Normal text responses work.
+5. Streaming works.
+6. Tool calls work with compatible models.
+7. Tool results are returned correctly.
+8. Context limits are respected.
+9. Rate-limit errors are handled.
+10. Fallback works before response delivery.
+11. Invalid keys are rejected.
+12. Revoked keys stop working.
+
+## D. OpenAI compatibility tests
+
+Test:
+
+- `/v1/chat/completions`.
+- Normal response.
+- Streaming.
+- Tool calls.
+- Error responses.
+- Usage metadata.
+
+## E. Failure simulation
+
+Simulate:
+
+- Provider offline.
+- Invalid credentials.
+- HTTP 429.
+- HTTP 503.
+- Quota exhausted.
+- Timeout.
+- Model removed.
+- Unsupported capability.
+- Database unavailable.
+- Local inference unavailable.
+
+Verify that the gateway behaves safely and reports accurate diagnostics.
+
+## F. Security tests
+
+Test:
+
+- Unauthorized access.
+- Privilege escalation.
+- Cross-user API-key access.
+- Secret exposure.
+- SSRF.
+- Injection risks.
+- Rate-limit bypass.
+- Administrative endpoint protection.
+
+---
+
+# SECTION 20 — DEPLOYMENT
+
+Target:
+
+Existing ALO Labs Ubuntu server.
+
+Primary domain:
+
+`ai.alolabs.net`
+
+Deployment must integrate with the existing hosting architecture.
+
+Before deployment:
+
+1. Inspect running processes.
+2. Inspect PM2 services if used.
+3. Inspect Docker services if used.
+4. Inspect reverse proxy configuration.
+5. Inspect existing TLS certificates.
+6. Inspect database and backup arrangements.
+7. Inspect port availability.
+8. Inspect DNS configuration.
+9. Inspect resource capacity.
+10. Document rollback procedures.
+
+Do not assume a specific process manager or reverse proxy before inspection.
+
+## Deployment requirements
+
+- Production environment configuration.
+- Secure secrets.
+- Database migrations.
+- HTTPS.
+- Reverse proxy.
+- Health endpoints.
+- Process supervision.
+- Log rotation.
+- Backup.
+- Recovery procedures.
+- Restart policy.
+- Resource limits.
+- Deployment verification.
+
+Never overwrite unrelated production services.
+
+Never perform destructive migrations without an approved backup and rollback plan.
+
+---
+
+# SECTION 21 — ENVIRONMENT CONFIGURATION
+
+Create a documented environment template.
+
+Illustrative variables:
+
+```env
+NODE_ENV=production
+
+ALO_APP_URL=https://alolabs.net
+ALO_AI_GATEWAY_URL=https://ai.alolabs.net
+
+DATABASE_URL=
+
+ALO_API_KEY_VALIDATION_MODE=existing_platform
+
+PROVIDER_CREDENTIAL_ENCRYPTION_KEY=
+
+OPENROUTER_API_KEY=
+GEMINI_API_KEY=
+
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+VLLM_BASE_URL=
+
+ANTHROPIC_API_KEY=
+OPENAI_API_KEY=
+
+AI_ROUTING_MODE=free_first
+AI_ALLOW_PAID_FALLBACK=false
+
+AI_MAX_RETRIES=2
+AI_REQUEST_TIMEOUT_MS=120000
+
+AI_ENABLE_LOCAL_MODELS=true
+AI_ENABLE_FREE_MODELS=true
+AI_ENABLE_PAID_MODELS=false
+```
+
+This is an example template.
+
+The actual implementation must use the existing ALO Labs configuration conventions.
+
+Do not create a new encryption key or overwrite an existing secret automatically.
+
+Document the purpose and security requirements of every variable.
+
+---
+
+# SECTION 22 — RECOMMENDED IMPLEMENTATION TECHNOLOGY
+
+First inspect the current repository.
+
+Prefer compatibility with the existing ALO Labs stack.
+
+Potential implementation choices:
+
+- Existing Next.js application for UI and platform integration.
+- Existing database and Drizzle conventions.
+- A dedicated inference gateway service if the current architecture requires it.
+- LiteLLM as an optional provider-routing engine.
+- Custom ALO control plane for authentication, model policies, routing governance, and usage.
+- Ollama for local inference.
+- vLLM as an optional local inference engine.
+
+LiteLLM documentation:
+
+https://docs.litellm.ai/
+
+GitHub:
+
+https://github.com/BerriAI/litellm
+
+Do not deploy LiteLLM as an independent authentication authority.
+
+ALO Labs remains the source of truth for user identity, API keys, product access, and administrative permissions.
+
+Evaluate whether LiteLLM's current supported protocols and deployment model satisfy the actual requirements before adopting it.
+
+The gateway must not depend on a paid external gateway service to perform its core routing functions.
+
+---
+
+# SECTION 23 — IMPLEMENTATION PHASES
+
+Implement sequentially.
+
+## PHASE 0 — DISCOVERY AND AUDIT
+
+- Inspect repository.
+- Identify stack.
+- Inspect authentication.
+- Inspect API keys.
+- Inspect database.
+- Inspect dashboard.
+- Inspect deployment.
+- Create architecture report.
+- Identify blockers.
+- Create implementation plan.
+
+Deliverable: `ALO_AI_GATEWAY_AUDIT.md`
+
+No production changes in this phase.
+
+## PHASE 1 — CORE FOUNDATION
+
+- Gateway service.
+- Authentication integration.
+- Model registry.
+- Provider adapter interface.
+- Database migrations.
+- Health endpoints.
+
+Deliverable: Working authenticated gateway foundation.
+
+## PHASE 2 — PROVIDERS
+
+- OpenRouter.
+- Gemini.
+- Ollama.
+- Optional vLLM.
+- Provider credential management.
+- Model discovery.
+- Model validation.
+
+Deliverable: Working provider integrations with test evidence.
+
+## PHASE 3 — INFERENCE PROTOCOLS
+
+- Anthropic Messages API.
+- OpenAI-compatible chat completions.
+- Streaming.
+- Tool calling.
+- Response normalization.
+- Error normalization.
+
+Deliverable: Verified API compatibility.
+
+## PHASE 4 — INTELLIGENT ROUTING
+
+- Free-first routing.
+- Capability filtering.
+- Quota monitoring.
+- Provider health.
+- Automatic fallback.
+- Circuit breakers.
+- Retry handling.
+
+Deliverable: Verified multi-provider routing.
+
+## PHASE 5 — ALO LABS DASHBOARDS
+
+- Super Admin AI section.
+- Provider management.
+- Model management.
+- Routing controls.
+- User dashboard.
+- Usage analytics.
+
+Deliverable: Integrated management interface.
+
+## PHASE 6 — SECURITY AND PRODUCTION TESTING
+
+- Security testing.
+- Load testing.
+- Failure simulation.
+- Claude Code acceptance tests.
+- OpenAI compatibility tests.
+- Migration verification.
+- Backup and rollback tests.
+
+Deliverable: Complete QA report.
+
+## PHASE 7 — DEPLOYMENT
+
+- Production configuration.
+- DNS.
+- TLS.
+- Reverse proxy.
+- Database migration.
+- Service deployment.
+- Health verification.
+- Documentation.
+
+Deliverable: Production deployment report.
+
+---
+
+# SECTION 24 — STRICT RELEASE GATES
+
+The project must use explicit release gates.
+
+### GATE 0 — Repository readiness
+
+Must prove:
+
+- Existing application inspected.
+- Architecture documented.
+- Existing API-key system identified.
+- Deployment constraints documented.
+
+### GATE 1 — Core implementation
+
+Must prove:
+
+- Gateway starts.
+- Database migrations succeed.
+- ALO authentication works.
+- API-key permissions work.
+- Health endpoint works.
+
+### GATE 2 — Provider readiness
+
+Must prove:
+
+- Provider authentication works.
+- Model discovery works.
+- At least one permitted provider executes a real inference request.
+- Provider failures are handled.
+
+### GATE 3 — Protocol readiness
+
+Must prove:
+
+- Anthropic-compatible request works.
+- OpenAI-compatible request works.
+- Streaming works.
+- Tool calling works for at least one validated compatible model.
+
+### GATE 4 — Routing readiness
+
+Must prove:
+
+- Free-first routing works.
+- Capability filtering works.
+- Quota exhaustion is detected.
+- Automatic fallback works.
+- Paid fallback cannot happen without permission.
+
+### GATE 5 — Security readiness
+
+Must prove:
+
+- No raw secrets exposed.
+- API-key revocation works.
+- Authorization boundaries work.
+- Rate limits work.
+- Administrative access is protected.
+
+### GATE 6 — Production readiness
+
+Must prove:
+
+- Production deployment completed.
+- HTTPS works.
+- Health checks work.
+- Backup and rollback are verified.
+- Actual Claude Code compatibility tests pass.
+- Operational documentation exists.
+
+**A release gate cannot be marked PASS without evidence.**
+
+Use these statuses:
+
+- PASS — Evidence verified.
+- FAIL — Test failed.
+- BLOCKED — Missing dependency, access, hardware, credential, or infrastructure.
+- NOT TESTED — Test has not been performed.
+
+Never replace BLOCKED with PASS because implementation code exists.
+
+---
+
+# SECTION 25 — REQUIRED PROJECT DELIVERABLES
+
+Produce and maintain:
+
+1. `README.md`
+2. `ALO_AI_GATEWAY_AUDIT.md`
+3. `ALO_AI_GATEWAY_ARCHITECTURE.md`
+4. `ALO_AI_GATEWAY_IMPLEMENTATION_PLAN.md`
+5. `ALO_AI_GATEWAY_API_DOCUMENTATION.md`
+6. `ALO_AI_GATEWAY_SECURITY.md`
+7. `ALO_AI_GATEWAY_DEPLOYMENT.md`
+8. `ALO_AI_GATEWAY_TEST_REPORT.md`
+9. `ALO_AI_GATEWAY_PRODUCTION_READINESS.md`
+10. `.env.example`
+11. Database migration documentation.
+12. Provider integration documentation.
+13. Claude Code configuration guide.
+14. Claude Desktop configuration guide.
+15. OpenAI-compatible client configuration guide.
+16. Backup and rollback instructions.
+
+Update documentation when implementation changes.
+
+---
+
+# SECTION 26 — GITHUB AND HANDOVER
+
+Use the existing authorized GitHub repository.
+
+Before modifying files:
+
+- Inspect Git status.
+- Inspect existing branches.
+- Inspect remote configuration.
+- Preserve unrelated user changes.
+- Create an appropriate feature branch.
+- Commit logically grouped changes.
+
+Do not overwrite existing work.
+
+Do not force-push.
+
+Do not invent GitHub authentication.
+
+If GitHub credentials or permissions are unavailable, finish all work possible in the authorized workspace and report the exact handoff blocker.
+
+Provide:
+
+- Branch name.
+- Commit IDs.
+- Changed files.
+- Tests performed.
+- Tests not performed.
+- Deployment status.
+- Outstanding blockers.
+
+---
+
+# SECTION 27 — NON-NEGOTIABLE ENGINEERING RULES
+
+1. Never fabricate provider availability.
+2. Never fabricate successful inference tests.
+3. Never claim production deployment without verification.
+4. Never bypass free-tier provider quotas.
+5. Never silently charge for paid inference.
+6. Never expose upstream provider credentials.
+7. Never break existing ALO Labs authentication.
+8. Never create duplicate API-key systems.
+9. Never create a shadow ALO Labs user database.
+10. Never silently degrade required tool-calling capabilities.
+11. Never silently switch to a paid model.
+12. Never mark an untested feature as completed.
+13. Never remove existing production functionality without approval.
+14. Never deploy destructive database changes without a backup.
+15. Never hide unresolved technical limitations.
+
+When an external dependency is unavailable, implement what can safely be implemented, create a mock or deterministic test where appropriate, and clearly identify the missing real-world validation.
+
+---
+
+# SECTION 28 — FINAL ACCEPTANCE CRITERIA
+
+ALO AI Gateway is considered successfully delivered only when all mandatory requirements have evidence.
+
+The final working system must demonstrate:
+
+- ALO Labs user authentication.
+- Existing ALO API-key integration.
+- Single-key access to approved AI providers.
+- Free-tier model discovery.
+- Local model support.
+- Provider health monitoring.
+- Model capability filtering.
+- Intelligent free-first routing.
+- Automatic compatible fallback.
+- Anthropic Messages API compatibility.
+- Claude Code integration.
+- OpenAI-compatible API.
+- Streaming.
+- Tool calling.
+- Usage tracking.
+- Super Admin controls.
+- User dashboard.
+- Secure credential management.
+- Production deployment or an explicitly documented deployment blocker.
+- Complete documentation.
+- Reproducible test evidence.
+
+The platform must distinguish between:
+
+1. Code implemented.
+2. Unit tests passed.
+3. Integration tests passed.
+4. Real provider inference verified.
+5. Client compatibility verified.
+6. Production deployment verified.
+
+These are separate achievements.
+
+---
+
+# FINAL INSTRUCTION TO THE AI BUILDER
+
+You are responsible for engineering the ALO AI Gateway as a real, working extension of the existing ALO Labs ecosystem.
+
+Do not stop after generating a project plan or UI mockup.
+
+Begin by auditing `/home/user/alolabs` and its current GitHub repository.
+
+Then implement the system in the prescribed phases, using the existing ALO Labs architecture wherever practical.
+
+Prioritize a working, secure, free-first inference gateway over unnecessary complexity.
+
+Use actual provider documentation, current API specifications, and real tests.
+
+Where a credential, server, domain, hardware resource, account permission, or external service is missing, identify it explicitly and continue all independent work that can safely proceed.
+
+At every phase, produce implementation evidence and update the project documentation.
+
+Do not ask the user to perform work that can be completed with the available repository and authorized tools.
+
+Do not claim that the system is complete simply because the source code compiles.
+
+**The final objective is a genuinely operational ALO AI Gateway, managed through ALO Labs, using one ALO API key to access multiple legitimate free, local, and optionally paid AI models with intelligent routing and reliable fallback.**
+
+Start with PHASE 0 — DISCOVERY AND AUDIT.

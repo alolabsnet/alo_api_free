@@ -1,0 +1,2 @@
+/* Design system entry. All tokens, themes, type, and base rules live in packages/alo-design-system. */
+@import "../packages/alo-design-system/styles/index.css";

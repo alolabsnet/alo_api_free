@@ -1,4033 +1,4673 @@
-import 'dotenv/config';
-import express, { type Request, type Response, type NextFunction } from 'express';
-import cookieParser from 'cookie-parser';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { z } from 'zod';
-import { recordSignal } from './src/server/signals.ts';
-import { runAlertEvaluation, channelsFromEnv } from './src/server/alerts.ts';
-import { evaluateAlertConditions, validateAlertRulesPatch, ALERT_CATEGORIES } from './src/server/alertRules.ts';
+import express from "express";
+import path from "path";
+import fs from "fs";
+import dotenv from "dotenv";
+import { createServer as createViteServer } from "vite";
+import os from "os";
+import multer from 'multer';
+import { execFile } from 'child_process';
+import { Document, Packer, Paragraph, HeadingLevel, TextRun } from "docx";
+import ExcelJS from "exceljs";
+import PDFDocument from "pdfkit";
+import { ZipArchive } from "archiver";
+import { createUnifiedGatewayV1Router, createGatewayControlRouter } from "./src/core/gateway/gatewayRouter";
+import { resolveRequestId } from "./src/core/security/requestContext";
+import { LoginThrottle } from "./src/core/security/loginThrottle";
+import { strictTransportSecurityValue } from "./src/core/security/headers";
+import { asyncRoute, wrapAsyncRoutes } from "./src/core/utils/asyncRoute";
+import { createGracefulShutdown, installProcessGuards } from "./src/core/utils/processLifecycle";
 import {
-  loadState,
-  saveState,
-  appendAudit,
-  appendRequestLog,
-  appendValidationRun,
-  getOrCreateCircuitBreaker,
-  getCircuitBreakerState,
-} from './src/server/store.ts';
+  requireAdminOrSession,
+  verifyAdminToken,
+  extractAdminToken,
+  registerSessionValidator
+} from "./src/core/security/auth";
+import { redactSecretsInText, safeUrlForLog } from "./src/core/security/redact";
+import { resolveContainedPath, isPathInside, safeFileName } from "./src/core/security/paths";
+import { checkUpstreamUrl } from "./src/core/security/ssrf";
+import { safeFetch } from "./src/core/security/safeFetch";
+import { outboundFetch } from "./src/core/security/outboundTransport";
+import { runSandboxedCode } from "./src/core/security/sandboxRunner";
+import { buildCsp } from "./src/core/security/csp";
+import { parseCorsPolicy, isOriginAllowed, corsAllowOriginValue } from "./src/core/security/corsPolicy";
+import { extractPdfText } from "./src/core/pdf/pdfText";
 import {
-  encryptCredential,
-  generateAloApiKey,
-  hashApiKey,
-  hashPassword,
-  verifyPassword,
-  createAdminSession,
-  verifyAdminSession,
-  revokeAdminSession,
-  createUserSession,
-  verifyUserSession,
-  revokeUserSession,
-  validateProviderBaseUrl,
-  validateProviderBaseUrlResolved,
-  extractAuthKeyFromHeaders,
-  checkRateLimit,
-  sanitizeLogMessage,
-  timingSafeEqualHex,
-  performDummyPasswordVerify,
-  assertEncryptionKeyConfiguredForProduction,
-  hasConfiguredEncryptionKey,
-} from './src/server/security.ts';
-import {
-  checkProviderHealth,
-  discoverModelsFromProvider,
-  executeProviderModelRequest,
-  executeProviderModelStream,
-  normalizeProviderError,
-  resolveProviderApiKey,
-} from './src/server/providers.ts';
-import { PROVIDER_PRESETS, presetAccessClass } from './src/server/providerPresets.ts';
-import {
-  selectRoutingCandidates,
-  acquireConcurrency,
-  releaseConcurrency,
-  recordProviderSuccess,
-  recordProviderFailure,
-  computeBackoffMs,
-  sleepMs,
-} from './src/server/router.ts';
-import {
-  parseAnthropicRequest,
-  formatAnthropicResponse,
-  writeAnthropicSseStart,
-  writeAnthropicSseDelta,
-  writeAnthropicSseEnd,
-  writeAnthropicSseError,
-  parseOpenAIRequest,
-  formatOpenAIResponse,
-  writeOpenAISseStart,
-  writeOpenAISseDelta,
-  writeOpenAISseEnd,
-} from './src/server/protocols.ts';
-import {
-  classifyRequestWithDecisions,
-  runHighThinkingAnalysis,
-} from './src/server/gemini.ts';
-import {
-  OAUTH_STATE_COOKIE_NAME,
-  getOAuthRedirectUri,
-  getProviderCatalog,
-  createOAuthAuthorizationRequest,
-  consumeOAuthAuthorizationState,
-  exchangeOAuthCode,
-  startGithubDeviceAuthorization,
-  pollDeviceAuthorization,
-  cancelDeviceAuthorization,
-  renderOAuthCallbackHtml,
-} from './src/server/oauthHelpers.ts';
-import {
-  encryptToBlob,
-  decryptFromBlob,
-  sanitizeCredentialForView,
-  refreshCredentialWithLock,
-  selectCredentialFromPool,
-  reserveCredentialQuota,
-  releaseCredentialQuota,
-  markCredentialOutcome,
-  parseOfficialCliCredentialImport,
-  isTokenExpiringSoon,
-} from './src/server/credentialPool.ts';
-import type {
-  ApiKeyRecord,
-  CredentialOwnership,
-  CredentialPoolEntry,
-  EcosystemAccount,
-  EcosystemCategory,
-  EcosystemResource,
-  EcosystemSubmission,
-  ModelRecord,
-  ProviderRecord,
-  RequestLogRecord,
-  RotationStrategy,
-  RouteAlias,
-  UnifiedInferenceRequest,
-} from './src/server/types.ts';
+  describeVaultError,
+  isValidProviderId,
+  listVaultCredentials,
+  readVaultKey,
+  removeVaultKey,
+  resolveVaultKey,
+  saveVaultKey
+} from "./src/core/security/credentialVault";
+import { resolveOfficialModelId, REASONING_SAFE_GEMINI_DEFAULT } from "./src/core/models/modelResolution";
 
-const PORT = Number(process.env.PORT || 3000);
-import { registerPlatformRoutes } from './src/server/platformRoutes.ts';
-import { registerMediaRoutes } from './src/server/mediaRoutes.ts';
-import { kickJobProcessing } from './src/server/jobs.ts';
-const app = express();
-{
-  // TRUST_PROXY: 'true' | hop count (e.g. '1') | comma-separated proxy CIDRs/IPs.
-  // Defaults to 1 (single reverse proxy such as nginx/Caddy in front).
-  const tp = process.env.TRUST_PROXY?.trim();
-  const trustProxyValue: boolean | number | string =
-    tp === undefined || tp === '' ? 1 : tp === 'true' ? true : tp === 'false' ? false : Number.isFinite(Number(tp)) ? Number(tp) : tp;
-  app.set('trust proxy', trustProxyValue);
-}
-app.disable('x-powered-by');
-app.disable('etag');
-app.use(express.json({ limit: '4mb' }));
-app.use(cookieParser());
-
-// Attach correlation ID to every request
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const reqId = `req_${crypto.randomUUID().slice(0, 12)}`;
-  res.locals.requestId = reqId;
-  res.setHeader('X-ALO-Request-Id', reqId);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  next();
-});
-
-// Security headers on every response (API + served SPA).
-app.use((_req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-  // Production is strict. Development needs Vite's React Fast Refresh preamble
-  // (inline script) and the HMR websocket; those are allowed only when not in production.
-  const isDevCsp = process.env.NODE_ENV !== 'production';
-  res.setHeader(
-    'Content-Security-Policy',
-    [
-      "default-src 'self'",
-      isDevCsp ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: https:",
-      isDevCsp ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-    ].join('; ')
-  );
-  if (process.env.NODE_ENV === 'production') {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
-  next();
-});
-
-// Exact-match CORS: parse the Origin and compare origins (scheme+host+port).
-// Prefix matching on strings would let https://ai.alolabs.net.evil.com slip through.
-function allowedCorsOrigins(): string[] {
-  const raw = [
-    process.env.APP_URL,
-    process.env.ALO_APP_URL,
-    process.env.ALO_AI_GATEWAY_URL,
-    ...(process.env.ALO_CORS_ORIGINS ? process.env.ALO_CORS_ORIGINS.split(',') : []),
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ].filter((v): v is string => Boolean(v && v.trim()));
-  const origins = new Set<string>();
-  for (const entry of raw) {
-    try {
-      origins.add(new URL(entry.trim()).origin);
-    } catch {
-      // ignore malformed allowlist entries
+const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_BYTES || 25 * 1024 * 1024);
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  "pdf", "docx", "doc", "txt", "md", "csv", "json", "xlsx", "xls", "png", "jpg", "jpeg",
+  "gif", "webp", "svg", "zip", "ts", "tsx", "js", "jsx", "py", "go", "rs", "java", "html",
+  "css", "xml", "yaml", "yml", "sql", "sh"
+]);
+const upload = multer({
+  dest: "tmp/uploads/",
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = (file.originalname.split(".").pop() || "").toLowerCase();
+    if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+      cb(new Error(`Unsupported file type: .${ext || "(none)"}`));
+      return;
     }
+    cb(null, true);
   }
-  return [...origins];
-}
-
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const origin = req.headers.origin;
-  // Always vary on Origin so shared caches never serve one origin's CORS decision to another.
-  res.setHeader('Vary', 'Origin');
-  if (origin) {
-    let originValue: string | null = null;
-    try {
-      originValue = new URL(origin).origin;
-    } catch {
-      originValue = null;
-    }
-    if (originValue && allowedCorsOrigins().includes(originValue)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    }
-  }
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
-  next();
 });
+// Persistent Memory Store Path
+const MEMORY_FILE = path.join(process.cwd(), "memory.json");
+const UPLOAD_DIR = path.join(process.cwd(), "tmp/uploads");
 
-/**
- * Express 4 does not forward rejected promises from async handlers to the
- * error middleware. Wrap every async route so failures become JSON errors
- * instead of hung requests.
- */
-function asyncHandler(
-  fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
-): (req: Request, res: Response, next: NextFunction) => void {
-  return (req, res, next) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
+function getMemory() {
+  if (!fs.existsSync(MEMORY_FILE)) return { facts: [] };
+  try {
+    return JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8'));
+  } catch (e) {
+    return { facts: [] };
+  }
 }
 
-function clientIp(req: Request): string {
-  return req.ip || req.socket?.remoteAddress || 'local';
-}
+if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-// Helpers for auth
-function getAdminBearerToken(req: Request): string | null {
-  const auth = req.headers.authorization;
-  if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {
-    return auth.replace(/^Bearer\s+/i, '').trim();
-  }
-  return null;
-}
+// The `unshare -rn` probe lives in src/core/security/sandboxRunner.ts
+// (probed lazily, cached) so every execution path shares one boundary.
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const token = getAdminBearerToken(req);
-  const session = verifyAdminSession(token);
-  if (!session) {
-    res.status(401).json({
-      error: {
-        type: 'authentication_error',
-        category: 'alo_authentication',
-        message: 'Valid ALO Super Admin session required.',
-      },
-    });
-    return;
-  }
-  res.locals.adminActor = session.actor;
-  next();
-}
-
-function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
-  const state = loadState();
-  const { rawKey } = extractAuthKeyFromHeaders(req.headers);
-  if (!rawKey) {
-    res.status(401).json({
-      type: 'error',
-      error: {
-        type: 'authentication_error',
-        message: 'Missing ALO API key. Supply Authorization: Bearer sk-alo-ai-... or x-api-key header.',
-      },
-    });
-    return null;
-  }
-
-  const candidateHash = hashApiKey(rawKey);
-  const keyRecord = state.apiKeys.find((k) => timingSafeEqualHex(k.keyHash, candidateHash));
-  if (!keyRecord) {
-    res.status(401).json({
-      type: 'error',
-      error: { type: 'authentication_error', message: 'Invalid ALO API key.' },
-    });
-    return null;
-  }
-
-  if (keyRecord.status === 'revoked') {
-    res.status(403).json({
-      type: 'error',
-      error: { type: 'permission_error', message: 'This ALO API key has been revoked.' },
-    });
-    return null;
-  }
-
-  if (keyRecord.expiresAt && new Date(keyRecord.expiresAt).getTime() < Date.now()) {
-    keyRecord.status = 'expired';
-    saveState(state);
-    res.status(403).json({
-      type: 'error',
-      error: { type: 'permission_error', message: 'This ALO API key has expired.' },
-    });
-    return null;
-  }
-
-  const rl = checkRateLimit(keyRecord.id, keyRecord.rateLimitRpm);
-  res.setHeader('X-RateLimit-Limit', String(keyRecord.rateLimitRpm));
-  res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
-  if (!rl.allowed) {
-    recordSignal('rate_limited', keyRecord.id);
-    res.setHeader('Retry-After', String(rl.resetSeconds));
-    res.status(429).json({
-      type: 'error',
-      error: {
-        type: 'rate_limit_error',
-        message: `Rate limit exceeded (${keyRecord.rateLimitRpm} RPM). Retry in ${rl.resetSeconds}s.`,
-      },
-    });
-    return null;
-  }
-
-  // Daily token check
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
-  const usedToday = state.requestLogs
-    .filter((l) => l.keyId === keyRecord.id && new Date(l.timestamp).getTime() >= startOfDay.getTime())
-    .reduce((sum, l) => sum + l.inputTokens + l.outputTokens, 0);
-  if (usedToday >= keyRecord.dailyTokenLimit) {
-    recordSignal('daily_quota_exhausted', keyRecord.id);
-    res.status(429).json({
-      type: 'error',
-      error: {
-        type: 'rate_limit_error',
-        message: `Daily token limit reached (${keyRecord.dailyTokenLimit.toLocaleString()} tokens).`,
-      },
-    });
-    return null;
-  }
-
-  return keyRecord;
-}
-
-function sanitizeProviderForPublic(p: ProviderRecord) {
-  // Public catalog shape only. Secret-config status (hasEnvKey /
-  // hasStoredCredential), health messages (which can hint at account/env
-  // state) and quota internals are admin-only — see /admin/providers.
-  return {
-    id: p.id,
-    name: p.name,
-    type: p.type,
-    enabled: p.enabled,
-    priority: p.priority,
-    isLocal: p.isLocal,
-    requiresApiKey: p.requiresApiKey,
-    accessClass: p.accessClass ?? null,
-    healthStatus: p.healthStatus,
-    lastHealthCheckAt: p.lastHealthCheckAt,
-    // Expose baseUrl only in admin endpoint or non-secret host summary
-  };
-}
-
-function sanitizeApiKeyForView(k: ApiKeyRecord) {
-  return {
-    id: k.id,
-    name: k.name,
-    ownerLabel: k.ownerLabel,
-    ownerEmail: k.ownerEmail,
-    prefix: k.prefix,
-    status: k.status,
-    scopes: k.scopes,
-    allowedModels: k.allowedModels,
-    allowPaidModels: k.allowPaidModels,
-    rateLimitRpm: k.rateLimitRpm,
-    dailyTokenLimit: k.dailyTokenLimit,
-    expiresAt: k.expiresAt,
-    lastUsedAt: k.lastUsedAt,
-    totalRequests: k.totalRequests,
-    totalTokens: k.totalTokens,
-    createdAt: k.createdAt,
-  };
-}
-
-let metricsCache: { at: number; key: string; value: ReturnType<typeof computeAggregateMetricsUncached> } | null = null;
-
-function computeAggregateMetrics() {
-  const state = loadState();
-  // Short-lived cache: public overview is unauthenticated, so repeated hits
-  // must not re-scan/sort the full log set on every request.
-  const key = `${state.requestLogs.length}|${state.providers.length}|${state.models.length}|${state.apiKeys.length}`;
-  const now = Date.now();
-  if (metricsCache && metricsCache.key === key && now - metricsCache.at < 2000) {
-    return metricsCache.value;
-  }
-  const value = computeAggregateMetricsUncached();
-  metricsCache = { at: now, key, value };
-  return value;
-}
-
-function computeAggregateMetricsUncached() {
-  const state = loadState();
-  const logs = state.requestLogs;
-  const totalRequests = logs.length;
-  const successfulRequests = logs.filter((l) => l.httpStatus >= 200 && l.httpStatus < 400).length;
-  const failedRequests = totalRequests - successfulRequests;
-  const freeTierRequests = logs.filter(
-    (l) => l.classification === 'free_hosted' || l.classification === 'free_restricted'
-  ).length;
-  const localRequests = logs.filter((l) => l.isLocal).length;
-  const paidRequests = logs.filter((l) => l.classification === 'paid_hosted').length;
-  const fallbackEvents = logs.filter((l) => l.fallbackAttempts.length > 0).length;
-  const rateLimitEvents = logs.filter((l) => l.httpStatus === 429).length;
-  const inputTokens = logs.reduce((s, l) => s + l.inputTokens, 0);
-  const outputTokens = logs.reduce((s, l) => s + l.outputTokens, 0);
-  const estimatedCostUsd = logs.reduce((s, l) => s + l.estimatedCostUsd, 0);
-
-  const latencies = logs.map((l) => l.latencyMs).filter((n) => n >= 0).sort((a, b) => a - b);
-  const percentile = (p: number) => {
-    if (latencies.length === 0) return null;
-    const idx = Math.min(latencies.length - 1, Math.floor((p / 100) * latencies.length));
-    return latencies[idx];
-  };
-
-  const errorBreakdown: Record<string, number> = {};
-  for (const l of logs) {
-    if (l.diagnosticCategory !== 'none') {
-      errorBreakdown[l.diagnosticCategory] = (errorBreakdown[l.diagnosticCategory] || 0) + 1;
-    }
-  }
-
-  return {
-    totalRequests,
-    successfulRequests,
-    failedRequests,
-    freeTierRequests,
-    localRequests,
-    paidRequests,
-    fallbackEvents,
-    rateLimitEvents,
-    inputTokens,
-    outputTokens,
-    totalTokens: inputTokens + outputTokens,
-    estimatedCostUsd,
-    activeProviders: state.providers.filter((p) => p.enabled && (p.hasEnvKey || p.hasStoredCredential || !p.requiresApiKey)).length,
-    totalProviders: state.providers.length,
-    availableModels: state.models.filter((m) => m.enabled && m.classification !== 'disabled').length,
-    validatedModels: state.models.filter((m) => m.validationStatus === 'validated').length,
-    totalModels: state.models.length,
-    p50LatencyMs: percentile(50),
-    p95LatencyMs: percentile(95),
-    p99LatencyMs: percentile(99),
-    errorBreakdown,
-    activeApiKeys: state.apiKeys.filter((k) => k.status === 'active').length,
-  };
-}
-
-// --- Core Health & Discovery Endpoints ---
-
-app.get('/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'alo-ai-gateway',
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || 'development',
-  });
-});
-
-app.get('/ready', (_req, res) => {
-  const state = loadState();
-  const hasAnyUsableProvider = state.providers.some(
-    (p) => p.enabled && (p.hasEnvKey || p.hasStoredCredential || p.healthStatus === 'healthy')
-  );
-  res.status(hasAnyUsableProvider ? 200 : 503).json({
-    ready: hasAnyUsableProvider,
-    providersConfigured: state.providers.filter((p) => p.hasEnvKey || p.hasStoredCredential).length,
-    modelsRegistered: state.models.length,
-    routingMode: state.routingPolicy.mode,
-    allowPaidFallback: state.routingPolicy.allowPaidFallback,
-  });
-});
-
-app.get('/v1/models', (_req, res) => {
-  const state = loadState();
-  const visibleModels = state.models
-    .filter((m) => m.enabled && m.classification !== 'disabled')
-    .map((m) => ({
-      id: m.id,
-      object: 'model',
-      owned_by: m.providerId,
-      display_name: m.displayName,
-      provider_model_id: m.providerModelId,
-      classification: m.classification,
-      validation_status: m.validationStatus,
-      context_window: m.contextWindow,
-      capabilities: m.capabilities,
-      aliases: m.aliases,
-      availability: m.availability,
-      pricing_note: m.pricing.note,
-      pricing_source: m.pricing.source,
-    }));
-  const aliases = (Object.keys(state.routingPolicy.aliasBindings) as RouteAlias[]).map((alias) => ({
-    id: alias,
-    object: 'model_alias',
-    targets: state.routingPolicy.aliasBindings[alias],
-  }));
-  res.json({ object: 'list', data: visibleModels, aliases });
-});
-
-app.get('/v1/providers', (_req, res) => {
-  const state = loadState();
-  res.json({
-    data: state.providers.map((p) => ({
-      ...sanitizeProviderForPublic(p),
-      circuitState: getCircuitBreakerState(state, p.id),
-    })),
-  });
-});
-
-app.get('/v1/models/availability', (_req, res) => {
-  const state = loadState();
-  res.json({
-    timestamp: new Date().toISOString(),
-    models: state.models.map((m) => {
-      const cbState = getCircuitBreakerState(state, m.providerId);
-      const prov = state.providers.find((p) => p.id === m.providerId);
-      return {
-        id: m.id,
-        displayName: m.displayName,
-        classification: m.classification,
-        validationStatus: m.validationStatus,
-        availability: m.availability,
-        providerHealth: prov?.healthStatus || 'unknown',
-        circuitState: cbState,
-        lastHealthCheckAt: m.lastHealthCheckAt,
-        lastSuccessfulInferenceAt: m.lastSuccessfulInferenceAt,
-      };
-    }),
-  });
-});
-
-app.get('/v1/usage', (req, res) => {
-  const keyRecord = authenticateApiKey(req, res);
-  if (!keyRecord) return;
-  const state = loadState();
-  const logs = state.requestLogs.filter((l) => l.keyId === keyRecord.id);
-  res.json({
-    keyPrefix: keyRecord.prefix,
-    totalRequests: keyRecord.totalRequests,
-    totalTokens: keyRecord.totalTokens,
-    rateLimitRpm: keyRecord.rateLimitRpm,
-    dailyTokenLimit: keyRecord.dailyTokenLimit,
-    recent: logs.slice(0, 25),
-  });
-});
-
-// --- Unified Inference Execution Pipeline ---
-
-/**
- * Single builder for inference request-log records. Previously the same
- * ~25-field literal was copy-pasted at every exit path of the pipeline and
- * had already started to drift (credential attribution missing on some
- * paths). Common fields are derived here; callers pass only what varies.
- */
-function buildRequestLogRecord(args: {
-  unified: UnifiedInferenceRequest;
-  keyRecord: ApiKeyRecord | null;
-  requestId: string;
-  started: number;
-  resolvedAlias: RouteAlias | null;
-  fields: {
-    selectedProviderId: string | null;
-    selectedModelId: string | null;
-    selectedCredentialId?: string | null;
-    selectedCredentialLabel?: string | null;
-    routingDecision: string;
-    fallbackAttempts: RequestLogRecord['fallbackAttempts'];
-    fallbackReason?: string | null;
-    classification: RequestLogRecord['classification'];
-    isLocal: boolean;
-    streamed: boolean;
-    httpStatus: number;
-    inputTokens: number;
-    outputTokens: number;
-    tokenAccounting: RequestLogRecord['tokenAccounting'];
-    estimatedCostUsd?: number;
-    stopReason: string;
-    diagnosticCategory: RequestLogRecord['diagnosticCategory'];
-    errorMessage: string | null;
-  };
-}): RequestLogRecord {
-  const f = args.fields;
-  return {
-    id: `log_${crypto.randomUUID().slice(0, 8)}`,
-    requestId: args.requestId,
-    timestamp: new Date().toISOString(),
-    protocol: args.unified.protocol,
-    keyId: args.keyRecord?.id || null,
-    keyPrefix: args.keyRecord?.prefix || null,
-    requestedModel: args.unified.requestedModel,
-    resolvedAlias: args.resolvedAlias,
-    selectedProviderId: f.selectedProviderId,
-    selectedModelId: f.selectedModelId,
-    selectedCredentialId: f.selectedCredentialId || null,
-    selectedCredentialLabel: f.selectedCredentialLabel || null,
-    routingDecision: f.routingDecision,
-    fallbackAttempts: f.fallbackAttempts,
-    fallbackReason:
-      f.fallbackReason !== undefined
-        ? f.fallbackReason
-        : f.fallbackAttempts.length > 0
-          ? f.fallbackAttempts[f.fallbackAttempts.length - 1].reason
-          : null,
-    classification: f.classification,
-    isLocal: f.isLocal,
-    streamed: f.streamed,
-    httpStatus: f.httpStatus,
-    latencyMs: Date.now() - args.started,
-    inputTokens: f.inputTokens,
-    outputTokens: f.outputTokens,
-    tokenAccounting: f.tokenAccounting,
-    estimatedCostUsd: f.estimatedCostUsd ?? 0,
-    stopReason: f.stopReason,
-    diagnosticCategory: f.diagnosticCategory,
-    errorMessage: f.errorMessage,
-  };
-}
-
-async function executeUnifiedInference(
-  req: Request,
-  res: Response,
-  unified: UnifiedInferenceRequest,
-  keyRecord: ApiKeyRecord | null
-) {
-  const state = loadState();
-  const started = Date.now();
-  const requestId = String(res.locals.requestId || `req_${crypto.randomUUID().slice(0, 12)}`);
-
-  // Client-disconnect propagation: if the downstream client goes away,
-  // abort the upstream provider call instead of burning tokens to completion
-  // while holding a concurrency slot. Swallow EPIPE-style write errors here;
-  // the abort path below handles logging/response decisions.
-  const abortController = new AbortController();
-  let responseFinished = false;
-  const onClientClose = () => {
-    if (!responseFinished && !res.writableEnded) {
-      abortController.abort(new Error('Client disconnected.'));
-    }
-  };
-  // NOTE: listen on res, not req — IncomingMessage emits 'close' as soon as
-  // the request body stream ends (Readable emitClose), which would abort
-  // every fully-read POST before the upstream call even starts. A res
-  // 'close' with the response not yet ended means the client is gone.
-  res.on('close', onClientClose);
-  res.on('error', () => undefined);
-  res.once('finish', () => {
-    responseFinished = true;
-    res.removeListener('close', onClientClose);
-  });
-  const clientDisconnected = () => abortController.signal.aborted;
-
-  const selection = selectRoutingCandidates(state, unified, keyRecord);
-
-  if (selection.candidates.length === 0) {
-    const logEntry = buildRequestLogRecord({
-  unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-  fields: {
-      selectedProviderId: null,
-      selectedModelId: null,
-      routingDecision: 'no_eligible_target',
-      fallbackAttempts: [],
-      fallbackReason: selection.rejectedReasons[0]?.reason || 'No compatible available target.',
-      classification: 'system',
-      isLocal: false,
-      streamed: unified.stream,
-      httpStatus: 503,
-      inputTokens: 0,
-      outputTokens: 0,
-      tokenAccounting: 'unavailable',
-      estimatedCostUsd: 0,
-      stopReason: 'error',
-      diagnosticCategory: selection.diagnosticCategory,
-      errorMessage: selection.rejectedReasons
-        .slice(0, 3)
-        .map((r) => `${r.modelId}: ${r.reason}`)
-        .join(' | '),
-    
-  },
-});
-    appendRequestLog(state, logEntry);
-    saveState(state);
-
-    res.status(503).json({
-      type: 'error',
-      error: {
-        type: 'overloaded_error',
-        category: selection.diagnosticCategory,
-        message: `No compatible available model found for "${unified.requestedModel}".`,
-        details: selection.rejectedReasons.slice(0, 5),
-      },
-      request_id: requestId,
-    });
-    return;
-  }
-
-  const fallbackAttempts: RequestLogRecord['fallbackAttempts'] = [];
-  const maxRetries = Math.max(0, Math.min(3, state.routingPolicy.maxRetries));
-
-  for (let idx = 0; idx < selection.candidates.length; idx++) {
-    const candidate = selection.candidates[idx];
-    const { model, provider } = candidate;
-
-    if (!acquireConcurrency(provider)) {
-      fallbackAttempts.push({
-        providerId: provider.id,
-        modelId: model.id,
-        reason: 'Provider concurrency limit reached.',
-        status: 429,
-      });
-      continue;
-    }
-
-    // Consult Universal Credential Pool if credentials exist for this provider and rotation is enabled
-    const hasPoolEntries = state.credentialPool.some((c) => c.providerId === provider.id);
-    let activePoolCred =
-      hasPoolEntries && state.rotationSettings.enabled
-        ? selectCredentialFromPool({
-            state,
-            providerId: provider.id,
-            requestingOwnerId: keyRecord?.ownerEmail || null,
-            requestedModel: model.id,
-            requestId,
-          }).selected
-        : null;
-    if (activePoolCred && !reserveCredentialQuota(activePoolCred, unified.estimatedInputTokens)) {
-      releaseConcurrency(provider.id);
-      fallbackAttempts.push({
-        providerId: provider.id,
-        modelId: model.id,
-        reason: `Credential "${activePoolCred.label}" reserved quota exceeded.`,
-        status: 429,
-      });
-      continue;
-    }
-    let poolQuotaReleased = false;
-    const releasePool = (actualTokens?: number) => {
-      if (activePoolCred && !poolQuotaReleased) {
-        poolQuotaReleased = true;
-        releaseCredentialQuota(activePoolCred, unified.estimatedInputTokens, actualTokens);
-      }
-    };
-
-    // Resolve the pool-selected credential into the exact secret sent
-    // upstream (refreshing first when it is about to expire). Without this,
-    // rotation would only affect quota bookkeeping, not the actual token.
-    let activePoolToken: string | undefined;
-    if (activePoolCred) {
-      if (isTokenExpiringSoon(activePoolCred) && activePoolCred.hasRefreshToken) {
-        await refreshCredentialWithLock(state, activePoolCred, saveState).catch(() => undefined);
-      }
-      const decryptedToken = decryptFromBlob(activePoolCred.encryptedAccessToken);
-      if (!decryptedToken) {
-        markCredentialOutcome(activePoolCred, 401, 'Stored credential could not be decrypted (encryption key changed?). Reauthorization required.', state.rotationSettings.defaultCooldownSeconds);
-        releasePool();
-        releaseConcurrency(provider.id);
-        fallbackAttempts.push({
-          providerId: provider.id,
-          modelId: model.id,
-          reason: `Credential "${activePoolCred.label}" could not be decrypted; reauthorization required.`,
-          status: 401,
+// Cleanup task: run every hour
+setInterval(() => {
+  if (fs.existsSync(UPLOAD_DIR)) {
+    fs.readdir(UPLOAD_DIR, (err, files) => {
+      if (err) return;
+      files.forEach(file => {
+        const filePath = path.join(UPLOAD_DIR, file);
+        fs.stat(filePath, (err, stats) => {
+          if (err) return;
+          const now = Date.now();
+          const fileAge = now - stats.mtimeMs;
+          if (fileAge > 3600000) { // 1 hour
+            fs.unlink(filePath, (err) => {});
+          }
         });
+      });
+    });
+  }
+}, 3600000);
+
+
+// Helper to get endpoint config
+
+// ...
+
+// Helper to save memory
+function saveMemory(memory: any) {
+  try {
+    fs.writeFileSync(MEMORY_FILE, JSON.stringify(memory, null, 2), "utf-8");
+    return true;
+  } catch (e) {
+    console.error("Error saving memory file:", e);
+    return false;
+  }
+}
+
+import { runTool } from "./src/core/tools/runTool";
+import { runSwarmAgent } from "./src/core/swarm/swarmRunner";
+
+const openAITools = [
+  {
+    type: "function",
+    function: {
+      name: "file_write_tool",
+      description: "Use this tool when the user asks you to create a file, code, script, or any text content. IMPORTANT: Write the REAL and COMPLETE content into 'content'—full working code or full text. Never leave it empty or use placeholders.",
+      parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "file_read_tool",
+      description: "Use this tool to read the current contents of a file before editing it.",
+      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "file_patch_tool",
+      description: "Use this tool to replace a specific block in an existing file. First inspect the file with file_read_tool, then specify the exact block in 'search' and the replacement in 'replace'.",
+      parameters: { type: "object", properties: { path: { type: "string" }, patches: { type: "array", items: { type: "object", properties: { search: { type: "string" }, replace: { type: "string" } }, required: ["search", "replace"] } } }, required: ["path", "patches"] }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "zip_create_tool",
+      description: "Creates a ZIP archive from a folder.",
+      parameters: { type: "object", properties: { folderPath: { type: "string" }, outputZip: { type: "string" } }, required: ["folderPath", "outputZip"] }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "zip_extract_tool",
+      description: "Extracts a ZIP archive to a folder.",
+      parameters: { type: "object", properties: { zipPath: { type: "string" }, outputFolder: { type: "string" } }, required: ["zipPath", "outputFolder"] }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "project_scan_tool",
+      description: "Reads directory tree returning structured data.",
+      parameters: { type: "object", properties: { path: { type: "string" } } }
+    }
+  }
+];
+
+const FILE_TOOLS_RULES = `
+[FILE TOOL USAGE RULES]
+- STRICTLY PROHIBITED: When a user asks you to create a file (code, text, config, etc.), NEVER output the file contents only inside a markdown chat block (\`\`\`). ALWAYS use 'file_write_tool'.
+- Whenever creating code, scripts, configs, text, or any file, use file_write_tool.
+- Always write complete, working contents into file_write_tool's 'content' parameter. Never create empty files or placeholders.
+- When editing an existing file: call file_read_tool first, then file_patch_tool. Never overwrite an existing file from scratch with file_write_tool.
+- If the user says 'write a Python calculator': compose the full code first, then invoke file_write_tool({ path: 'calculator.py', content: <FULL_CODE> }).
+`;
+
+// Map OpenAI tools to Anthropic format
+const anthropicTools = openAITools.map(t => ({
+  name: t.function.name,
+  description: t.function.description,
+  input_schema: t.function.parameters
+}));
+
+function getBehaviorTools(tools: any[], behaviorMode: string) {
+  if (behaviorMode === "assistant") {
+    // Restrict assistant to read-only tools
+    return tools.filter(t => ["file_read_tool", "project_scan_tool"].includes(t.function?.name || t.name));
+  }
+  if (behaviorMode === "architect") {
+    // Restrict architect to high-level analysis and exploration tools
+    return tools.filter(t => ["file_read_tool", "project_scan_tool", "zip_create_tool", "zip_extract_tool"].includes(t.function?.name || t.name));
+  }
+  // normal and expert have access to all tools
+  return tools;
+}
+
+async function executeLocalTool(toolName: string, args: any) {
+  const { getToolRegistry } = await import("./src/core/tools/toolRegistry");
+  const toolRegistry = await getToolRegistry();
+  if (toolRegistry[toolName]) {
+     // Run the tool first without path mapping, to allow it to operate on CWD
+     const result = await toolRegistry[toolName].run(args);
+     
+     // Only hand back a download URL when the artifact actually lives inside the
+     // served upload directory. Arbitrary workspace paths must never be exposed
+     // through a file-serving route.
+     if ((toolName === "file_write_tool" || toolName === "file_patch_tool" || toolName === "zip_create_tool")) {
+        if (result.success) {
+           const filePath = args.path || args.outputZip;
+           if (filePath) {
+             const absolute = resolveContainedPath(process.cwd(), filePath, { mustExist: true });
+             const uploadsRoot = fs.existsSync(UPLOAD_DIR) ? fs.realpathSync(UPLOAD_DIR) : UPLOAD_DIR;
+             if (absolute && isPathInside(uploadsRoot, absolute)) {
+               result.fileUrl = `/api/files/download/${path.basename(absolute)}`;
+             }
+           }
+        } else {
+           console.error(`[server] Tool ${toolName} failed:`, redactSecretsInText(String(result.error || "")));
+        }
+     }
+     return result;
+  }
+  return { success: false, error: "Tool not found" };
+}
+
+dotenv.config();
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+// Request correlation: every response carries X-Request-Id, and the same id is
+// attached to the request for logs and error bodies. Safe inbound ids are kept.
+app.use((req, res, next) => {
+  const requestId = resolveRequestId(req.headers["x-request-id"]);
+  (req as any).requestId = requestId;
+  res.locals.requestId = requestId;
+  res.setHeader("X-Request-Id", requestId);
+  next();
+});
+
+// Custom lightweight security headers middleware (Helmet-like, iframe-friendly)
+app.use((req, res, next) => {
+  const hsts = strictTransportSecurityValue(process.env.NODE_ENV === "production");
+  if (hsts) res.setHeader("Strict-Transport-Security", hsts);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-XSS-Protection", "1; mode=block");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  // Separate dev vs prod CSP (Phase 4): production drops unsafe-eval and
+  // script unsafe-inline entirely; development keeps Vite/HMR allowances.
+  res.setHeader(
+    "Content-Security-Policy",
+    buildCsp(process.env.NODE_ENV === "production" ? "production" : "development")
+  );
+  next();
+});
+
+// In-memory rate limiter (scoped to API routes so Vite modules are never throttled)
+//
+// Two fixes over the original:
+//  - client IP is taken from the socket, or from X-Forwarded-For ONLY when the
+//    process is explicitly configured with TRUST_PROXY (otherwise any caller can
+//    rotate the header to get unlimited quota);
+//  - expired buckets are pruned so the map cannot grow without bound.
+const ipRequestCounts = new Map<string, { count: number; resetAt: number }>();
+const TRUST_PROXY = process.env.TRUST_PROXY === "true" || process.env.TRUST_PROXY === "1";
+
+function clientIp(req: express.Request): string {
+  if (TRUST_PROXY) {
+    const forwarded = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const first = raw?.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress || "unknown";
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, record] of ipRequestCounts) {
+    if (now > record.resetAt) ipRequestCounts.delete(ip);
+  }
+}, 60_000).unref?.();
+
+app.use((req, res, next) => {
+  if (!req.path.startsWith("/api/")) return next();
+  const ip = clientIp(req);
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const limit = Number(process.env.RATE_LIMIT_PER_MIN || 200);
+
+  const record = ipRequestCounts.get(ip);
+  if (!record || now > record.resetAt) {
+    ipRequestCounts.set(ip, { count: 1, resetAt: now + windowMs });
+    return next();
+  }
+  record.count++;
+  if (record.count > limit) {
+    return res.status(429).json({ success: false, error: "Too many requests sent. Please wait a minute." });
+  }
+  return next();
+});
+
+// Audit logging. The query string is deliberately logged through safeUrlForLog():
+// credentials must never be persisted (the previous version logged ?key=alo-live-... value verbatim).
+const AUDIT_LOG_FILE = path.join(process.env.ALO_LOG_DIR || process.cwd(), "server_audit.log");
+app.use((req, res, next) => {
+  const start = Date.now();
+  const ip = clientIp(req);
+  res.on("finish", () => {
+    const duration = Date.now() - start;
+    const target = safeUrlForLog(req.originalUrl);
+    const logLine = `${new Date().toISOString()} | IP: ${ip} | ${req.method} ${target} | Status: ${res.statusCode} | Time: ${duration}ms\n`;
+    fs.appendFile(AUDIT_LOG_FILE, logLine, (err) => {
+      if (err) console.error("[AuditLog] Failed to write log:", err.message);
+    });
+  });
+  next();
+});
+
+// Body limits. File uploads stream through multer and never hit this ceiling.
+app.use(express.json({ limit: "5mb" }));
+app.use(express.urlencoded({ limit: "5mb", extended: true }));
+
+// ---------------------------------------------------------------------------
+// Session authentication for the browser console
+// ---------------------------------------------------------------------------
+// The UI is same-origin and has no login form, but its server-side routes can
+// read files, run tools and spend provider credit. A shared admin token in a
+// header cannot be used from the browser safely, so the console uses a
+// short-lived signed HttpOnly cookie:
+//   1. the operator sets ALO_ADMIN_TOKEN,
+//   2. the console prompts once for it and exchanges it at POST /api/session,
+//   3. the server sets an HMAC-signed, HttpOnly, SameSite=Strict cookie,
+//   4. the browser cannot read provider secrets or the token (no XSS exfiltration),
+//   5. requests without a valid admin credential are rejected.
+//
+// PROGRAMMATIC ACCESS: callers that are not this browser (scripts, the
+// OpenAI-compatible API) authenticate with API keys on /v1 or with the admin
+// token header on /api/*, both of which remain supported.
+import crypto from "crypto";
+
+const SESSION_COOKIE = "alo_admin_session";
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+function sessionSigningKey(): Buffer {
+  const secret = process.env.ALO_ADMIN_TOKEN?.trim();
+  if (!secret || secret.length < 16) return Buffer.alloc(0);
+  return crypto.createHash("sha256").update(`alo-session:${secret}`).digest();
+}
+
+function createSessionToken(): string {
+  const key = sessionSigningKey();
+  if (!key.length) return "";
+  const payload = JSON.stringify({ exp: Date.now() + SESSION_TTL_MS });
+  const body = Buffer.from(payload).toString("base64url");
+  const sig = crypto.createHmac("sha256", key).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function verifySessionToken(token: string): boolean {
+  const key = sessionSigningKey();
+  if (!key.length || !token || !token.includes(".")) return false;
+  const [body, sig] = token.split(".");
+  const expected = crypto.createHmac("sha256", key).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8"));
+    return typeof parsed.exp === "number" && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function hasValidSession(req: express.Request): boolean {
+  const raw = req.headers.cookie || "";
+  const match = raw.split(";").map((c) => c.trim()).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  if (!match) return false;
+  return verifySessionToken(decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)));
+}
+
+/** Daily session exchange: verifies the admin token and issues the cookie. */
+// Brute-force protection for the admin token: per-IP failure lockout (see loginThrottle.ts).
+const adminLoginThrottle = new LoginThrottle();
+app.post("/api/session", (req, res) => {
+  const throttleKey = clientIp(req);
+  const lockedFor = adminLoginThrottle.retryAfterSeconds(throttleKey);
+  if (lockedFor > 0) {
+    res.setHeader("Retry-After", String(lockedFor));
+    return res.status(429).json({ success: false, error: "Too many failed login attempts. Try again later." });
+  }
+  const presented = String(req.body?.adminToken || "").trim() || req.headers["x-alo-admin-token"];
+  if (!verifyAdminToken(String(presented || ""))) {
+    adminLoginThrottle.recordFailure(throttleKey);
+    return res.status(401).json({ success: false, error: "Invalid admin token." });
+  }
+  adminLoginThrottle.recordSuccess(throttleKey);
+  const token = createSessionToken();
+  if (!token) return res.status(503).json({ success: false, error: "Admin token not configured." });
+  res.setHeader(
+    "Set-Cookie",
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${
+      SESSION_TTL_MS / 1000
+    }${process.env.NODE_ENV === "production" ? "; Secure" : ""}`
+  );
+  return res.json({ success: true, expiresInSec: SESSION_TTL_MS / 1000 });
+});
+
+app.get("/api/session", (req, res) => {
+  return res.json({ success: true, authenticated: hasValidSession(req) || verifyAdminToken(extractAdminToken(req)) });
+});
+
+app.delete("/api/session", (_req, res) => {
+  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+  return res.json({ success: true });
+});
+
+// Route guards use the shared implementation; the cookie check is injected here
+// because only server.ts knows the cookie name and signing format.
+registerSessionValidator(hasValidSession);
+
+// Download and view file endpoints
+/**
+ * Async route wrapper: forwards rejected promises to the terminal error handler
+ * instead of leaving an unhandled rejection (which terminates the process on
+ * modern Node). Applied to the routes rewritten here; new routes should use it.
+ * Single implementation shared with the gateway routers (see asyncRoute.ts).
+ */
+const handle = asyncRoute;
+
+app.get("/api/files/list", requireAdminOrSession, (req, res) => {
+  try {
+    if (!fs.existsSync(UPLOAD_DIR)) {
+      return res.json({ success: true, files: [] });
+    }
+    const files = fs.readdirSync(UPLOAD_DIR);
+    const fileList = files.map((file) => {
+      const filePath = path.join(UPLOAD_DIR, file);
+      const stats = fs.statSync(filePath);
+      const cleanName = file.replace(/^\d+-/, '');
+      return {
+        id: file,
+        name: cleanName,
+        size: stats.size,
+        createdAt: stats.birthtime,
+        url: `/api/files/download/${file}`
+      };
+    });
+    // Sort by latest created
+    fileList.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return res.json({ success: true, files: fileList });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * Legacy endpoint, intentionally removed.
+ *
+ * It accepted a base64-encoded filesystem path and streamed any file it could
+ * read (verified: `LmVudg==` returned .env with the gateway master secret).
+ * Nothing requires it: every generated file already has a stable id served by
+ * /api/files/download/:fileId. Kept as an explicit 410 so old clients fail loudly
+ * instead of silently falling back to something worse.
+ */
+app.get("/api/files/download_raw/:b64Path", requireAdminOrSession, (_req, res) => {
+  return res.status(410).json({
+    success: false,
+    error: "This endpoint was removed for security reasons. Use /api/files/download/:fileId."
+  });
+});
+
+app.get("/api/files/download/:fileId", requireAdminOrSession, (req, res) => {
+  const resolved = resolveContainedPath(UPLOAD_DIR, req.params.fileId, { mustExist: true });
+  if (!resolved) return res.status(404).json({ success: false, error: "File not found." });
+
+  const fileContent = fs.readFileSync(resolved);
+  const cleanName = safeFileName(req.params.fileId.replace(/^\d+-/, ""));
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader("Content-Disposition", `attachment; filename="${cleanName}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  return res.end(fileContent);
+});
+
+app.get("/api/files/content/:fileId", requireAdminOrSession, (req, res) => {
+  const resolved = resolveContainedPath(UPLOAD_DIR, req.params.fileId, { mustExist: true });
+  if (!resolved) return res.status(404).json({ success: false, error: "File not found." });
+  try {
+    const content = fs.readFileSync(resolved, "utf-8");
+    return res.json({ content });
+  } catch {
+    return res.status(415).json({ success: false, error: "File is not valid UTF-8 text." });
+  }
+});
+
+app.delete("/api/files/:fileId", requireAdminOrSession, (req, res) => {
+  const resolved = resolveContainedPath(UPLOAD_DIR, req.params.fileId, { mustExist: true });
+  if (!resolved) return res.status(404).json({ success: false, error: "File not found." });
+  try {
+    fs.unlinkSync(resolved);
+    return res.json({ success: true, message: "File deleted successfully." });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: "Error deleting file." });
+  }
+});
+
+// --- START OF WORKSPACE FILE ENDPOINTS ---
+//
+// These routes read and write files inside the project workspace, so they are
+// admin-only. Containment uses canonical (realpath-based) matching: a plain
+// startsWith() check accepts sibling directories such as `<cwd>-backup`, and
+// follows symlinks out of the tree.
+const WORKSPACE_ROOT = () => fs.realpathSync(process.cwd());
+
+app.get("/api/workspace/files", requireAdminOrSession, (_req, res) => {
+  try {
+    const rootDir = WORKSPACE_ROOT();
+    const excludeList = new Set([
+      "node_modules", ".git", "dist", "build", ".next", ".cache", "coverage", "tmp", "logs",
+      ".arena", ".venv", "out", "target"
+    ]);
+
+    function buildTree(dirPath: string, relativePath = ""): any[] {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      const nodes: any[] = [];
+      for (const entry of entries) {
+        if (excludeList.has(entry.name)) continue;
+        if (entry.name.startsWith(".env")) continue; // never enumerate secret files
+        const relPath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) {
+          let children: any[] = [];
+          try {
+            children = buildTree(fullPath, relPath);
+          } catch {
+            children = [];
+          }
+          nodes.push({
+            name: entry.name,
+            type: "folder",
+            path: "/" + relPath,
+            children: children.sort((a, b) => (a.type !== b.type ? (a.type === "folder" ? -1 : 1) : a.name.localeCompare(b.name)))
+          });
+        } else {
+          nodes.push({ name: entry.name, type: "file", path: "/" + relPath });
+        }
+      }
+      return nodes;
+    }
+
+    const tree = buildTree(rootDir);
+    tree.sort((a, b) => (a.type !== b.type ? (a.type === "folder" ? -1 : 1) : a.name.localeCompare(b.name)));
+    return res.json({ success: true, files: tree });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to read workspace tree." });
+  }
+});
+
+app.post("/api/workspace/file/content", requireAdminOrSession, (req, res) => {
+  const { filePath } = req.body || {};
+  if (!filePath || typeof filePath !== "string") {
+    return res.status(400).json({ success: false, error: "filePath parameter is required." });
+  }
+  const resolved = resolveContainedPath(WORKSPACE_ROOT(), filePath, { mustExist: true });
+  if (!resolved) return res.status(403).json({ success: false, error: "Access denied." });
+  if (path.basename(resolved).startsWith(".env")) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  try {
+    const stats = fs.statSync(resolved);
+    if (!stats.isFile()) return res.status(400).json({ success: false, error: "Not a file." });
+    if (stats.size > 2 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: "File too large to display." });
+    }
+    return res.json({ success: true, content: fs.readFileSync(resolved, "utf-8") });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to read file." });
+  }
+});
+
+app.post("/api/workspace/file/save", requireAdminOrSession, (req, res) => {
+  const { filePath, content } = req.body || {};
+  if (!filePath || typeof filePath !== "string" || content === undefined) {
+    return res.status(400).json({ success: false, error: "filePath and content are required." });
+  }
+  const root = WORKSPACE_ROOT();
+  const resolved = resolveContainedPath(root, filePath, { mustExist: false });
+  if (!resolved) return res.status(403).json({ success: false, error: "Access denied." });
+  if (path.basename(resolved).startsWith(".env")) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  // Never allow writing into VCS metadata or dependency trees.
+  const relative = path.relative(root, resolved);
+  if (relative.split(path.sep).some((seg) => [".git", "node_modules", "dist"].includes(seg))) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  try {
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, String(content), "utf-8");
+    console.log(`[Workspace File Save] File updated: ${redactSecretsInText(relative)}`);
+    return res.json({ success: true, message: "File saved successfully." });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to save file." });
+  }
+});
+// --- END OF WORKSPACE FILE ENDPOINTS ---
+
+// Database of Models with metadata, average latency, capabilities, pricing
+// Removed hardcoded models as requested. Models are now fetched dynamically per provider.
+
+// REST API Endpoints
+let cachedOpenRouterModels: { fetchedAt: number; data: any[] } | null = null;
+
+app.get("/api/models", requireAdminOrSession, handle(async (req, res) => {
+  // Rich list of standard, well-known fallback models (paid + free + OpenRouter auto routers)
+  const baseModels = [
+    {
+      id: "openrouter/free",
+      provider: "openrouter",
+      displayName: "OpenRouter Free Auto Router (free)",
+      category: ["text", "code"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0, outputPer1M: 0 },
+      isFree: true
+    },
+    {
+      id: "openrouter/auto",
+      provider: "openrouter",
+      displayName: "OpenRouter Auto Router (Smart Paid)",
+      category: ["text", "code", "reasoning"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 1.00, outputPer1M: 3.00 },
+      isFree: false
+    },
+    {
+      id: "deepseek/deepseek-r1:free",
+      provider: "openrouter",
+      displayName: "DeepSeek R1 (free)",
+      category: ["text", "code", "reasoning"],
+      contextWindow: 64000,
+      pricing: { inputPer1M: 0, outputPer1M: 0 },
+      isFree: true
+    },
+    {
+      id: "meta-llama/llama-3.3-70b-instruct:free",
+      provider: "openrouter",
+      displayName: "Llama 3.3 70B Instruct (free)",
+      category: ["text", "code"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0, outputPer1M: 0 },
+      isFree: true
+    },
+    {
+      id: "qwen/qwen-2.5-72b-instruct:free",
+      provider: "openrouter",
+      displayName: "Qwen 2.5 72B Instruct (free)",
+      category: ["text", "code"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0, outputPer1M: 0 },
+      isFree: true
+    },
+    {
+      id: "claude-3-7-sonnet",
+      provider: "anthropic",
+      displayName: "Claude 3.7 Sonnet",
+      category: ["text", "code", "vision", "reasoning"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 3.00, outputPer1M: 15.00 },
+      isFree: false
+    },
+    {
+      id: "claude-3-5-sonnet",
+      provider: "anthropic",
+      displayName: "Claude 3.5 Sonnet",
+      category: ["text", "code", "vision"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 3.00, outputPer1M: 15.00 },
+      isFree: false
+    },
+    {
+      id: "claude-3-5-haiku",
+      provider: "anthropic",
+      displayName: "Claude 3.5 Haiku",
+      category: ["text", "code"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 0.80, outputPer1M: 4.00 },
+      isFree: false
+    },
+    {
+      id: "claude-3-opus",
+      provider: "anthropic",
+      displayName: "Claude 3 Opus",
+      category: ["text", "code", "vision"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 15.00, outputPer1M: 75.00 },
+      isFree: false
+    },
+    {
+      id: "gpt-4o",
+      provider: "openai",
+      displayName: "GPT-4o (OpenAI)",
+      category: ["text", "code", "vision"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 2.50, outputPer1M: 10.00 },
+      isFree: false
+    },
+    {
+      id: "gpt-4o-mini",
+      provider: "openai",
+      displayName: "GPT-4o Mini",
+      category: ["text", "code", "vision"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0.150, outputPer1M: 0.60 },
+      isFree: false
+    },
+    {
+      id: "o1",
+      provider: "openai",
+      displayName: "OpenAI o1",
+      category: ["text", "code", "reasoning"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 15.00, outputPer1M: 60.00 },
+      isFree: false
+    },
+    {
+      id: "o3-mini",
+      provider: "openai",
+      displayName: "OpenAI o3-mini",
+      category: ["text", "code", "reasoning"],
+      contextWindow: 200000,
+      pricing: { inputPer1M: 1.10, outputPer1M: 4.40 },
+      isFree: false
+    },
+    {
+      id: "gemini-2.0-flash",
+      provider: "google",
+      displayName: "Gemini 2.0 Flash",
+      category: ["text", "code", "vision"],
+      contextWindow: 1000000,
+      pricing: { inputPer1M: 0.1, outputPer1M: 0.4 },
+      isFree: false
+    },
+    {
+      id: "gemini-2.0-flash-lite",
+      provider: "google",
+      displayName: "Gemini 2.0 Flash Lite",
+      category: ["text", "code", "vision"],
+      contextWindow: 1000000,
+      pricing: { inputPer1M: 0.075, outputPer1M: 0.3 },
+      isFree: false
+    },
+    {
+      id: "gemini-2.5-pro",
+      provider: "google",
+      displayName: "Gemini 2.5 Pro",
+      category: ["text", "code", "vision", "reasoning"],
+      contextWindow: 1000000,
+      pricing: { inputPer1M: 1.25, outputPer1M: 5.00 },
+      isFree: false
+    },
+    {
+      id: "deepseek-v3",
+      provider: "deepseek",
+      displayName: "DeepSeek V3",
+      category: ["text", "code"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0.14, outputPer1M: 0.28 },
+      isFree: false
+    },
+    {
+      id: "deepseek-reasoner",
+      provider: "deepseek",
+      displayName: "DeepSeek R1",
+      category: ["text", "code", "reasoning"],
+      contextWindow: 64000,
+      pricing: { inputPer1M: 0.55, outputPer1M: 2.19 },
+      isFree: false
+    },
+    {
+      id: "llama-3.3-70b-versatile",
+      provider: "groq",
+      displayName: "Llama 3.3 70B Versatile (Groq)",
+      category: ["text", "code"],
+      contextWindow: 128000,
+      pricing: { inputPer1M: 0, outputPer1M: 0 },
+      isFree: true
+    }
+  ];
+
+  try {
+    // Use 10-minute cache if fresh
+    if (cachedOpenRouterModels && Date.now() - cachedOpenRouterModels.fetchedAt < 10 * 60 * 1000) {
+      const all = [...baseModels];
+      for (const rm of cachedOpenRouterModels.data) {
+        if (!all.some(bm => bm.id === rm.id)) all.push(rm);
+      }
+      return res.json(all);
+    }
+
+    // Fetch live models from OpenRouter (free + paid catalog)
+    const response = await outboundFetch("https://openrouter.ai/api/v1/models", {
+      signal: AbortSignal.timeout(6000)
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (data && data.data && Array.isArray(data.data)) {
+        const routerModels = data.data.map((m: any) => {
+          const rawIn = m.pricing ? parseFloat(m.pricing.prompt) : NaN;
+          const rawOut = m.pricing ? parseFloat(m.pricing.completion) : NaN;
+          const hasValidPricing = Number.isFinite(rawIn) && Number.isFinite(rawOut) && rawIn >= 0 && rawOut >= 0;
+          const inputPer1M = hasValidPricing ? rawIn * 1000000 : 0;
+          const outputPer1M = hasValidPricing ? rawOut * 1000000 : 0;
+          const isFree =
+            (hasValidPricing && inputPer1M === 0 && outputPer1M === 0) ||
+            String(m.id).toLowerCase().includes(":free") ||
+            String(m.id) === "openrouter/free";
+
+          return {
+            id: m.id,
+            provider: "openrouter",
+            displayName: `${m.name || m.id}${isFree && !String(m.name || m.id).toLowerCase().includes("free") ? " (free)" : ""}`,
+            category: ["text", "code"],
+            contextWindow: m.context_length || 128000,
+            pricing: {
+              inputPer1M: hasValidPricing ? Number(inputPer1M.toFixed(4)) : 0,
+              outputPer1M: hasValidPricing ? Number(outputPer1M.toFixed(4)) : 0
+            },
+            isFree
+          };
+        });
+
+        cachedOpenRouterModels = { fetchedAt: Date.now(), data: routerModels };
+
+        const all = [...baseModels];
+        for (const rm of routerModels) {
+          if (!all.some(bm => bm.id === rm.id)) {
+            all.push(rm);
+          }
+        }
+        return res.json(all);
+      }
+    }
+  } catch (err) {
+    console.warn("[api/models] Failed to fetch dynamic OpenRouter models, using fallback list:", err);
+  }
+
+  return res.json(baseModels);
+}));
+
+// Memory Management Endpoints
+app.get("/api/memory", requireAdminOrSession, (req, res) => {
+  res.json(getMemory());
+});
+
+app.post("/api/memory", requireAdminOrSession, (req, res) => {
+  const { text } = req.body;
+  if (!text || typeof text !== "string") {
+    return res.status(400).json({ success: false, error: "Metin (text) parametresi gereklidir." });
+  }
+  const currentMemory = getMemory();
+  if (!currentMemory.facts) currentMemory.facts = [];
+  
+  const newItem = { text: text.trim(), timestamp: new Date().toISOString() };
+  currentMemory.facts.push(newItem);
+  saveMemory(currentMemory);
+  res.json({ success: true, item: newItem, memory: currentMemory });
+});
+
+app.post("/api/memory/remove", requireAdminOrSession, (req, res) => {
+  const { text } = req.body;
+  if (!text || typeof text !== "string") {
+    return res.status(400).json({ success: false, error: "The 'text' parameter is required." });
+  }
+  const currentMemory = getMemory();
+  if (!currentMemory.facts) currentMemory.facts = [];
+  
+  const originalLength = currentMemory.facts.length;
+  currentMemory.facts = currentMemory.facts.filter((f: any) => f.text !== text);
+  
+  if (currentMemory.facts.length !== originalLength) {
+    saveMemory(currentMemory);
+    res.json({ success: true, message: "Memory entry deleted.", memory: currentMemory });
+  } else {
+    res.status(404).json({ success: false, error: "Memory entry not found." });
+  }
+});
+
+app.delete("/api/memory", requireAdminOrSession, (req, res) => {
+  saveMemory({ preferences: [], facts: [], summaries: [] });
+  res.json({ success: true, message: "Memory cleared." });
+});
+
+app.post("/api/memory/extract", requireAdminOrSession, handle(async (req, res) => {
+  const { messages } = req.body;
+  if (!messages || !Array.isArray(messages)) {
+    return res.status(400).json({ success: false, error: "Input messages must be an array." });
+  }
+
+  const currentMemory = getMemory();
+  if (!currentMemory.facts) currentMemory.facts = [];
+  if (!currentMemory.preferences) currentMemory.preferences = [];
+  if (!currentMemory.summaries) currentMemory.summaries = [];
+
+  const timestamp = new Date().toISOString();
+  let addedAny = false;
+  const newlyExtracted: any[] = [];
+
+  // 1. SMART RULE-BASED EXTRACTION (Always active, runs on every call)
+  const lastUserMessage = messages.filter(m => m.role === "user").pop()?.content || "";
+
+  const nameMatch = lastUserMessage.match(/(?:my name is|i am|call me|adım|ismim|benim adım)\s+([A-ZÇŞĞÜÖİa-zçşğüöı]+)/i);
+  if (nameMatch && nameMatch[1]) {
+    const name = nameMatch[1].trim();
+    if (name.length > 1 && !["what", "who", "nedir", "kim"].includes(name.toLowerCase())) {
+      const factText = `User's name is ${name}.`;
+      if (!currentMemory.facts.some((f: any) => f.text.toLowerCase().includes(name.toLowerCase()))) {
+        const item = { text: factText, timestamp };
+        currentMemory.facts.push(item);
+        newlyExtracted.push(item);
+        addedAny = true;
+      }
+    }
+  }
+
+  // Tech detection
+  const techKeywords = ["react", "typescript", "node.js", "python", "next.js", "angular", "vue", "svelte", "docker", "kubernetes", "postgresql", "mongodb", "sqlite", "drizzle", "tailwind", "css", "html", "fastapi", "flask", "django"];
+  for (const tech of techKeywords) {
+    const escapedTech = tech.replace(".", "\\.");
+    const techRegex = new RegExp(`\\b${escapedTech}\\b`, "i");
+    if (techRegex.test(lastUserMessage)) {
+      const factText = `User works with or is interested in ${tech}.`;
+      if (!currentMemory.facts.some((f: any) => f.text.toLowerCase().includes(tech.toLowerCase()))) {
+        const item = { text: factText, timestamp };
+        currentMemory.facts.push(item);
+        newlyExtracted.push(item);
+        addedAny = true;
+      }
+    }
+  }
+
+  // Theme / preference detection
+  if (lastUserMessage.toLowerCase().includes("dark mode") || lastUserMessage.toLowerCase().includes("koyu tema") || lastUserMessage.toLowerCase().includes("night mode")) {
+    const factText = `User prefers dark mode UI styling.`;
+    if (!currentMemory.facts.some((f: any) => f.text.toLowerCase().includes("dark mode"))) {
+      const item = { text: factText, timestamp };
+      currentMemory.facts.push(item);
+      newlyExtracted.push(item);
+      addedAny = true;
+    }
+  }
+
+  // Save rules-based facts first
+  if (addedAny) {
+    saveMemory(currentMemory);
+  }
+
+  // 2. AI-BASED DEEP FACT EXTRACTION
+  try {
+    const key = resolveVaultKey(req.body.apiKey, "google", "openai", "anthropic") ||
+      process.env.GEMINI_API_KEY ||
+      process.env.OPENAI_API_KEY;
+    if (key) {
+      const conversationHistory = messages.slice(-10).map((m: any) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join("\n");
+      const prompt = `Analyze the conversation history below and extract long-term, persistent facts about the user (real name, city, profession, programming languages/technologies used, preferred UI/design styles, personal interests, etc.) in English.
+
+Rules:
+1. Extract only durable, persistent facts.
+2. Never add transient requests, one-off errors, or session-specific actions (e.g., "User asked to generate an image", "User encountered an error") to memory.
+3. Return ONLY a valid JSON array of strings. Return an empty array [] if there are no new persistent facts.
+
+Example Output Format:
+["User prefers React and TypeScript.", "User's name is Alex."]
+
+Conversation History:
+${conversationHistory}`;
+
+      let responseText = "";
+
+      if (key.startsWith("sk-") || key.startsWith("gsk_")) {
+          // Use OpenAI API compatible endpoint
+          let apiUrl = "https://api.openai.com/v1/chat/completions";
+          let model = "gpt-4o-mini";
+          
+          if (key.startsWith("sk-or-")) {
+            apiUrl = "https://openrouter.ai/api/v1/chat/completions";
+            model = "anthropic/claude-3.5-haiku";
+          } else if (key.startsWith("gsk_")) {
+            apiUrl = "https://api.groq.com/openai/v1/chat/completions";
+            model = "llama-3.1-8b-instant";
+          }
+          
+          console.log(`[memory-extract] Fetching from ${apiUrl} with model ${model}`);
+          const response = await outboundFetch(apiUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${key}`
+            },
+            body: JSON.stringify({
+              model: model,
+              messages: [{ role: "user", content: prompt }]
+            })
+          });
+          const data = await response.json();
+          responseText = data.choices?.[0]?.message?.content || "";
+      } else {
+          const { GoogleGenAI, HarmCategory, HarmBlockThreshold } = await import("@google/genai");
+          const ai = new GoogleGenAI({
+            apiKey: key,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+          });
+          console.log(`[memory-extract] Calling Gemini (${REASONING_SAFE_GEMINI_DEFAULT})...`);
+          const response = await ai.models.generateContent({
+            model: REASONING_SAFE_GEMINI_DEFAULT,
+            contents: prompt,
+            config: { 
+              responseMimeType: "application/json",
+              safetySettings: [
+                { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH }
+              ]
+            }
+          });
+          responseText = response.text || "";
+      }
+
+      let extractedFacts: string[] = [];
+      try {
+        const cleanJson = responseText.replace(/```json/g, "").replace(/```/g, "").trim();
+        extractedFacts = JSON.parse(cleanJson);
+      } catch (parseError) {
+        const arrayMatch = responseText.match(/\[\s*[\s\S]*?\s*\]/);
+        if (arrayMatch) {
+          try { extractedFacts = JSON.parse(arrayMatch[0]); } catch (e) {}
+        }
+      }
+
+      if (Array.isArray(extractedFacts) && extractedFacts.length > 0) {
+        let aiAdded = false;
+        for (const fact of extractedFacts) {
+          if (typeof fact !== "string" || !fact.trim()) continue;
+          
+          const isDuplicate = currentMemory.facts.some((existing: any) => 
+            existing.text.toLowerCase().replace(/[^a-z0-9]/g, "") === fact.toLowerCase().replace(/[^a-z0-9]/g, "") ||
+            existing.text.toLowerCase().includes(fact.toLowerCase()) ||
+            fact.toLowerCase().includes(existing.text.toLowerCase())
+          );
+
+          if (!isDuplicate) {
+            const item = { text: fact.trim(), timestamp };
+            currentMemory.facts.push(item);
+            newlyExtracted.push(item);
+            aiAdded = true;
+          }
+        }
+
+        if (aiAdded) {
+          saveMemory(currentMemory);
+        }
+      }
+    }
+  } catch (error: any) {
+    console.error("[memory-extract] Gemini extraction failed, fallback on rules was used:", error);
+  }
+
+  return res.json({ success: true, extracted: newlyExtracted, memory: currentMemory });
+}));
+
+app.post("/api/tool/run", requireAdminOrSession, handle(async (req, res) => {
+  const { toolId, input, apiKey: clientApiKey } = req.body;
+  // Credential isolation: browser callers send no key material; resolve from vault.
+  const apiKey = resolveVaultKey(clientApiKey, "openai", "openrouter", "anthropic", "google");
+
+  if (!toolId || typeof toolId !== "string") {
+    return res.status(400).json({
+      success: false,
+      error: "Invalid or missing toolId."
+    });
+  }
+
+  try {
+    const response = await runTool(toolId, input, { apiKey });
+    if (!response.success) {
+      const technicalDetail = `\n\nTechnical detail: ${(response.error || "").substring(0, 300)}`;
+      return res.status(500).json({
+        success: false,
+        error: `Tool response error.${technicalDetail}`
+      });
+    }
+    return res.json({
+      success: true,
+      result: response.result
+    });
+  } catch (err: any) {
+    const technicalDetail = `\n\nTechnical detail: ${(err.message || "").substring(0, 300)}`;
+    return res.status(500).json({
+      success: false,
+      error: `Error executing tool.${technicalDetail}`
+    });
+  }
+}));
+
+// Resilient API Helper functions
+function estimateTokenCount(text: string): number {
+  if (!text) return 0;
+  // Standard English words are ~3.9 chars per token.
+  // Turkish characters (ş, ğ, ü, ö, ç, ı, etc.) occupy more bytes and are split into multiple sub-tokens by standard tokenizers.
+  // Let's count Turkish characters as 1.5 tokens each, and other characters as 1/3.2 of a token.
+  let tokens = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (/[şğüöçıŞĞÜÖÇİ]/.test(char)) {
+      tokens += 1.5;
+    } else if (/[a-zA-Z0-9]/.test(char)) {
+      tokens += 0.28; // ~3.5 chars per token
+    } else {
+      tokens += 0.35; // spaces, punctuation, etc.
+    }
+  }
+  return Math.ceil(tokens);
+}
+
+// Map custom model IDs to official API identifiers
+function mapModelIdToOfficial(modelId: string, providerId?: string): string {
+  // Clean model ID for specific providers if needed
+  let officialId = modelId;
+  
+  if (providerId === "nvidia") {
+    // Nvidia models usually follow the meta/llama-3.1-405b-instruct format
+    // Ensure we don't map to non-existent internal IDs
+    if (modelId === "meta/llama-3.1-405b-instruct") return "meta/llama-3.1-405b-instruct";
+    return modelId;
+  }
+
+  switch (modelId) {
+    case "claude-3-5-sonnet": officialId = "claude-3-5-sonnet-20241022"; break;
+    case "claude-3-5-haiku": officialId = "claude-3-5-haiku-20241022"; break;
+    case "claude-3-opus": officialId = "claude-3-opus-20240229"; break;
+    case "claude-3-7-sonnet": officialId = "claude-3-7-sonnet-20250219"; break;
+    case "deepseek-v3": officialId = "deepseek-chat"; break;
+    case "deepseek-r1": officialId = "deepseek-reasoner"; break;
+    case "llama-3.1-70b": officialId = "llama-3.1-70b-versatile"; break;
+    case "mistral-large": officialId = "mistral-large-latest"; break;
+    case "command-r-plus": officialId = "command-r-plus"; break;
+    case "o1": officialId = "o1-2024-12-17"; break;
+    case "o1-preview": officialId = "o1-preview-2024-09-12"; break;
+    case "gemini-2.5-flash":
+    case "gemini-2.0-flash":
+    case "gemini-2.0-flash-exp":
+    case "gemini-1.5-flash":
+    case "gemini-flash":
+    case "gemini-2.0-flash-lite":
+    case "gemini-2.5-pro":
+    case "gemini-2.0-pro":
+    case "gemini-1.5-pro":
+    case "gemini-pro":
+      // Delegated to the single authoritative resolver: real ids only.
+      officialId = resolveOfficialModelId(modelId, "google"); break;
+  }
+
+  return officialId;
+}
+
+// Validate if user has provided a real key or a standard visual placeholder
+function isValidCustomKey(key: string, providerId: string): boolean {
+  if (!key || typeof key !== "string") return false;
+  const trimmed = key.trim();
+  if (trimmed === "") return false;
+  if (trimmed.includes("...") || trimmed.toLowerCase().includes("placeholder")) {
+    return false;
+  }
+  return true;
+}
+
+// Intelligent History Context Compressor & Token Budgeter (Preserves multi-turn conversation structure)
+function compactMessagesForBudget(
+  messages: any[],
+  systemInstruction: string,
+  modelLimit: number
+): { finalMessages: any[]; compactedHistory: boolean; warning?: string } {
+  const sysTokens = estimateTokenCount(systemInstruction);
+  let finalMessages = [...messages];
+  let compactedHistory = false;
+  let warning: string | undefined;
+
+  // Estimate tokens of all messages
+  let totalTokens = sysTokens;
+  for (const msg of finalMessages) {
+    totalTokens += estimateTokenCount(msg.content || "");
+  }
+
+  const softTokenLimit = Math.min(modelLimit * 0.7, 12000); // Trigger truncation at 70% window or 12K tokens for budget safety
+
+  if (totalTokens <= softTokenLimit) {
+    return { finalMessages, compactedHistory: false };
+  }
+
+  console.log(`[Token Budget] Context window estimated at ${totalTokens} tokens. Soft limit: ${softTokenLimit}. Context pruning triggered...`);
+
+  // We always keep the last user message (the active query).
+  // We prune from the oldest user/assistant messages in between to maintain alternating turn structure.
+  const lastMsg = finalMessages[finalMessages.length - 1];
+  const middleMsgs = finalMessages.slice(0, -1);
+
+  // Keep slicing middle messages from the left until we fit the budget.
+  let prunedMiddle = [...middleMsgs];
+  while (prunedMiddle.length > 2) {
+    // Prune the oldest pair (user & assistant) to maintain role alternation consistency
+    prunedMiddle.splice(0, 2);
+    compactedHistory = true;
+
+    // Recalculate estimated tokens
+    let currentTokens = sysTokens + estimateTokenCount(lastMsg?.content || "");
+    for (const msg of prunedMiddle) {
+      currentTokens += estimateTokenCount(msg.content || "");
+    }
+
+    if (currentTokens <= softTokenLimit) {
+      break;
+    }
+  }
+
+  finalMessages = [...prunedMiddle, lastMsg];
+  warning = "Oldest message history was pruned due to token budget limits.";
+  return { finalMessages, compactedHistory, warning };
+}
+
+import { ModelOrchestrator } from "./src/core/models/modelOrchestrator";
+
+// Exponential Backoff & 429 Retry Engine
+async function executeRequestWithRetry(
+  fetchFn: () => Promise<Response>,
+  maxRetries = 3,
+  metricInfo?: { modelId: string, provider: string }
+): Promise<Response> {
+  const startTime = Date.now();
+  let attempt = 0;
+  while (true) {
+    try {
+      const response = await fetchFn();
+      
+      // Handle Rate Limits (HTTP 429) with Retry-After or exponential backoff
+      if (response.status === 429 && attempt < maxRetries) {
+        if (metricInfo) ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, false, true);
+        attempt++;
+        const retryAfterHeader = response.headers.get("retry-after");
+        let delayMs = Math.pow(2, attempt) * 1000 + Math.random() * 400;
+        
+        if (retryAfterHeader) {
+          const seconds = parseInt(retryAfterHeader, 10);
+          if (!isNaN(seconds)) {
+            delayMs = seconds * 1000;
+          }
+        }
+        
+        console.warn(`[Resilience Router] 429 Rate Limited. Sleeping for ${delayMs}ms before retry ${attempt}/${maxRetries}...`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
-      activePoolToken = decryptedToken;
+
+      // Handle server transient errors (HTTP 500, 502, 503)
+      if ((response.status === 500 || response.status === 502 || response.status === 503) && attempt < maxRetries) {
+        if (metricInfo) ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, false, false);
+        attempt++;
+        const delayMs = Math.pow(2, attempt) * 1000 + Math.random() * 400;
+        console.warn(`[Resilience Router] Server Status ${response.status}. Sleeping for ${delayMs}ms before retry ${attempt}/${maxRetries}...`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      if (metricInfo && response.ok) {
+         ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, true, false);
+      } else if (metricInfo && !response.ok) {
+         ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, false, response.status === 429);
+      }
+      return response;
+    } catch (err: any) {
+      if (attempt < maxRetries) {
+        if (metricInfo) ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, false, false);
+        attempt++;
+        const delayMs = Math.pow(2, attempt) * 1000 + Math.random() * 400;
+        console.warn(`[Resilience Router] Network anomaly detected (${err.message}). Sleeping for ${delayMs}ms before retry ${attempt}/${maxRetries}...`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      if (metricInfo) ModelOrchestrator.recordMetric(metricInfo.modelId, metricInfo.provider, Date.now() - startTime, false, false);
+      throw err;
     }
+  }
+}
 
-    let streamedBytesStarted = false;
-    try {
-      if (unified.stream) {
-        const streamGen = executeProviderModelStream(
-          state,
-          provider,
-          model,
-          unified,
-          state.routingPolicy.requestTimeoutMs,
-          abortController.signal,
-          activePoolToken
-        );
-        const msgId = `msg_${crypto.randomUUID().slice(0, 12)}`;
-        let totalOutputTokens = 0;
-        let stopReason: string = 'end_turn';
-        let finalUsage = { inputTokens: unified.estimatedInputTokens, outputTokens: 0, source: 'estimated' as 'provider_reported' | 'estimated' | 'unavailable' };
+// Adaptive Tokens Helper to handle credit/token limit errors (like OpenRouter HTTP 402)
+async function fetchWithAdaptiveTokens(
+  url: string,
+  options: {
+    method?: string;
+    headers?: any;
+    bodyObj: any;
+  },
+  maxRetries = 3,
+  metricInfo?: { modelId: string, provider: string }
+): Promise<Response> {
+  const { headers, bodyObj, method = "POST" } = options;
+  let currentBody = { ...bodyObj };
 
-        for await (const chunk of streamGen) {
-          if (!streamedBytesStarted) {
-            streamedBytesStarted = true;
-            if (unified.protocol === 'anthropic') {
-              writeAnthropicSseStart(res, msgId, unified.requestedModel);
-            } else {
-              writeOpenAISseStart(res);
-            }
-          }
-          if (chunk.type === 'text') {
-            if (unified.protocol === 'anthropic') {
-              writeAnthropicSseDelta(res, chunk.text);
-            } else {
-              writeOpenAISseDelta(res, msgId, unified.requestedModel, chunk.text);
-            }
-          } else if (chunk.type === 'done') {
-            totalOutputTokens = chunk.usage.outputTokens;
-            stopReason = chunk.stopReason;
-            finalUsage = {
-              inputTokens: chunk.usage.inputTokens,
-              outputTokens: chunk.usage.outputTokens,
-              source: chunk.usage.source,
-            };
-          }
-        }
+  let attempt = 0;
+  while (true) {
+    const response = await executeRequestWithRetry(() => outboundFetch(url, {
+      method,
+      headers,
+      body: JSON.stringify(currentBody),
+      // Custom-provider base URLs (incl. the legacy apiKey-as-baseUrl local
+      // providers) follow the same explicit opt-in as /api/chat/custom.
+      allowPrivate: process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true",
+      timeoutMs: 300000
+    }), maxRetries, metricInfo);
 
-        if (clientDisconnected()) {
-          throw new Error('Client disconnected.');
-        }
+    if (response.status === 402) {
+      const clonedResponse = response.clone();
+      const errText = await clonedResponse.text();
+      console.warn(`[Adaptive Tokens] Detected 402 credit limit error: ${errText}`);
 
-        if (!streamedBytesStarted) {
-          streamedBytesStarted = true;
-          if (unified.protocol === 'anthropic') {
-            writeAnthropicSseStart(res, msgId, unified.requestedModel);
-          } else {
-            writeOpenAISseStart(res);
-          }
-        }
+      const match = errText.match(/can only afford (\d+)/i);
+      let affordable = 0;
+      if (match && match[1]) {
+        affordable = parseInt(match[1], 10);
+      }
 
-        if (unified.protocol === 'anthropic') {
-          writeAnthropicSseEnd(res, stopReason, totalOutputTokens);
+      let reduced = false;
+      if (currentBody.max_tokens !== undefined) {
+        const oldMax = currentBody.max_tokens;
+        if (affordable > 0) {
+          currentBody.max_tokens = Math.max(50, Math.floor(affordable * 0.9));
         } else {
-          writeOpenAISseEnd(res, msgId, unified.requestedModel, stopReason === 'tool_use' ? 'tool_calls' : 'stop');
+          currentBody.max_tokens = Math.max(100, Math.floor(oldMax / 2));
         }
-
-        recordProviderSuccess(state, provider.id, model.id);
-        if (activePoolCred) {
-          releasePool(finalUsage.inputTokens + finalUsage.outputTokens);
-          markCredentialOutcome(activePoolCred, 200, null, state.rotationSettings.defaultCooldownSeconds);
-        }
-        if (keyRecord) {
-          keyRecord.totalRequests += 1;
-          keyRecord.totalTokens += finalUsage.inputTokens + finalUsage.outputTokens;
-          keyRecord.lastUsedAt = new Date().toISOString();
-        }
-        appendRequestLog(state, buildRequestLogRecord({
-          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-          fields: {
-          selectedProviderId: provider.id,
-          selectedModelId: model.id,
-          selectedCredentialId: activePoolCred?.id || null,
-          selectedCredentialLabel: activePoolCred?.label || null,
-          routingDecision: candidate.reason,
-          fallbackAttempts,
-          fallbackReason: fallbackAttempts.length > 0 ? fallbackAttempts[fallbackAttempts.length - 1].reason : null,
-          classification: model.classification,
-          isLocal: provider.isLocal,
-          streamed: true,
-          httpStatus: 200,
-          inputTokens: finalUsage.inputTokens,
-          outputTokens: finalUsage.outputTokens,
-          tokenAccounting: finalUsage.source,
-          estimatedCostUsd: 0,
-          stopReason,
-          diagnosticCategory: 'none',
-          errorMessage: null,
-        
-          },
-        }));
-        saveState(state);
-        return;
+        console.warn(`[Adaptive Tokens] Lowering max_tokens from ${oldMax} to ${currentBody.max_tokens}`);
+        reduced = true;
       }
-
-      // Non-streaming execution with bounded retry on retryable upstream errors
-      let lastErr: unknown = null;
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-          const output = await executeProviderModelRequest(
-            state,
-            provider,
-            model,
-            unified,
-            state.routingPolicy.requestTimeoutMs,
-            abortController.signal,
-            activePoolToken
-          );
-          recordProviderSuccess(state, provider.id, model.id);
-          if (activePoolCred) {
-            releasePool(output.usage.totalTokens);
-            markCredentialOutcome(activePoolCred, 200, null, state.rotationSettings.defaultCooldownSeconds);
-          }
-          if (keyRecord) {
-            keyRecord.totalRequests += 1;
-            keyRecord.totalTokens += output.usage.totalTokens;
-            keyRecord.lastUsedAt = new Date().toISOString();
-          }
-          appendRequestLog(state, buildRequestLogRecord({
-            unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-            fields: {
-            selectedProviderId: provider.id,
-            selectedModelId: model.id,
-            selectedCredentialId: activePoolCred?.id || null,
-            selectedCredentialLabel: activePoolCred?.label || null,
-            routingDecision: candidate.reason,
-            fallbackAttempts,
-            fallbackReason: fallbackAttempts.length > 0 ? fallbackAttempts[fallbackAttempts.length - 1].reason : null,
-            classification: model.classification,
-            isLocal: provider.isLocal,
-            streamed: false,
-            httpStatus: 200,
-            inputTokens: output.usage.inputTokens,
-            outputTokens: output.usage.outputTokens,
-            tokenAccounting: output.usage.source,
-            estimatedCostUsd: output.estimatedCostUsd,
-            stopReason: output.stopReason,
-            diagnosticCategory: 'none',
-            errorMessage: null,
-          
-            },
-          }));
-          saveState(state);
-
-          if (unified.protocol === 'anthropic') {
-            res.json(formatAnthropicResponse(output, unified.requestedModel));
-          } else {
-            res.json(formatOpenAIResponse(output, unified.requestedModel));
-          }
-          return;
-        } catch (err) {
-          lastErr = err;
-          if (clientDisconnected()) throw err;
-          const normalized = normalizeProviderError(err, provider);
-          let rotated = false;
-          if (activePoolCred && attempt < maxRetries) {
-            // Rotate on credential-attributable failures (401/403/429/quota)
-            // even when same-credential retry is not retryable: marking the
-            // outcome first cools down / revokes the failed credential so
-            // re-selection picks the next eligible one for this provider.
-            const credAttributable =
-              normalized.status === 401 || normalized.status === 403 || normalized.status === 429 ||
-              /quota|rate.?limit|exhaust|invalid api key|unauthori[sz]ed|authentication/i.test(normalized.message);
-            if (credAttributable || normalized.retryable) {
-              const previousCred = activePoolCred;
-              markCredentialOutcome(previousCred, normalized.status, normalized.message, state.rotationSettings.defaultCooldownSeconds);
-              releasePool();
-              const nextCred = selectCredentialFromPool({
-                state,
-                providerId: provider.id,
-                requestingOwnerId: keyRecord?.ownerEmail || null,
-                requestedModel: model.id,
-                requestId,
-              }).selected;
-              if (nextCred && nextCred.id !== previousCred.id) {
-                const nextToken = decryptFromBlob(nextCred.encryptedAccessToken);
-                if (nextToken && reserveCredentialQuota(nextCred, unified.estimatedInputTokens)) {
-                  activePoolCred = nextCred;
-                  activePoolToken = nextToken;
-                  poolQuotaReleased = false;
-                  rotated = true;
-                }
-              }
-              if (!rotated) {
-                // No alternate credential: restore this one's quota reservation
-                // so bookkeeping stays consistent for a same-credential retry.
-                if (reserveCredentialQuota(previousCred, unified.estimatedInputTokens)) {
-                  poolQuotaReleased = false;
-                }
-              }
-            }
-          }
-          if (!rotated && (!normalized.retryable || attempt === maxRetries)) {
-            throw err;
-          }
-          await sleepMs(computeBackoffMs(attempt));
-          if (clientDisconnected()) throw lastErr;
-        }
-      }
-      throw lastErr;
-    } catch (err) {
-      if (clientDisconnected()) {
-        // Downstream client went away: the provider did not fail, so do not
-        // record a circuit-breaker failure or a credential error outcome.
-        releasePool();
-        appendRequestLog(state, buildRequestLogRecord({
-          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-          fields: {
-          selectedProviderId: provider.id,
-          selectedModelId: model.id,
-          selectedCredentialId: activePoolCred?.id || null,
-          selectedCredentialLabel: activePoolCred?.label || null,
-          routingDecision: 'client_disconnected',
-          fallbackAttempts,
-          fallbackReason: 'Client disconnected.',
-          classification: model.classification,
-          isLocal: provider.isLocal,
-          streamed: unified.stream,
-          httpStatus: 499,
-          inputTokens: unified.estimatedInputTokens,
-          outputTokens: 0,
-          tokenAccounting: 'estimated',
-          estimatedCostUsd: 0,
-          stopReason: 'error',
-          diagnosticCategory: 'streaming',
-          errorMessage: 'Client disconnected.',
-        
-          },
-        }));
-        saveState(state);
-        return;
-      }
-      const normalized = normalizeProviderError(err, provider);
-      recordProviderFailure(state, provider.id, normalized.message);
-      if (activePoolCred) {
-        releasePool();
-        markCredentialOutcome(
-          activePoolCred,
-          normalized.status,
-          normalized.message,
-          state.rotationSettings.defaultCooldownSeconds
-        );
-      }
-      fallbackAttempts.push({
-        providerId: provider.id,
-        modelId: model.id,
-        reason: normalized.message,
-        status: normalized.status,
-      });
-
-      // Streaming safety rule: NEVER restart onto a different model after chunks already started
-      if (unified.stream && streamedBytesStarted) {
-        appendRequestLog(state, buildRequestLogRecord({
-          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-          fields: {
-          selectedProviderId: provider.id,
-          selectedModelId: model.id,
-          selectedCredentialId: activePoolCred?.id || null,
-          selectedCredentialLabel: activePoolCred?.label || null,
-          routingDecision: 'stream_interrupted_no_midstream_fallback',
-          fallbackAttempts,
-          fallbackReason: normalized.message,
-          classification: model.classification,
-          isLocal: provider.isLocal,
-          streamed: true,
-          httpStatus: normalized.status,
-          inputTokens: unified.estimatedInputTokens,
-          outputTokens: 0,
-          tokenAccounting: 'estimated',
-          estimatedCostUsd: 0,
-          stopReason: 'error',
-          diagnosticCategory: 'streaming',
-          errorMessage: normalized.message,
-        
-          },
-        }));
-        saveState(state);
-        if (unified.protocol === 'anthropic') {
-          writeAnthropicSseError(res, `Stream interrupted: ${normalized.message}`);
+      
+      if (currentBody.config && currentBody.config.maxOutputTokens !== undefined) {
+        const oldMax = currentBody.config.maxOutputTokens;
+        if (affordable > 0) {
+          currentBody.config.maxOutputTokens = Math.max(50, Math.floor(affordable * 0.9));
         } else {
-          res.write(`data: ${JSON.stringify({ error: { message: normalized.message } })}\n\n`);
-          res.end();
+          currentBody.config.maxOutputTokens = Math.max(100, Math.floor(oldMax / 2));
         }
-        return;
+        console.warn(`[Adaptive Tokens] Lowering maxOutputTokens from ${oldMax} to ${currentBody.config.maxOutputTokens}`);
+        reduced = true;
       }
 
-      // Otherwise try next compatible candidate before sending response
-      if (idx === selection.candidates.length - 1) {
-        appendRequestLog(state, buildRequestLogRecord({
-          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
-          fields: {
-          selectedProviderId: provider.id,
-          selectedModelId: model.id,
-          selectedCredentialId: activePoolCred?.id || null,
-          selectedCredentialLabel: activePoolCred?.label || null,
-          routingDecision: 'all_candidates_failed',
-          fallbackAttempts,
-          fallbackReason: normalized.message,
-          classification: model.classification,
-          isLocal: provider.isLocal,
-          streamed: unified.stream,
-          httpStatus: normalized.status,
-          inputTokens: 0,
-          outputTokens: 0,
-          tokenAccounting: 'unavailable',
-          estimatedCostUsd: 0,
-          stopReason: 'error',
-          diagnosticCategory: normalized.category,
-          errorMessage: normalized.message,
-        
-          },
-        }));
-        saveState(state);
-        res.status(normalized.status).json({
-          type: 'error',
-          error: {
-            type: normalized.status === 429 ? 'rate_limit_error' : 'api_error',
-            category: normalized.category,
-            message: normalized.message,
-            fallback_attempts: fallbackAttempts,
-          },
-          request_id: requestId,
-        });
-        return;
-      }
-    } finally {
-      releasePool();
-      releaseConcurrency(provider.id);
-    }
-  }
-}
-
-app.post('/v1/messages', asyncHandler(async (req, res) => {
-  const keyRecord = authenticateApiKey(req, res);
-  if (!keyRecord) return;
-  const unified = parseAnthropicRequest(req.body || {});
-  await executeUnifiedInference(req, res, unified, keyRecord);
-}));
-
-app.post('/v1/messages/count_tokens', (req, res) => {
-  const keyRecord = authenticateApiKey(req, res);
-  if (!keyRecord) return;
-  const unified = parseAnthropicRequest(req.body || {});
-  res.json({
-    input_tokens: unified.estimatedInputTokens,
-    accounting: 'estimated',
-    note: 'Heuristic ~4 chars/token estimate; provider-specific tokenizers may differ.',
-  });
-});
-
-app.post('/v1/chat/completions', asyncHandler(async (req, res) => {
-  const keyRecord = authenticateApiKey(req, res);
-  if (!keyRecord) return;
-  const unified = parseOpenAIRequest(req.body || {});
-  await executeUnifiedInference(req, res, unified, keyRecord);
-}));
-
-// --- Dashboard Interactive Preview Endpoints (uses server GEMINI_API_KEY; never leaks secret) ---
-
-const decisionsSchema = z.object({
-  prompt: z.string().min(1).max(16000),
-  hasTools: z.boolean().optional(),
-  allowPaidFallback: z.boolean().optional(),
-});
-
-app.post('/api/decisions/classify', requireAdmin, asyncHandler(async (req, res) => {
-  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
-    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
-    return;
-  }
-  const parsed = decisionsSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input. Supply a non-empty prompt string.' });
-    return;
-  }
-  const requestId = String(res.locals.requestId);
-  const started = Date.now();
-  try {
-    const decision = await classifyRequestWithDecisions(parsed.data.prompt, {
-      hasTools: parsed.data.hasTools,
-      allowPaidFallback: parsed.data.allowPaidFallback,
-    });
-    const state = loadState();
-    appendRequestLog(state, {
-      id: `log_${crypto.randomUUID().slice(0, 8)}`,
-      requestId,
-      timestamp: new Date().toISOString(),
-      protocol: 'decisions',
-      keyId: null,
-      keyPrefix: 'console-ui',
-      requestedModel: 'gemini-decision-2',
-      resolvedAlias: decision.recommendedAlias,
-      selectedProviderId: 'prov_gemini',
-      selectedModelId: 'gemini:gemini-decision-2',
-      routingDecision: `decisions_routed:${decision.recommendedAlias}`,
-      fallbackAttempts: [],
-      fallbackReason: null,
-      classification: 'free_restricted',
-      isLocal: false,
-      streamed: false,
-      httpStatus: 200,
-      latencyMs: decision.latencyMs,
-      inputTokens: decision.totalInputTokens,
-      outputTokens: decision.totalOutputTokens,
-      tokenAccounting: 'provider_reported',
-      estimatedCostUsd: 0,
-      stopReason: 'end_turn',
-      diagnosticCategory: 'none',
-      errorMessage: null,
-    });
-    const m = state.models.find((x) => x.id === 'gemini:gemini-decision-2');
-    if (m) {
-      m.validationStatus = 'validated';
-      m.availability = 'available';
-      m.lastSuccessfulInferenceAt = new Date().toISOString();
-    }
-    saveState(state);
-    res.json({ requestId, ...decision });
-  } catch (err) {
-    const e = err as Error & { status?: number; statusCode?: number };
-    const status = e.status || e.statusCode || 503;
-    const message = sanitizeLogMessage(e.message || 'Decisions API request failed.');
-    const state = loadState();
-    appendRequestLog(state, {
-      id: `log_${crypto.randomUUID().slice(0, 8)}`,
-      requestId,
-      timestamp: new Date().toISOString(),
-      protocol: 'decisions',
-      keyId: null,
-      keyPrefix: 'console-ui',
-      requestedModel: 'gemini-decision-2',
-      resolvedAlias: null,
-      selectedProviderId: 'prov_gemini',
-      selectedModelId: 'gemini:gemini-decision-2',
-      routingDecision: 'decisions_failed',
-      fallbackAttempts: [],
-      fallbackReason: null,
-      classification: 'free_restricted',
-      isLocal: false,
-      streamed: false,
-      httpStatus: status,
-      latencyMs: Date.now() - started,
-      inputTokens: 0,
-      outputTokens: 0,
-      tokenAccounting: 'unavailable',
-      estimatedCostUsd: 0,
-      stopReason: 'error',
-      diagnosticCategory: status === 401 || status === 403 ? 'provider_credentials' : status === 429 ? 'provider_quota' : 'provider_availability',
-      errorMessage: message,
-    });
-    saveState(state);
-    res.status(status).json({ error: message, status, requestId });
-  }
-}));
-
-const thinkingSchema = z.object({
-  prompt: z.string().min(1).max(20000),
-  systemInstruction: z.string().max(4000).optional(),
-  includeGatewaySnapshot: z.boolean().optional(),
-});
-
-app.post('/api/thinking/analyze', requireAdmin, asyncHandler(async (req, res) => {
-  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
-    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
-    return;
-  }
-  const parsed = thinkingSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input. Supply a non-empty prompt.' });
-    return;
-  }
-  const requestId = String(res.locals.requestId);
-  const started = Date.now();
-  const state = loadState();
-  let enrichedPrompt = parsed.data.prompt;
-  if (parsed.data.includeGatewaySnapshot) {
-    const snapshot = {
-      metrics: computeAggregateMetrics(),
-      providers: state.providers.map((p) => ({
-        id: p.id,
-        name: p.name,
-        enabled: p.enabled,
-        healthStatus: p.healthStatus,
-        isLocal: p.isLocal,
-      })),
-      routingPolicy: {
-        mode: state.routingPolicy.mode,
-        allowPaidFallback: state.routingPolicy.allowPaidFallback,
-        priorityOrder: state.routingPolicy.priorityOrder,
-      },
-      recentErrors: state.requestLogs
-        .filter((l) => l.httpStatus >= 400)
-        .slice(0, 8)
-        .map((l) => ({
-          status: l.httpStatus,
-          category: l.diagnosticCategory,
-          model: l.requestedModel,
-          error: l.errorMessage,
-        })),
-    };
-    enrichedPrompt = `${parsed.data.prompt}\n\nCurrent ALO AI Gateway non-sensitive runtime snapshot:\n${JSON.stringify(snapshot, null, 2)}`;
-  }
-
-  try {
-    const output = await runHighThinkingAnalysis(enrichedPrompt, parsed.data.systemInstruction);
-    appendRequestLog(state, {
-      id: `log_${crypto.randomUUID().slice(0, 8)}`,
-      requestId,
-      timestamp: new Date().toISOString(),
-      protocol: 'thinking',
-      keyId: null,
-      keyPrefix: 'console-ui',
-      requestedModel: 'gemini-4-carbon',
-      resolvedAlias: 'alo-reasoning',
-      selectedProviderId: 'prov_gemini',
-      selectedModelId: 'gemini:gemini-4-carbon',
-      routingDecision: 'high_thinking_explicit',
-      fallbackAttempts: [],
-      fallbackReason: null,
-      classification: 'paid_hosted',
-      isLocal: false,
-      streamed: false,
-      httpStatus: 200,
-      latencyMs: output.latencyMs,
-      inputTokens: output.usage.inputTokens,
-      outputTokens: output.usage.outputTokens,
-      tokenAccounting: output.usage.source,
-      estimatedCostUsd: 0,
-      stopReason: 'end_turn',
-      diagnosticCategory: 'none',
-      errorMessage: null,
-    });
-    saveState(state);
-    res.json({ requestId, ...output });
-  } catch (err) {
-    const e = err as Error & { status?: number; statusCode?: number };
-    const status = e.status || e.statusCode || 503;
-    const message = sanitizeLogMessage(e.message || 'Gemini 4 Carbon thinking analysis failed.');
-    appendRequestLog(state, {
-      id: `log_${crypto.randomUUID().slice(0, 8)}`,
-      requestId,
-      timestamp: new Date().toISOString(),
-      protocol: 'thinking',
-      keyId: null,
-      keyPrefix: 'console-ui',
-      requestedModel: 'gemini-4-carbon',
-      resolvedAlias: 'alo-reasoning',
-      selectedProviderId: 'prov_gemini',
-      selectedModelId: 'gemini:gemini-4-carbon',
-      routingDecision: 'thinking_failed',
-      fallbackAttempts: [],
-      fallbackReason: null,
-      classification: 'paid_hosted',
-      isLocal: false,
-      streamed: false,
-      httpStatus: status,
-      latencyMs: Date.now() - started,
-      inputTokens: 0,
-      outputTokens: 0,
-      tokenAccounting: 'unavailable',
-      estimatedCostUsd: 0,
-      stopReason: 'error',
-      diagnosticCategory: status === 401 || status === 403 ? 'provider_credentials' : status === 429 ? 'provider_quota' : 'provider_availability',
-      errorMessage: message,
-    });
-    saveState(state);
-    res.status(status).json({ error: message, status, requestId });
-  }
-}));
-
-// Console Playground route testing real protocol translation without exposing secrets
-app.post('/api/playground/run', requireAdmin, asyncHandler(async (req, res) => {
-  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
-    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
-    return;
-  }
-  const protocol = req.body?.protocol === 'openai' ? 'openai' : 'anthropic';
-  const body = req.body?.payload || {};
-  const unified = protocol === 'openai' ? parseOpenAIRequest(body) : parseAnthropicRequest(body);
-  // Allow explicit console test only against configured gateway policy (keyRecord = null)
-  await executeUnifiedInference(req, res, unified, null);
-}));
-
-// --- Admin Authentication Endpoints ---
-
-app.get('/api/auth/status', (_req, res) => {
-  const state = loadState();
-  const hasEnvPasscode = Boolean(process.env.ALO_ADMIN_PASSCODE?.trim());
-  const needsClaim = !hasEnvPasscode && !state.adminAuth;
-  res.json({
-    hasEnvPasscode,
-    needsClaim,
-    isClaimed: Boolean(state.adminAuth),
-  });
-});
-
-app.get('/api/auth/me', (req, res) => {
-  const session = verifyAdminSession(getAdminBearerToken(req));
-  if (!session) {
-    res.json({ authenticated: false, actor: null });
-    return;
-  }
-  res.json({ authenticated: true, actor: session.actor });
-});
-
-app.post('/api/auth/claim-admin', (req, res) => {
-  if (!checkRateLimit(`admin_claim:${clientIp(req)}`, 5).allowed) {
-    res.status(429).json({ error: 'Too many claim attempts. Please wait a minute.' });
-    return;
-  }
-  const state = loadState();
-  const hasEnvPasscode = Boolean(process.env.ALO_ADMIN_PASSCODE?.trim());
-  if (hasEnvPasscode || state.adminAuth) {
-    res.status(409).json({ error: 'Admin password is already configured.' });
-    return;
-  }
-  // Production first-claim race hardening: in production the first person to
-  // reach a fresh instance would otherwise become super-admin. Require the
-  // operator to bootstrap via ALO_ADMIN_PASSCODE (set it, log in once, then
-  // optionally claim a durable password).
-  if (process.env.NODE_ENV === 'production') {
-    res.status(403).json({
-      error:
-        'Admin claim is disabled in production. Set ALO_ADMIN_PASSCODE in the server environment, restart, then sign in with it.',
-    });
-    return;
-  }
-  const password = String(req.body?.password || '');
-  if (password.length < 8) {
-    res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
-    return;
-  }
-  const { hash, salt } = hashPassword(password);
-  state.adminAuth = { passwordHash: hash, salt, claimedAt: new Date().toISOString() };
-  appendAudit(state, 'super-admin', 'admin_claimed', 'auth', 'First-run admin password hashed via scrypt and claimed.');
-  saveState(state);
-  const session = createAdminSession('super-admin');
-  res.json({ token: session.token, expiresAt: session.expiresAt, actor: 'super-admin' });
-});
-
-app.post('/api/auth/login', (req, res) => {
-  if (!checkRateLimit(`admin_login:${clientIp(req)}`, 10).allowed) {
-    recordSignal('login_rate_limited', clientIp(req));
-    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
-    return;
-  }
-  const state = loadState();
-  const password = String(req.body?.password || '');
-  const envPasscode = process.env.ALO_ADMIN_PASSCODE?.trim();
-
-  let valid = false;
-  if (envPasscode) {
-    const a = crypto.createHash('sha256').update(password).digest('hex');
-    const b = crypto.createHash('sha256').update(envPasscode).digest('hex');
-    valid = timingSafeEqualHex(a, b);
-  } else if (state.adminAuth) {
-    valid = verifyPassword(password, state.adminAuth.passwordHash, state.adminAuth.salt);
-  } else {
-    // Burn equivalent scrypt time so this branch is not a fast-path oracle.
-    performDummyPasswordVerify(password);
-    res.status(400).json({ error: 'Admin password has not been claimed yet.' });
-    return;
-  }
-
-  if (!valid) {
-    // Failed sign-ins were previously unrecorded. Record the source address only
-    // (never the submitted password) for alerting and audit.
-    const ip = clientIp(req);
-    recordSignal('login_failed', ip);
-    appendAudit(state, 'anonymous', 'admin_login_failed', 'auth', `Invalid admin sign-in from ${ip}.`);
-    saveState(state);
-    res.status(401).json({ error: 'Invalid admin credentials.' });
-    return;
-  }
-
-  const session = createAdminSession('super-admin');
-  res.json({ token: session.token, expiresAt: session.expiresAt, actor: 'super-admin' });
-});
-
-app.post('/api/auth/logout', (req, res) => {
-  revokeAdminSession(getAdminBearerToken(req));
-  res.json({ ok: true });
-});
-
-// --- Overview payloads: public-safe vs admin-full ---
-// The shapes intentionally match (same field names) so the dashboard can use
-// either payload. The public payload NEVER contains API-key metadata,
-// credential-pool entries, request logs, audit events, routing bindings, or
-// detailed environment/secret-presence flags. Sensitive collections are
-// returned as empty arrays and populated only by the admin payload.
-
-function buildDetailedEnvStatus() {
-  return {
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    openrouterConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-    ollamaConfigured: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
-    vllmConfigured: Boolean(process.env.VLLM_BASE_URL?.trim()),
-    encryptionKeyConfigured: hasConfiguredEncryptionKey(),
-    canonicalRepoMounted: fs.existsSync('/home/user/alolabs'),
-    githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()),
-    googleOAuthConfigured: Boolean(
-      process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
-    ),
-    detailedEnvStatusAvailable: true,
-  };
-}
-
-function buildPublicEnvStatus() {
-  // OAuth availability is already advertised in the public provider catalog.
-  // Secret-presence flags are an operational fingerprint: admin-only.
-  return {
-    geminiConfigured: false,
-    openrouterConfigured: false,
-    ollamaConfigured: false,
-    vllmConfigured: false,
-    encryptionKeyConfigured: false,
-    canonicalRepoMounted: false,
-    githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()),
-    googleOAuthConfigured: Boolean(
-      process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
-    ),
-    detailedEnvStatusAvailable: false,
-  };
-}
-
-function buildAdminFullOverview() {
-  const state = loadState();
-  return {
-    access: 'admin' as const,
-    isAdmin: true,
-    gatewayUrl: process.env.ALO_AI_GATEWAY_URL || process.env.APP_URL || 'https://ai.alolabs.net',
-    metrics: computeAggregateMetrics(),
-    // Admin payload includes baseUrl (needed to populate edit forms); the
-    // public /v1/providers and public overview use the sanitized form.
-    providers: state.providers.map((p) => ({ ...p, circuitState: getCircuitBreakerState(state, p.id) })),
-    models: state.models,
-    routingPolicy: state.routingPolicy,
-    circuitBreakers: state.circuitBreakers,
-    releaseGates: state.releaseGates,
-    apiKeys: state.apiKeys.map(sanitizeApiKeyForView),
-    recentLogs: state.requestLogs.slice(0, 60),
-    validationRuns: state.validationRuns.slice(0, 30),
-    auditEvents: state.auditEvents.slice(0, 30),
-    providerCatalog: getProviderCatalog(),
-    oauthRedirectUri: getOAuthRedirectUri('/auth/callback'),
-    credentialPool: state.credentialPool.map(sanitizeCredentialForView),
-    rotationEvents: state.rotationEvents.slice(0, 60),
-    rotationSettings: state.rotationSettings,
-    ecosystemResources: state.ecosystemResources,
-    envStatus: buildDetailedEnvStatus(),
-  };
-}
-
-function buildPublicOverview() {
-  const state = loadState();
-  const publicRoutingPolicy = {
-    ...state.routingPolicy,
-    aliasBindings: Object.fromEntries(
-      (Object.keys(state.routingPolicy.aliasBindings) as RouteAlias[]).map((alias) => [alias, []])
-    ) as unknown as Record<RouteAlias, string[]>,
-  };
-  return {
-    access: 'public' as const,
-    isAdmin: false,
-    gatewayUrl: process.env.ALO_AI_GATEWAY_URL || process.env.APP_URL || 'https://ai.alolabs.net',
-    metrics: computeAggregateMetrics(),
-    providers: state.providers.map((p) => ({
-      ...sanitizeProviderForPublic(p),
-      circuitState: getCircuitBreakerState(state, p.id),
-    })),
-    models: state.models,
-    routingPolicy: publicRoutingPolicy,
-    circuitBreakers: state.circuitBreakers,
-    releaseGates: state.releaseGates,
-    apiKeys: [],
-    recentLogs: [],
-    validationRuns: [],
-    auditEvents: [],
-    providerCatalog: getProviderCatalog(),
-    oauthRedirectUri: getOAuthRedirectUri('/auth/callback'),
-    credentialPool: [],
-    rotationEvents: [],
-    rotationSettings: state.rotationSettings,
-    ecosystemResources: state.ecosystemResources,
-    envStatus: buildPublicEnvStatus(),
-  };
-}
-
-app.get('/api/public/overview', (_req, res) => {
-  res.json(buildPublicOverview());
-});
-
-// --- Admin Endpoints (Protected by requireAdmin Bearer session) ---
-
-app.get('/admin/overview', requireAdmin, (_req, res) => {
-  res.json(buildAdminFullOverview());
-});
-
-app.get('/admin/health', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    providers: state.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      healthStatus: p.healthStatus,
-      healthMessage: p.healthMessage,
-      lastHealthCheckAt: p.lastHealthCheckAt,
-      circuitBreaker: getOrCreateCircuitBreaker(state, p.id),
-    })),
-    metrics: computeAggregateMetrics(),
-  });
-});
-
-app.get('/admin/usage', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const byProvider: Record<string, { requests: number; tokens: number; errors: number }> = {};
-  const byModel: Record<string, { requests: number; tokens: number; errors: number }> = {};
-  for (const log of state.requestLogs) {
-    const pKey = log.selectedProviderId || 'unrouted';
-    if (!byProvider[pKey]) byProvider[pKey] = { requests: 0, tokens: 0, errors: 0 };
-    byProvider[pKey].requests += 1;
-    byProvider[pKey].tokens += log.inputTokens + log.outputTokens;
-    if (log.httpStatus >= 400) byProvider[pKey].errors += 1;
-
-    const mKey = log.selectedModelId || log.requestedModel;
-    if (!byModel[mKey]) byModel[mKey] = { requests: 0, tokens: 0, errors: 0 };
-    byModel[mKey].requests += 1;
-    byModel[mKey].tokens += log.inputTokens + log.outputTokens;
-    if (log.httpStatus >= 400) byModel[mKey].errors += 1;
-  }
-  res.json({ metrics: computeAggregateMetrics(), byProvider, byModel });
-});
-
-app.get('/admin/errors', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    errors: state.requestLogs.filter((l) => l.httpStatus >= 400).slice(0, 100),
-    breakdown: computeAggregateMetrics().errorBreakdown,
-  });
-});
-
-app.get('/admin/logs', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({ logs: state.requestLogs.slice(0, 200) });
-});
-
-app.get('/admin/audit', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({ auditEvents: state.auditEvents.slice(0, 100) });
-});
-
-app.get('/api/providers/presets', (_req, res) => {
-  const state = loadState();
-  const presets = PROVIDER_PRESETS.map((preset) => {
-    const normalizedPresetUrl = preset.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
-    const matched = state.providers.find((p) => {
-      const pUrl = p.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
-      if (pUrl === normalizedPresetUrl) return true;
-      if (preset.presetId === 'gemini' && p.type === 'gemini') return true;
-      if (preset.presetId === 'openrouter' && p.type === 'openrouter') return true;
-      if (preset.presetId === 'ollama' && p.type === 'ollama') return true;
-      if (preset.presetId === 'vllm' && p.type === 'vllm') return true;
-      return false;
-    });
-    return {
-      ...preset,
-      alreadyAdded: Boolean(matched),
-      providerId: matched ? matched.id : null,
-      configured: matched
-        ? !matched.requiresApiKey || matched.hasStoredCredential || matched.hasEnvKey
-        : false,
-    };
-  });
-  res.json({ count: presets.length, presets });
-});
-
-app.post('/admin/providers/seed-free', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const now = new Date().toISOString();
-  const added: ProviderRecord[] = [];
-  let skipped = 0;
-
-  for (const preset of PROVIDER_PRESETS) {
-    if (preset.tier === 'paid' || preset.presetId === 'custom_openai') {
-      skipped += 1;
-      continue;
-    }
-    const normalizedPresetUrl = preset.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
-    const exists = state.providers.some((p) => {
-      const pUrl = p.baseUrl.trim().replace(/\/+$/, '').toLowerCase();
-      if (pUrl === normalizedPresetUrl) return true;
-      if (preset.presetId === 'gemini' && p.type === 'gemini') return true;
-      if (preset.presetId === 'openrouter' && p.type === 'openrouter') return true;
-      if (preset.presetId === 'ollama' && p.type === 'ollama') return true;
-      if (preset.presetId === 'vllm' && p.type === 'vllm') return true;
-      return false;
-    });
-    if (exists) {
-      skipped += 1;
-      continue;
-    }
-
-    const urlCheck = validateProviderBaseUrl(preset.baseUrl, preset.adapterType, {
-      isLocal: preset.isLocal,
-      allowCustomHost: preset.adapterType === 'openai',
-    });
-    if (!urlCheck.valid || !urlCheck.normalizedUrl) {
-      skipped += 1;
-      continue;
-    }
-
-    const id = `prov_${preset.presetId.replace(/[^a-z0-9_]/gi, '').slice(0, 18)}_${crypto.randomUUID().slice(0, 6)}`;
-    const record: ProviderRecord = {
-      id,
-      name: preset.name,
-      type: preset.adapterType,
-      baseUrl: urlCheck.normalizedUrl,
-      enabled: true,
-      priority: preset.defaultPriority,
-      isLocal: preset.isLocal,
-      requiresApiKey: preset.requiresApiKey,
-      hasEnvKey: false,
-      hasStoredCredential: false,
-      healthStatus: preset.requiresApiKey ? 'unconfigured' : 'unknown',
-      healthMessage: preset.requiresApiKey
-        ? 'Add an API key to enable live health checks and model discovery.'
-        : 'Ready to probe (no API key required).',
-      lastHealthCheckAt: null,
-      quotaStatus: {
-        tier: preset.isLocal
-          ? 'Local hardware'
-          : preset.tier === 'free_tier'
-            ? 'Free tier'
-            : 'Free & paid tiers',
-        note: preset.freeTierSummary,
-        remainingRequests: null,
-        resetAt: null,
-        source: 'policy_note',
-      },
-      maxConcurrentRequests: 4,
-      cooldownSeconds: 30,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    state.providers.push(record);
-    getOrCreateCircuitBreaker(state, id);
-    added.push(record);
-  }
-
-  if (added.length > 0) {
-    appendAudit(
-      state,
-      String(res.locals.adminActor),
-      'providers_seeded_free',
-      'catalog',
-      `Added ${added.length} free/local provider presets (${skipped} already connected or paid-only skipped).`
-    );
-    saveState(state);
-  }
-
-  res.status(200).json({
-    addedCount: added.length,
-    skippedCount: skipped,
-    addedIds: added.map((p) => p.id),
-  });
-});
-
-app.get('/admin/providers', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    providers: state.providers.map((p) => ({
-      ...p,
-      circuitBreaker: getOrCreateCircuitBreaker(state, p.id),
-      credentialFingerprint:
-        state.providerCredentials.find((c) => c.providerId === p.id)?.keyFingerprint || null,
-    })),
-  });
-});
-
-const createProviderSchema = z.object({
-  name: z.string().min(2).max(80),
-  type: z.enum(['gemini', 'openrouter', 'ollama', 'vllm', 'anthropic', 'openai']),
-  baseUrl: z.string().min(5).max(300),
-  priority: z.number().int().min(1).max(100).default(10),
-  enabled: z.boolean().default(true),
-  maxConcurrentRequests: z.number().int().min(1).max(100).default(4),
-  cooldownSeconds: z.number().int().min(5).max(600).default(30),
-  apiKey: z.string().optional(),
-  presetId: z.string().max(60).optional(),
-  isLocal: z.boolean().optional(),
-  requiresApiKey: z.boolean().optional(),
-  autoProbe: z.boolean().optional(),
-});
-
-app.post('/admin/providers', requireAdmin, asyncHandler(async (req, res) => {
-  const parsed = createProviderSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid provider configuration.', issues: parsed.error.issues });
-    return;
-  }
-  const preset = parsed.data.presetId
-    ? PROVIDER_PRESETS.find((pr) => pr.presetId === parsed.data.presetId)
-    : undefined;
-  const isLocal =
-    parsed.data.isLocal ??
-    preset?.isLocal ??
-    (parsed.data.type === 'ollama' || parsed.data.type === 'vllm');
-  const requiresApiKey = parsed.data.requiresApiKey ?? preset?.requiresApiKey ?? !isLocal;
-
-  const urlCheck = await validateProviderBaseUrlResolved(parsed.data.baseUrl, parsed.data.type, {
-    isLocal,
-    allowCustomHost: parsed.data.type === 'openai',
-  });
-  if (!urlCheck.valid || !urlCheck.normalizedUrl) {
-    res.status(400).json({ error: urlCheck.reason || 'Invalid provider URL.' });
-    return;
-  }
-
-  const state = loadState();
-  const now = new Date().toISOString();
-  const slug = (preset?.presetId || parsed.data.type).replace(/[^a-z0-9_]/gi, '').slice(0, 18);
-  const id = `prov_${slug}_${crypto.randomUUID().slice(0, 6)}`;
-  const hasKeyInput = Boolean(parsed.data.apiKey && parsed.data.apiKey.trim());
-  const provider: ProviderRecord = {
-    id,
-    name: parsed.data.name,
-    type: parsed.data.type,
-    baseUrl: urlCheck.normalizedUrl,
-    enabled: parsed.data.enabled,
-    priority: parsed.data.priority,
-    isLocal,
-    requiresApiKey,
-    accessClass: preset ? presetAccessClass(preset) : undefined,
-    hasEnvKey: false,
-    hasStoredCredential: false,
-    healthStatus: !requiresApiKey || hasKeyInput ? 'unknown' : 'unconfigured',
-    healthMessage:
-      !requiresApiKey || hasKeyInput
-        ? 'Newly registered provider. Run health check to verify.'
-        : 'Add an API key to enable live health checks and model discovery.',
-    lastHealthCheckAt: null,
-    quotaStatus: {
-      tier: isLocal
-        ? 'Local hardware'
-        : preset?.tier === 'free_tier'
-          ? 'Free tier'
-          : preset?.tier === 'free_and_paid'
-            ? 'Free & paid tiers'
-            : 'Account-dependent',
-      note: preset?.freeTierSummary || 'Configure and run live connection check.',
-      remainingRequests: null,
-      resetAt: null,
-      source: 'policy_note',
-    },
-    maxConcurrentRequests: parsed.data.maxConcurrentRequests,
-    cooldownSeconds: parsed.data.cooldownSeconds,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  if (hasKeyInput && parsed.data.apiKey) {
-    const enc = encryptCredential(parsed.data.apiKey.trim());
-    state.providerCredentials.push({ providerId: id, ...enc, updatedAt: now });
-    provider.hasStoredCredential = true;
-  }
-
-  state.providers.push(provider);
-  getOrCreateCircuitBreaker(state, id);
-
-  let health: Awaited<ReturnType<typeof checkProviderHealth>> | null = null;
-  let discoveredCount = 0;
-  let discoveryMessage: string | null = null;
-
-  if (parsed.data.autoProbe && (!requiresApiKey || provider.hasStoredCredential || provider.hasEnvKey)) {
-    try {
-      health = await checkProviderHealth(state, provider);
-      provider.healthStatus = health.status;
-      provider.healthMessage = health.message;
-      provider.lastHealthCheckAt = new Date().toISOString();
-
-      if (health.status === 'healthy') {
-        const cb = getOrCreateCircuitBreaker(state, provider.id);
-        cb.state = 'CLOSED';
-        cb.failureCount = 0;
-        cb.openedAt = null;
-        cb.nextAttemptAt = null;
-
-        try {
-          const disc = await discoverModelsFromProvider(state, provider);
-          const dNow = new Date().toISOString();
-          for (const cand of disc.discovered) {
-            const existing = state.models.find((m) => m.id === cand.id);
-            if (!existing) {
-              state.models.push({ ...cand, createdAt: dNow, updatedAt: dNow });
-              discoveredCount += 1;
-            }
-          }
-          discoveryMessage = disc.message;
-        } catch (err) {
-          discoveryMessage = sanitizeLogMessage((err as Error).message);
+      if (reduced) {
+        attempt++;
+        if (attempt <= 3) {
+          continue; // Retry with lower tokens
         }
       }
-    } catch (err) {
-      provider.healthStatus = 'offline';
-      provider.healthMessage = sanitizeLogMessage((err as Error).message);
-      provider.lastHealthCheckAt = new Date().toISOString();
     }
-  }
 
-  appendAudit(state, String(res.locals.adminActor), 'provider_created', id, `Added provider ${provider.name}`);
-  saveState(state);
-  res.status(201).json({ provider, health, discoveredCount, discoveryMessage });
-}));
+    return response;
+  }
+}
 
-app.patch('/admin/providers/:id', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const provider = state.providers.find((p) => p.id === req.params.id);
-  if (!provider) {
-    res.status(404).json({ error: 'Provider not found.' });
-    return;
-  }
-  const { enabled, priority, baseUrl, apiKey, maxConcurrentRequests, cooldownSeconds, name } = req.body || {};
-  if (typeof enabled === 'boolean') provider.enabled = enabled;
-  if (typeof name === 'string' && name.trim().length >= 2) provider.name = name.trim();
-  if (typeof priority === 'number' && priority >= 1 && priority <= 100) provider.priority = Math.round(priority);
-  if (typeof maxConcurrentRequests === 'number' && maxConcurrentRequests >= 1 && maxConcurrentRequests <= 100) {
-    provider.maxConcurrentRequests = Math.round(maxConcurrentRequests);
-  }
-  if (typeof cooldownSeconds === 'number' && cooldownSeconds >= 5 && cooldownSeconds <= 600) {
-    provider.cooldownSeconds = Math.round(cooldownSeconds);
-  }
-  if (typeof baseUrl === 'string' && baseUrl.trim()) {
-    const check = await validateProviderBaseUrlResolved(baseUrl, provider.type, {
-      isLocal: provider.isLocal,
-      allowCustomHost: provider.type === 'openai',
+// Key validation and model fetching route
+// ---------------------------------------------------------------------------
+// Provider credential vault
+//
+// Provider API keys are encrypted with AES-256-GCM inside the gateway store
+// (server-side only) and are never sent back to the browser in plaintext except
+// to the authenticated operator console that needs them for a direct call.
+// This replaces the old client-side "encrypted" localStorage cache, whose
+// passphrase lived in the same localStorage.
+// ---------------------------------------------------------------------------
+// CREDENTIAL RESPONSE CONTRACT (Phase 4 / credential isolation):
+// these routes return masked metadata only — never a decrypted key, never a
+// `keys` map. Resolution happens server-side via resolveVaultKey()/readVaultKey()
+// inside the relay routes; the browser only ever sees provider ids, account ids,
+// a pre-masked preview, status and timestamps.
+app.get("/api/credentials", requireAdminOrSession, (_req, res) => {
+  try {
+    const credentials = listVaultCredentials();
+    return res.json({
+      success: true,
+      providers: credentials.map((c) => c.providerId),
+      credentials
     });
-    if (!check.valid || !check.normalizedUrl) {
-      res.status(400).json({ error: check.reason || 'Invalid URL.' });
-      return;
-    }
-    provider.baseUrl = check.normalizedUrl;
+  } catch (err: any) {
+    console.error("[credentials] read failed:", redactSecretsInText(String(err?.message || err)));
+    return res.status(500).json({ success: false, error: "Could not read the credential vault." });
   }
-  if (typeof apiKey === 'string' && apiKey.trim()) {
-    const enc = encryptCredential(apiKey.trim());
-    state.providerCredentials = state.providerCredentials.filter((c) => c.providerId !== provider.id);
-    state.providerCredentials.push({ providerId: provider.id, ...enc, updatedAt: new Date().toISOString() });
-    provider.hasStoredCredential = true;
-    provider.healthStatus = 'unknown';
-  }
-  provider.updatedAt = new Date().toISOString();
-  appendAudit(state, String(res.locals.adminActor), 'provider_updated', provider.id, `Updated ${provider.name}`);
-  saveState(state);
-  res.json({ provider });
-}));
-
-app.delete('/admin/providers/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const idx = state.providers.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Provider not found.' });
-    return;
-  }
-  const removed = state.providers[idx];
-  state.providers.splice(idx, 1);
-  state.providerCredentials = state.providerCredentials.filter((c) => c.providerId !== removed.id);
-  state.models = state.models.filter((m) => m.providerId !== removed.id);
-  state.circuitBreakers = state.circuitBreakers.filter((c) => c.providerId !== removed.id);
-  appendAudit(state, String(res.locals.adminActor), 'provider_deleted', removed.id, `Deleted ${removed.name}`);
-  saveState(state);
-  res.json({ deleted: removed.id });
 });
 
-app.post('/admin/providers/:id/test', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const provider = state.providers.find((p) => p.id === req.params.id);
-  if (!provider) {
-    res.status(404).json({ error: 'Provider not found.' });
-    return;
+app.post("/api/credentials", requireAdminOrSession, handle(async (req, res) => {
+  const providerId = String(req.body?.providerId || "").trim().toLowerCase();
+  const rawKey = String(req.body?.key || "").trim();
+  if (!isValidProviderId(providerId)) {
+    return res.status(400).json({ success: false, error: "Invalid provider id." });
   }
-  const health = await checkProviderHealth(state, provider);
-  provider.healthStatus = health.status;
-  provider.healthMessage = health.message;
-  provider.lastHealthCheckAt = new Date().toISOString();
-
-  if (health.status === 'healthy') {
-    const cb = getOrCreateCircuitBreaker(state, provider.id);
-    cb.state = 'CLOSED';
-    cb.failureCount = 0;
-    cb.openedAt = null;
-    cb.nextAttemptAt = null;
+  if (!rawKey) {
+    return res.status(400).json({ success: false, error: "API key cannot be empty." });
   }
-
-  appendRequestLog(state, {
-    id: `log_${crypto.randomUUID().slice(0, 8)}`,
-    requestId: String(res.locals.requestId),
-    timestamp: new Date().toISOString(),
-    protocol: 'probe',
-    keyId: null,
-    keyPrefix: 'admin-probe',
-    requestedModel: `${provider.type}:health`,
-    resolvedAlias: null,
-    selectedProviderId: provider.id,
-    selectedModelId: null,
-    routingDecision: 'manual_health_check',
-    fallbackAttempts: [],
-    fallbackReason: null,
-    classification: provider.isLocal ? 'local' : 'system',
-    isLocal: provider.isLocal,
-    streamed: false,
-    httpStatus: health.httpStatus,
-    latencyMs: health.latencyMs,
-    inputTokens: 0,
-    outputTokens: 0,
-    tokenAccounting: 'unavailable',
-    estimatedCostUsd: 0,
-    stopReason: health.status === 'healthy' ? 'end_turn' : 'error',
-    diagnosticCategory: health.status === 'healthy' ? 'none' : provider.isLocal ? 'local_inference' : 'provider_availability',
-    errorMessage: health.status === 'healthy' ? null : health.message,
-  });
-  appendAudit(state, String(res.locals.adminActor), 'provider_health_check', provider.id, health.message);
-  saveState(state);
-  res.json({ provider, health });
+  if (rawKey.length > 4096) {
+    return res.status(413).json({ success: false, error: "API key is too long." });
+  }
+  try {
+    await saveVaultKey(providerId, rawKey);
+    return res.json({ success: true, providers: listVaultCredentials().map((c) => c.providerId), credentials: listVaultCredentials() });
+  } catch (err: any) {
+    console.error("[credentials] write failed:", describeVaultError(err));
+    return res.status(500).json({ success: false, error: "Could not store the credential." });
+  }
 }));
 
-app.get('/admin/models', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({ models: state.models, validationRuns: state.validationRuns.slice(0, 50) });
-});
+app.delete("/api/credentials/:providerId", requireAdminOrSession, handle(async (req, res) => {
+  const providerId = String(req.params.providerId || "").trim().toLowerCase();
+  try {
+    const removed = await removeVaultKey(providerId);
+    return res.json({ success: true, removed, providers: listVaultCredentials().map((c) => c.providerId), credentials: listVaultCredentials() });
+  } catch (err: any) {
+    console.error("[credentials] delete failed:", describeVaultError(err));
+    return res.status(500).json({ success: false, error: "Could not remove the credential." });
+  }
+}));
 
-app.post('/admin/models/discover', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const targetProviderId = typeof req.body?.providerId === 'string' ? req.body.providerId : null;
-  const targets = targetProviderId
-    ? state.providers.filter((p) => p.id === targetProviderId)
-    : state.providers.filter((p) => p.enabled);
-
-  const summary: { providerId: string; count: number; message: string; error?: string }[] = [];
-  const now = new Date().toISOString();
-
-  for (const prov of targets) {
-    try {
-      const result = await discoverModelsFromProvider(state, prov);
-      let added = 0;
-      for (const cand of result.discovered) {
-        const existing = state.models.find((m) => m.id === cand.id);
-        if (!existing) {
-          state.models.push({ ...cand, createdAt: now, updatedAt: now });
-          added += 1;
-        } else {
-          existing.contextWindow = cand.contextWindow;
-          existing.pricing = cand.pricing;
-          existing.capabilities = cand.capabilities;
-          existing.lastHealthCheckAt = now;
-          existing.updatedAt = now;
-        }
-      }
-      summary.push({ providerId: prov.id, count: added, message: result.message });
-    } catch (err) {
-      summary.push({
-        providerId: prov.id,
-        count: 0,
-        message: 'Discovery failed.',
-        error: sanitizeLogMessage((err as Error).message),
-      });
+app.post("/api/validate-key", requireAdminOrSession, handle(async (req, res) => {
+  const { providerId } = req.body;
+  let customApiKey = req.body.customApiKey;
+  if (!customApiKey && req.headers.authorization) {
+    const parts = req.headers.authorization.split(" ");
+    const bearer = parts.length === 2 && parts[0] === "Bearer" ? parts[1] : req.headers.authorization;
+    // Never treat the admin transport credential as a provider key.
+    if (!verifyAdminToken(String(bearer || "").trim())) {
+      customApiKey = bearer;
     }
   }
+  const actualProviderId = providerId;
 
-  appendAudit(
-    state,
-    String(res.locals.adminActor),
-    'models_discovered',
-    targetProviderId || 'all_providers',
-    summary.map((s) => `${s.providerId}: ${s.error ? `error (${s.error})` : `+${s.count}`}`).join('; ')
-  );
-  saveState(state);
-  res.json({ summary, models: state.models });
-}));
-
-app.patch('/admin/models/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const model = state.models.find((m) => m.id === req.params.id);
-  if (!model) {
-    res.status(404).json({ error: 'Model not found.' });
-    return;
-  }
-  const { enabled, classification, validationStatus, priority, aliases, notes } = req.body || {};
-  if (typeof enabled === 'boolean') model.enabled = enabled;
-  if (
-    typeof classification === 'string' &&
-    ['free_hosted', 'free_restricted', 'local', 'paid_hosted', 'disabled', 'unverified'].includes(classification)
-  ) {
-    model.classification = classification as ModelRecord['classification'];
-  }
-  if (
-    typeof validationStatus === 'string' &&
-    ['validated', 'pending', 'failed', 'untested'].includes(validationStatus)
-  ) {
-    model.validationStatus = validationStatus as ModelRecord['validationStatus'];
-    if (validationStatus === 'validated' && model.enabled) model.availability = 'available';
-    if (validationStatus === 'failed') model.availability = 'offline';
-  }
-  if (typeof priority === 'number' && priority >= 1 && priority <= 200) model.priority = Math.round(priority);
-  if (Array.isArray(aliases)) {
-    const validAliases: RouteAlias[] = ['alo-auto', 'alo-free', 'alo-free-coding', 'alo-coding', 'alo-local', 'alo-fast', 'alo-reasoning'];
-    model.aliases = aliases.filter((a): a is RouteAlias => validAliases.includes(a));
-  }
-  if (typeof notes === 'string') model.notes = notes.slice(0, 400);
-  model.updatedAt = new Date().toISOString();
-  appendAudit(state, String(res.locals.adminActor), 'model_updated', model.id, `Status=${model.validationStatus}, enabled=${model.enabled}`);
-  saveState(state);
-  res.json({ model });
-});
-
-app.post('/admin/models/:id/validate', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const model = state.models.find((m) => m.id === req.params.id);
-  if (!model) {
-    res.status(404).json({ error: 'Model not found.' });
-    return;
-  }
-  const provider = state.providers.find((p) => p.id === model.providerId);
-  if (!provider) {
-    res.status(404).json({ error: 'Provider not found.' });
-    return;
+  // The browser no longer holds provider credentials. When a key is not supplied
+  // explicitly (server-to-server or relay use), fall back to the encrypted vault.
+  if (!customApiKey || !customApiKey.trim()) {
+    const stored = readVaultKey(String(providerId || ""));
+    if (stored) customApiKey = stored;
   }
 
-  const started = Date.now();
-  if (model.providerModelId === 'gemini-decision-2') {
-    try {
-      const dec = await classifyRequestWithDecisions('Ping check: respond quickly with routing category.');
-      const run = {
-        id: `val_${crypto.randomUUID().slice(0, 8)}`,
-        modelId: model.id,
-        providerId: provider.id,
-        status: 'passed' as const,
-        checks: { metadata: true, pricingCheck: true, inferenceProbe: true, streamingCheck: null, toolCheck: null },
-        latencyMs: Date.now() - started,
-        message: `Decisions API probe passed (0 output tokens, recommended ${dec.recommendedAlias}).`,
-        executedAt: new Date().toISOString(),
+  if (!customApiKey || !customApiKey.trim()) {
+    return res.status(400).json({ success: false, error: "API key cannot be empty." });
+  }
+
+  try {
+    let url = "";
+    let headers: any = {
+      "Authorization": `Bearer ${customApiKey}`,
+      "Content-Type": "application/json"
+    };
+    
+    let fetchedModels: any[] = [];
+
+    if (providerId === "openai") {
+      url = "https://api.openai.com/v1/models";
+    } else if (actualProviderId === "anthropic") {
+      url = "https://api.anthropic.com/v1/models";
+      headers = {
+        "x-api-key": customApiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json"
       };
-      model.validationStatus = 'validated';
-      model.availability = 'available';
-      model.lastHealthCheckAt = run.executedAt;
-      model.lastSuccessfulInferenceAt = run.executedAt;
-      appendValidationRun(state, run);
-      saveState(state);
-      res.json({ model, run });
-      return;
-    } catch (err) {
-      const msg = sanitizeLogMessage((err as Error).message);
-      const run = {
-        id: `val_${crypto.randomUUID().slice(0, 8)}`,
-        modelId: model.id,
-        providerId: provider.id,
-        status: 'failed' as const,
-        checks: { metadata: true, pricingCheck: true, inferenceProbe: false, streamingCheck: null, toolCheck: null },
-        latencyMs: Date.now() - started,
-        message: msg,
-        executedAt: new Date().toISOString(),
-      };
-      model.validationStatus = 'failed';
-      model.availability = 'offline';
-      appendValidationRun(state, run);
-      saveState(state);
-      res.json({ model, run });
-      return;
-    }
-  }
-
-  const probeReq: UnifiedInferenceRequest = {
-    protocol: 'openai',
-    requestedModel: model.id,
-    messages: [{ role: 'user', parts: [{ type: 'text', text: 'Reply with the single word OK.' }] }],
-    stream: false,
-    estimatedInputTokens: 8,
-    requiredCapabilities: {
-      toolCalling: false,
-      vision: false,
-      streaming: false,
-      reasoning: false,
-      structuredOutput: false,
-    },
-  };
-
-  try {
-    const out = await executeProviderModelRequest(state, provider, model, probeReq, 25000);
-    const run = {
-      id: `val_${crypto.randomUUID().slice(0, 8)}`,
-      modelId: model.id,
-      providerId: provider.id,
-      status: 'passed' as const,
-      checks: { metadata: true, pricingCheck: true, inferenceProbe: true, streamingCheck: model.capabilities.streaming, toolCheck: model.capabilities.toolCalling },
-      latencyMs: Date.now() - started,
-      message: `Live safe probe succeeded: "${out.text.trim().slice(0, 32)}" (${out.usage.source}).`,
-      executedAt: new Date().toISOString(),
-    };
-    model.validationStatus = 'validated';
-    model.availability = 'available';
-    model.lastHealthCheckAt = run.executedAt;
-    model.lastSuccessfulInferenceAt = run.executedAt;
-    recordProviderSuccess(state, provider.id, model.id);
-    appendValidationRun(state, run);
-    saveState(state);
-    res.json({ model, run });
-  } catch (err) {
-    const norm = normalizeProviderError(err, provider);
-    const run = {
-      id: `val_${crypto.randomUUID().slice(0, 8)}`,
-      modelId: model.id,
-      providerId: provider.id,
-      status: 'failed' as const,
-      checks: { metadata: true, pricingCheck: true, inferenceProbe: false, streamingCheck: null, toolCheck: null },
-      latencyMs: Date.now() - started,
-      message: norm.message,
-      executedAt: new Date().toISOString(),
-    };
-    model.validationStatus = 'failed';
-    model.availability = 'offline';
-    model.lastHealthCheckAt = run.executedAt;
-    appendValidationRun(state, run);
-    saveState(state);
-    res.json({ model, run });
-  }
-}));
-
-app.get('/admin/routing', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({ routingPolicy: state.routingPolicy, models: state.models });
-});
-
-app.patch('/admin/routing', requireAdmin, (req, res) => {
-  const state = loadState();
-  const p = state.routingPolicy;
-  const body = req.body || {};
-  if (['free_first', 'local_first', 'lowest_latency', 'manual'].includes(body.mode)) p.mode = body.mode;
-  if (['alo-auto', 'alo-free', 'alo-free-coding', 'alo-coding', 'alo-local', 'alo-fast', 'alo-reasoning'].includes(body.defaultAlias)) {
-    p.defaultAlias = body.defaultAlias;
-  }
-  if (typeof body.allowPaidFallback === 'boolean') p.allowPaidFallback = body.allowPaidFallback;
-  if (typeof body.enableLocalModels === 'boolean') p.enableLocalModels = body.enableLocalModels;
-  if (typeof body.enableFreeModels === 'boolean') p.enableFreeModels = body.enableFreeModels;
-  if (typeof body.enablePaidModels === 'boolean') p.enablePaidModels = body.enablePaidModels;
-  if (typeof body.maxRetries === 'number') p.maxRetries = Math.max(0, Math.min(5, Math.round(body.maxRetries)));
-  if (typeof body.requestTimeoutMs === 'number') {
-    p.requestTimeoutMs = Math.max(5000, Math.min(300000, Math.round(body.requestTimeoutMs)));
-  }
-  if (typeof body.defaultCooldownSeconds === 'number') {
-    p.defaultCooldownSeconds = Math.max(5, Math.min(600, Math.round(body.defaultCooldownSeconds)));
-  }
-  if (Array.isArray(body.priorityOrder)) {
-    const valid = ['local', 'free_hosted', 'free_restricted', 'paid_hosted'];
-    p.priorityOrder = body.priorityOrder.filter((x: string) => valid.includes(x));
-  }
-  if (body.aliasBindings && typeof body.aliasBindings === 'object') {
-    for (const alias of ['alo-auto', 'alo-free', 'alo-free-coding', 'alo-coding', 'alo-local', 'alo-fast', 'alo-reasoning'] as RouteAlias[]) {
-      if (Array.isArray(body.aliasBindings[alias])) {
-        p.aliasBindings[alias] = body.aliasBindings[alias].filter((id: unknown) => typeof id === 'string');
-      }
-    }
-  }
-  p.updatedAt = new Date().toISOString();
-  appendAudit(
-    state,
-    String(res.locals.adminActor),
-    'routing_updated',
-    'routing_policy',
-    `mode=${p.mode}, allowPaidFallback=${p.allowPaidFallback}, enablePaidModels=${p.enablePaidModels}`
-  );
-  saveState(state);
-  res.json({ routingPolicy: p });
-});
-
-app.get('/admin/keys', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({ apiKeys: state.apiKeys.map(sanitizeApiKeyForView) });
-});
-
-const createKeySchema = z.object({
-  name: z.string().min(2).max(80),
-  ownerLabel: z.string().min(1).max(80).default('Owner'),
-  ownerEmail: z.string().email().optional().or(z.literal('')),
-  allowPaidModels: z.boolean().default(false),
-  rateLimitRpm: z.number().int().min(1).max(1000).default(30),
-  dailyTokenLimit: z.number().int().min(1000).max(50_000_000).default(250_000),
-  allowedModels: z.array(z.string()).default([]),
-  expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
-});
-
-app.post('/admin/keys', requireAdmin, (req, res) => {
-  const parsed = createKeySchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid API key settings.', issues: parsed.error.issues });
-    return;
-  }
-  const state = loadState();
-  const { rawKey, prefix, keyHash } = generateAloApiKey();
-  const now = new Date();
-  const expiresAt = parsed.data.expiresInDays
-    ? new Date(now.getTime() + parsed.data.expiresInDays * 86_400_000).toISOString()
-    : null;
-
-  const record: ApiKeyRecord = {
-    id: `key_${crypto.randomUUID().slice(0, 8)}`,
-    name: parsed.data.name,
-    ownerLabel: parsed.data.ownerLabel,
-    ownerEmail: parsed.data.ownerEmail || 'alolabs.net@gmail.com',
-    prefix,
-    keyHash,
-    status: 'active',
-    scopes: ['inference', 'models:read', 'usage:read'],
-    allowedModels: parsed.data.allowedModels,
-    allowPaidModels: parsed.data.allowPaidModels,
-    rateLimitRpm: parsed.data.rateLimitRpm,
-    dailyTokenLimit: parsed.data.dailyTokenLimit,
-    expiresAt,
-    lastUsedAt: null,
-    totalRequests: 0,
-    totalTokens: 0,
-    createdAt: now.toISOString(),
-  };
-
-  state.apiKeys.unshift(record);
-  appendAudit(state, String(res.locals.adminActor), 'api_key_created', record.id, `Created ${record.name} (${record.prefix})`);
-  saveState(state);
-
-  // Raw secret returned EXACTLY ONCE at creation time
-  res.status(201).json({
-    apiKey: sanitizeApiKeyForView(record),
-    secret: rawKey,
-    warning: 'Store this key securely now. It will not be displayed again.',
-  });
-});
-
-app.patch('/admin/keys/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const record = state.apiKeys.find((k) => k.id === req.params.id);
-  if (!record) {
-    res.status(404).json({ error: 'API key not found.' });
-    return;
-  }
-  const { status, allowPaidModels, rateLimitRpm, dailyTokenLimit } = req.body || {};
-  if (status === 'active' || status === 'revoked') record.status = status;
-  if (typeof allowPaidModels === 'boolean') record.allowPaidModels = allowPaidModels;
-  if (typeof rateLimitRpm === 'number') record.rateLimitRpm = Math.max(1, Math.min(1000, Math.round(rateLimitRpm)));
-  if (typeof dailyTokenLimit === 'number') {
-    record.dailyTokenLimit = Math.max(1000, Math.min(50_000_000, Math.round(dailyTokenLimit)));
-  }
-  appendAudit(state, String(res.locals.adminActor), 'api_key_updated', record.id, `status=${record.status}`);
-  saveState(state);
-  res.json({ apiKey: sanitizeApiKeyForView(record) });
-});
-
-app.delete('/admin/keys/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const idx = state.apiKeys.findIndex((k) => k.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'API key not found.' });
-    return;
-  }
-  const removed = state.apiKeys[idx];
-  state.apiKeys.splice(idx, 1);
-  appendAudit(state, String(res.locals.adminActor), 'api_key_deleted', removed.id, `Deleted ${removed.prefix}`);
-  saveState(state);
-  res.json({ deleted: removed.id });
-});
-
-// --- Universal Provider Auth Center: OAuth 2.0 + PKCE, Device Flow, Credential Pool, Rotation ---
-
-app.get('/api/oauth/catalog', (_req, res) => {
-  res.json({
-    catalog: getProviderCatalog(),
-    redirectUri: getOAuthRedirectUri('/auth/callback'),
-  });
-});
-
-app.get('/api/oauth/url', requireAdmin, (req, res) => {
-  const providerKey = req.query.providerKey === 'google' ? 'google' : req.query.providerKey === 'github' ? 'github' : null;
-  if (!providerKey) {
-    res.status(400).json({ error: 'Unsupported OAuth providerKey. Expected "github" or "google".' });
-    return;
-  }
-  const label = typeof req.query.label === 'string' && req.query.label.trim() ? req.query.label.trim().slice(0, 80) : `${providerKey}-oauth-account`;
-  const rawOwnership = String(req.query.ownership || 'platform');
-  const ownership: CredentialOwnership =
-    rawOwnership === 'user' || rawOwnership === 'organization' ? rawOwnership : 'platform';
-  const shared = req.query.shared === 'true' || req.query.shared === '1';
-
-  try {
-    const authReq = createOAuthAuthorizationRequest({
-      providerKey,
-      label,
-      ownership,
-      shared,
-      ownerId: String(res.locals.adminActor || 'admin'),
-    });
-    res.cookie(OAUTH_STATE_COOKIE_NAME, authReq.nonce, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      path: '/auth/callback',
-      maxAge: 600_000,
-    });
-    res.json({ url: authReq.url, redirectUri: authReq.redirectUri });
-  } catch (err) {
-    res.status(400).json({ error: sanitizeLogMessage((err as Error).message) });
-  }
-});
-
-app.get(['/auth/callback', '/auth/callback/'], asyncHandler(async (req, res) => {
-  res.clearCookie(OAUTH_STATE_COOKIE_NAME, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    path: '/auth/callback',
-  });
-
-  const providerError = typeof req.query.error === 'string' ? req.query.error : null;
-  if (providerError) {
-    const desc = typeof req.query.error_description === 'string' ? req.query.error_description : providerError;
-    res.status(400).type('html').send(renderOAuthCallbackHtml(false, sanitizeLogMessage(desc)));
-    return;
-  }
-
-  const code = typeof req.query.code === 'string' ? req.query.code : '';
-  const incomingState = typeof req.query.state === 'string' ? req.query.state : undefined;
-  const cookieNonce = typeof req.cookies?.[OAUTH_STATE_COOKIE_NAME] === 'string' ? req.cookies[OAUTH_STATE_COOKIE_NAME] : undefined;
-
-  const entry = consumeOAuthAuthorizationState(incomingState, cookieNonce);
-  if (!entry || !code) {
-    res
-      .status(400)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, 'Invalid, expired, or mismatched OAuth state or missing authorization code.'));
-    return;
-  }
-
-  try {
-    const token = await exchangeOAuthCode(entry, code);
-    const state = loadState();
-    const now = new Date();
-    const targetProvider =
-      entry.providerKey === 'google'
-        ? state.providers.find((p) => p.type === 'gemini') || state.providers[0]
-        : state.providers.find((p) => p.type === 'openai') || state.providers[0];
-
-    const cred: CredentialPoolEntry = {
-      id: `cred_${crypto.randomUUID().slice(0, 8)}`,
-      providerId: targetProvider ? targetProvider.id : entry.providerKey === 'google' ? 'prov_gemini' : 'prov_github',
-      providerType: entry.providerKey === 'google' ? 'gemini' : 'openai',
-      label: entry.label,
-      accountHint: token.accountHint,
-      ownerId: entry.ownerId,
-      ownership: entry.ownership,
-      sharedAcrossAuthorizedUsers: entry.shared,
-      authMethod: 'oauth',
-      encryptedAccessToken: encryptToBlob(token.accessToken),
-      encryptedRefreshToken: token.refreshToken ? encryptToBlob(token.refreshToken) : null,
-      hasRefreshToken: Boolean(token.refreshToken),
-      scopes: token.scopes,
-      tokenEndpoint: token.tokenEndpoint,
-      accessTokenExpiresAt: token.expiresInSec
-        ? new Date(now.getTime() + token.expiresInSec * 1000).toISOString()
-        : null,
-      enabled: true,
-      priority: 10,
-      weight: 1,
-      quota: {
-        state: 'AVAILABLE',
-        remainingRequests: null,
-        remainingTokens: null,
-        dailyLimit: null,
-        monthlyLimit: null,
-        rateLimitWindowSec: null,
-        reservedTokens: 0,
-        resetAt: null,
-        source: 'unavailable',
-        lastVerifiedAt: now.toISOString(),
-      },
-      cooldownUntil: null,
-      lastUsedAt: null,
-      lastSuccessAt: now.toISOString(),
-      lastFailureAt: null,
-      lastError: null,
-      totalRequests: 0,
-      totalErrors: 0,
-      consecutiveFailures: 0,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-    };
-
-    state.credentialPool.unshift(cred);
-    appendAudit(
-      state,
-      entry.ownerId,
-      'oauth_credential_connected',
-      cred.id,
-      `Connected ${entry.providerKey} OAuth account (${token.accountHint}) ownership=${entry.ownership}`
-    );
-    saveState(state);
-    res.status(200).type('html').send(renderOAuthCallbackHtml(true));
-  } catch (err) {
-    res
-      .status(500)
-      .type('html')
-      .send(renderOAuthCallbackHtml(false, sanitizeLogMessage((err as Error).message)));
-  }
-}));
-
-const deviceStartSchema = z.object({
-  label: z.string().min(2).max(80).default('GitHub Device Account'),
-  ownership: z.enum(['platform', 'user', 'organization']).default('platform'),
-  shared: z.boolean().default(false),
-});
-
-app.post('/api/oauth/device/start', requireAdmin, asyncHandler(async (req, res) => {
-  const parsed = deviceStartSchema.safeParse(req.body || {});
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid device auth parameters.' });
-    return;
-  }
-  try {
-    const started = await startGithubDeviceAuthorization({
-      label: parsed.data.label,
-      ownership: parsed.data.ownership,
-      shared: parsed.data.shared,
-      ownerId: String(res.locals.adminActor || 'admin'),
-    });
-    res.json(started);
-  } catch (err) {
-    res.status(400).json({ error: sanitizeLogMessage((err as Error).message) });
-  }
-}));
-
-app.post('/api/oauth/device/poll', requireAdmin, asyncHandler(async (req, res) => {
-  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
-  if (!sessionId) {
-    res.status(400).json({ error: 'Missing sessionId.' });
-    return;
-  }
-  try {
-    const result = await pollDeviceAuthorization(sessionId);
-    if (result.status === 'authorized' && result.tokenResult) {
-      const { accessToken, refreshToken, expiresInSec, scopes, accountHint, session } = result.tokenResult;
-      const state = loadState();
-      const now = new Date();
-      const targetProvider = state.providers.find((p) => p.type === 'openai') || state.providers[0];
-      const cred: CredentialPoolEntry = {
-        id: `cred_${crypto.randomUUID().slice(0, 8)}`,
-        providerId: targetProvider ? targetProvider.id : 'prov_github',
-        providerType: 'openai',
-        label: session.label,
-        accountHint,
-        ownerId: session.ownerId,
-        ownership: session.ownership,
-        sharedAcrossAuthorizedUsers: session.shared,
-        authMethod: 'device_code',
-        encryptedAccessToken: encryptToBlob(accessToken),
-        encryptedRefreshToken: refreshToken ? encryptToBlob(refreshToken) : null,
-        hasRefreshToken: Boolean(refreshToken),
-        scopes,
-        tokenEndpoint: 'https://github.com/login/oauth/access_token',
-        accessTokenExpiresAt: expiresInSec ? new Date(now.getTime() + expiresInSec * 1000).toISOString() : null,
-        enabled: true,
-        priority: 10,
-        weight: 1,
-        quota: {
-          state: 'AVAILABLE',
-          remainingRequests: null,
-          remainingTokens: null,
-          dailyLimit: null,
-          monthlyLimit: null,
-          rateLimitWindowSec: null,
-          reservedTokens: 0,
-          resetAt: null,
-          source: 'unavailable',
-          lastVerifiedAt: now.toISOString(),
-        },
-        cooldownUntil: null,
-        lastUsedAt: null,
-        lastSuccessAt: now.toISOString(),
-        lastFailureAt: null,
-        lastError: null,
-        totalRequests: 0,
-        totalErrors: 0,
-        consecutiveFailures: 0,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      };
-      state.credentialPool.unshift(cred);
-      appendAudit(state, session.ownerId, 'device_credential_connected', cred.id, `Connected GitHub device flow (${accountHint})`);
-      saveState(state);
-      res.json({
-        status: 'authorized',
-        intervalSec: result.intervalSec,
-        error: null,
-        credential: sanitizeCredentialForView(cred),
-      });
-      return;
-    }
-    res.json({ status: result.status, intervalSec: result.intervalSec, error: result.error });
-  } catch (err) {
-    res.status(500).json({ error: sanitizeLogMessage((err as Error).message) });
-  }
-}));
-
-app.post('/api/oauth/device/cancel', requireAdmin, (req, res) => {
-  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
-  const cancelled = cancelDeviceAuthorization(sessionId);
-  res.json({ cancelled });
-});
-
-app.get('/admin/credentials', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    credentials: state.credentialPool.map(sanitizeCredentialForView),
-    rotationSettings: state.rotationSettings,
-    rotationEvents: state.rotationEvents.slice(0, 60),
-  });
-});
-
-const credApiKeySchema = z.object({
-  providerId: z.string().min(2).max(80),
-  label: z.string().min(2).max(80),
-  apiKey: z.string().min(6).max(500),
-  ownership: z.enum(['platform', 'user', 'organization']).default('platform'),
-  shared: z.boolean().default(false),
-  priority: z.number().int().min(1).max(100).default(10),
-  weight: z.number().int().min(1).max(10).default(1),
-  accountHint: z.string().max(120).optional(),
-});
-
-app.post('/admin/credentials/api-key', requireAdmin, (req, res) => {
-  const parsed = credApiKeySchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid API key credential payload.', issues: parsed.error.issues });
-    return;
-  }
-  const state = loadState();
-  const provider = state.providers.find((p) => p.id === parsed.data.providerId);
-  if (!provider) {
-    res.status(404).json({ error: 'Target provider not found.' });
-    return;
-  }
-  const now = new Date().toISOString();
-  const enc = encryptToBlob(parsed.data.apiKey.trim());
-  const cred: CredentialPoolEntry = {
-    id: `cred_${crypto.randomUUID().slice(0, 8)}`,
-    providerId: provider.id,
-    providerType: provider.type,
-    label: parsed.data.label.trim(),
-    accountHint: parsed.data.accountHint?.trim() || `api-key-${enc.fingerprint}`,
-    ownerId: String(res.locals.adminActor || 'admin'),
-    ownership: parsed.data.ownership,
-    sharedAcrossAuthorizedUsers: parsed.data.shared,
-    authMethod: 'api_key',
-    encryptedAccessToken: enc,
-    encryptedRefreshToken: null,
-    hasRefreshToken: false,
-    scopes: ['inference'],
-    tokenEndpoint: null,
-    accessTokenExpiresAt: null,
-    enabled: true,
-    priority: parsed.data.priority,
-    weight: parsed.data.weight,
-    quota: {
-      state: 'UNKNOWN',
-      remainingRequests: null,
-      remainingTokens: null,
-      dailyLimit: null,
-      monthlyLimit: null,
-      rateLimitWindowSec: null,
-      reservedTokens: 0,
-      resetAt: null,
-      source: 'unavailable',
-      lastVerifiedAt: null,
-    },
-    cooldownUntil: null,
-    lastUsedAt: null,
-    lastSuccessAt: null,
-    lastFailureAt: null,
-    lastError: null,
-    totalRequests: 0,
-    totalErrors: 0,
-    consecutiveFailures: 0,
-    createdAt: now,
-    updatedAt: now,
-  };
-  state.credentialPool.unshift(cred);
-  appendAudit(state, String(res.locals.adminActor), 'pool_api_key_added', cred.id, `Added API key credential for ${provider.name}`);
-  saveState(state);
-  res.status(201).json({ credential: sanitizeCredentialForView(cred) });
-});
-
-const cliImportSchema = z.object({
-  format: z.enum(['gemini_cli', 'opencode']),
-  providerId: z.string().min(2).max(80),
-  label: z.string().min(2).max(80),
-  rawJson: z.string().min(5).max(16_000),
-  ownership: z.enum(['platform', 'user', 'organization']).default('user'),
-  shared: z.boolean().default(false),
-  priority: z.number().int().min(1).max(100).default(15),
-});
-
-app.post('/admin/credentials/cli-import', requireAdmin, (req, res) => {
-  const parsed = cliImportSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid CLI import payload.', issues: parsed.error.issues });
-    return;
-  }
-  const state = loadState();
-  const provider = state.providers.find((p) => p.id === parsed.data.providerId);
-  if (!provider) {
-    res.status(404).json({ error: 'Target provider not found.' });
-    return;
-  }
-  try {
-    const imported = parseOfficialCliCredentialImport(parsed.data.format, parsed.data.rawJson);
-    const now = new Date().toISOString();
-    const cred: CredentialPoolEntry = {
-      id: `cred_${crypto.randomUUID().slice(0, 8)}`,
-      providerId: provider.id,
-      providerType: provider.type,
-      label: parsed.data.label.trim(),
-      accountHint: imported.accountHint,
-      ownerId: String(res.locals.adminActor || 'admin'),
-      ownership: parsed.data.ownership,
-      sharedAcrossAuthorizedUsers: parsed.data.shared,
-      authMethod: 'cli_import',
-      encryptedAccessToken: encryptToBlob(imported.accessToken),
-      encryptedRefreshToken: imported.refreshToken ? encryptToBlob(imported.refreshToken) : null,
-      hasRefreshToken: Boolean(imported.refreshToken),
-      scopes: imported.scopes,
-      tokenEndpoint: imported.tokenEndpoint,
-      accessTokenExpiresAt: imported.expiresAt,
-      enabled: true,
-      priority: parsed.data.priority,
-      weight: 1,
-      quota: {
-        state: 'UNKNOWN',
-        remainingRequests: null,
-        remainingTokens: null,
-        dailyLimit: null,
-        monthlyLimit: null,
-        rateLimitWindowSec: null,
-        reservedTokens: 0,
-        resetAt: null,
-        source: 'unavailable',
-        lastVerifiedAt: null,
-      },
-      cooldownUntil: null,
-      lastUsedAt: null,
-      lastSuccessAt: null,
-      lastFailureAt: null,
-      lastError: null,
-      totalRequests: 0,
-      totalErrors: 0,
-      consecutiveFailures: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-    state.credentialPool.unshift(cred);
-    appendAudit(state, String(res.locals.adminActor), 'cli_credential_imported', cred.id, `Explicit ${parsed.data.format} import for ${provider.name}`);
-    saveState(state);
-    res.status(201).json({ credential: sanitizeCredentialForView(cred) });
-  } catch (err) {
-    res.status(400).json({ error: sanitizeLogMessage((err as Error).message) });
-  }
-});
-
-const localCredSchema = z.object({
-  label: z.string().min(2).max(80),
-  engine: z.enum(['ollama', 'vllm', 'lmstudio']),
-  baseUrl: z.string().min(5).max(300),
-  priority: z.number().int().min(1).max(100).default(5),
-});
-
-app.post('/admin/credentials/local', requireAdmin, (req, res) => {
-  const parsed = localCredSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid local server configuration.', issues: parsed.error.issues });
-    return;
-  }
-  const providerType = parsed.data.engine === 'ollama' ? 'ollama' : 'vllm';
-  const urlCheck = validateProviderBaseUrl(parsed.data.baseUrl, providerType);
-  if (!urlCheck.valid || !urlCheck.normalizedUrl) {
-    res.status(400).json({ error: urlCheck.reason || 'Invalid local endpoint URL.' });
-    return;
-  }
-  const state = loadState();
-  const now = new Date().toISOString();
-  let provider = state.providers.find((p) => p.type === providerType && p.baseUrl === urlCheck.normalizedUrl);
-  if (!provider) {
-    provider = {
-      id: `prov_${parsed.data.engine}_${crypto.randomUUID().slice(0, 6)}`,
-      name: parsed.data.label.trim(),
-      type: providerType,
-      baseUrl: urlCheck.normalizedUrl,
-      enabled: true,
-      priority: parsed.data.priority,
-      isLocal: true,
-      requiresApiKey: false,
-      hasEnvKey: false,
-      hasStoredCredential: false,
-      healthStatus: 'unknown',
-      healthMessage: 'Registered via Universal Auth Center. Run health check to verify local host.',
-      lastHealthCheckAt: null,
-      quotaStatus: {
-        tier: 'Local hardware',
-        note: 'No external token billing; limited by local host hardware.',
-        remainingRequests: null,
-        resetAt: null,
-        source: 'policy_note',
-      },
-      maxConcurrentRequests: 4,
-      cooldownSeconds: 20,
-      createdAt: now,
-      updatedAt: now,
-    };
-    state.providers.push(provider);
-    getOrCreateCircuitBreaker(state, provider.id);
-  }
-  const cred: CredentialPoolEntry = {
-    id: `cred_${crypto.randomUUID().slice(0, 8)}`,
-    providerId: provider.id,
-    providerType,
-    label: parsed.data.label.trim(),
-    accountHint: urlCheck.normalizedUrl,
-    ownerId: String(res.locals.adminActor || 'admin'),
-    ownership: 'platform',
-    sharedAcrossAuthorizedUsers: true,
-    authMethod: 'no_auth_local',
-    encryptedAccessToken: null,
-    encryptedRefreshToken: null,
-    hasRefreshToken: false,
-    scopes: ['local:inference'],
-    tokenEndpoint: null,
-    accessTokenExpiresAt: null,
-    enabled: true,
-    priority: parsed.data.priority,
-    weight: 1,
-    quota: {
-      state: 'UNKNOWN',
-      remainingRequests: null,
-      remainingTokens: null,
-      dailyLimit: null,
-      monthlyLimit: null,
-      rateLimitWindowSec: null,
-      reservedTokens: 0,
-      resetAt: null,
-      source: 'unavailable',
-      lastVerifiedAt: null,
-    },
-    cooldownUntil: null,
-    lastUsedAt: null,
-    lastSuccessAt: null,
-    lastFailureAt: null,
-    lastError: null,
-    totalRequests: 0,
-    totalErrors: 0,
-    consecutiveFailures: 0,
-    createdAt: now,
-    updatedAt: now,
-  };
-  state.credentialPool.unshift(cred);
-  appendAudit(state, String(res.locals.adminActor), 'local_provider_connected', cred.id, `Registered local ${parsed.data.engine} at ${urlCheck.normalizedUrl}`);
-  saveState(state);
-  res.status(201).json({ credential: sanitizeCredentialForView(cred), provider });
-});
-
-app.patch('/admin/credentials/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const cred = state.credentialPool.find((c) => c.id === req.params.id);
-  if (!cred) {
-    res.status(404).json({ error: 'Credential not found.' });
-    return;
-  }
-  const { enabled, priority, weight, sharedAcrossAuthorizedUsers, ownership, label } = req.body || {};
-  if (typeof enabled === 'boolean') cred.enabled = enabled;
-  if (typeof priority === 'number' && priority >= 1 && priority <= 100) cred.priority = Math.round(priority);
-  if (typeof weight === 'number' && weight >= 1 && weight <= 10) cred.weight = Math.round(weight);
-  if (typeof sharedAcrossAuthorizedUsers === 'boolean') cred.sharedAcrossAuthorizedUsers = sharedAcrossAuthorizedUsers;
-  if (ownership === 'platform' || ownership === 'user' || ownership === 'organization') cred.ownership = ownership;
-  if (typeof label === 'string' && label.trim().length >= 2) cred.label = label.trim().slice(0, 80);
-  cred.updatedAt = new Date().toISOString();
-  appendAudit(state, String(res.locals.adminActor), 'credential_updated', cred.id, `enabled=${cred.enabled}, P${cred.priority}, ownership=${cred.ownership}`);
-  saveState(state);
-  res.json({ credential: sanitizeCredentialForView(cred) });
-});
-
-app.delete('/admin/credentials/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const idx = state.credentialPool.findIndex((c) => c.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Credential not found.' });
-    return;
-  }
-  const removed = state.credentialPool[idx];
-  state.credentialPool.splice(idx, 1);
-  appendAudit(state, String(res.locals.adminActor), 'credential_disconnected', removed.id, `Disconnected ${removed.label}`);
-  saveState(state);
-  res.json({ deleted: removed.id });
-});
-
-app.post('/admin/credentials/:id/refresh', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const cred = state.credentialPool.find((c) => c.id === req.params.id);
-  if (!cred) {
-    res.status(404).json({ error: 'Credential not found.' });
-    return;
-  }
-  const outcome = await refreshCredentialWithLock(state, cred, saveState);
-  appendAudit(state, String(res.locals.adminActor), 'credential_refresh_attempted', cred.id, `${outcome.state}: ${outcome.message}`);
-  saveState(state);
-  res.json({ outcome, credential: sanitizeCredentialForView(cred) });
-}));
-
-// Post-connect credential validation pipeline (Section 31)
-app.post('/admin/credentials/:id/validate', requireAdmin, asyncHandler(async (req, res) => {
-  const state = loadState();
-  const cred = state.credentialPool.find((c) => c.id === req.params.id);
-  if (!cred) {
-    res.status(404).json({ error: 'Credential not found.' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const steps: { step: string; status: 'passed' | 'warning' | 'failed' | 'skipped'; detail: string }[] = [];
-
-  // Step 1: Credential integrity & expiry check
-  const expiringSoon = isTokenExpiringSoon(cred, 120);
-  if (cred.quota.state === 'AUTH_REVOKED') {
-    steps.push({ step: 'token_check', status: 'failed', detail: 'Credential is marked AUTH_REVOKED. Reauthorize account.' });
-  } else if (expiringSoon && !cred.hasRefreshToken) {
-    cred.quota.state = 'TOKEN_EXPIRED';
-    steps.push({ step: 'token_check', status: 'failed', detail: 'Access token is expired/expiring soon and no refresh token is stored.' });
-  } else if (expiringSoon && cred.hasRefreshToken) {
-    steps.push({ step: 'token_check', status: 'warning', detail: 'Access token expiring soon; refresh token is available.' });
-  } else {
-    steps.push({
-      step: 'token_check',
-      status: 'passed',
-      detail: cred.authMethod === 'no_auth_local' ? 'No-auth local endpoint requires no bearer token.' : 'Encrypted credential present and not expired.',
-    });
-  }
-
-  // Step 2: Parent provider connectivity & health probe
-  const provider = state.providers.find((p) => p.id === cred.providerId);
-  let providerHealth: Awaited<ReturnType<typeof checkProviderHealth>> | null = null;
-  let discoveredCount = 0;
-
-  if (!provider) {
-    steps.push({ step: 'health_probe', status: 'failed', detail: `Parent provider "${cred.providerId}" not found in registry.` });
-    cred.quota.state = 'PROVIDER_OFFLINE';
-  } else {
-    providerHealth = await checkProviderHealth(state, provider);
-    provider.healthStatus = providerHealth.status;
-    provider.lastHealthCheckAt = now;
-    if (providerHealth.status === 'healthy') {
-      steps.push({
-        step: 'health_probe',
-        status: 'passed',
-        detail: `Healthy (HTTP ${providerHealth.httpStatus}, ${providerHealth.latencyMs} ms): ${providerHealth.message}`,
-      });
-      if (cred.quota.state === 'UNKNOWN' || cred.quota.state === 'PROVIDER_OFFLINE') {
-        cred.quota.state = 'AVAILABLE';
-      }
-      cred.lastError = null;
-    } else {
-      steps.push({
-        step: 'health_probe',
-        status: 'failed',
-        detail: `${providerHealth.status} (HTTP ${providerHealth.httpStatus}): ${providerHealth.message}`,
-      });
-      if (providerHealth.httpStatus === 401 || providerHealth.httpStatus === 403) {
-        cred.quota.state = 'AUTH_REVOKED';
-      } else if (cred.quota.state !== 'AUTH_REVOKED' && cred.quota.state !== 'TOKEN_EXPIRED') {
-        cred.quota.state = 'PROVIDER_OFFLINE';
-      }
-      cred.lastError = sanitizeLogMessage(providerHealth.message);
-    }
-
-    // Step 3: Safe model discovery (adds newly discovered models as untested/disabled; never auto-activates)
-    if (providerHealth.status === 'healthy') {
+      // For Anthropic, try new models endpoint if available, otherwise just use a hardcoded list for Anthropic, but wait, anthropic HAS a models endpoint now
       try {
-        const discovery = await discoverModelsFromProvider(state, provider);
-        for (const cand of discovery.discovered) {
-          const existing = state.models.find((m) => m.id === cand.id);
-          if (!existing) {
-            state.models.push({
-              ...cand,
-              enabled: false,
-              validationStatus: 'untested',
-              createdAt: now,
-              updatedAt: now,
-            });
-            discoveredCount += 1;
-          }
+        const response = await outboundFetch(url, { headers });
+        if (response.ok) {
+          const data = await response.json();
+          fetchedModels = data.data?.map((m: any) => ({
+            id: m.id,
+            name: m.display_name || m.name || m.id,
+            provider: "anthropic",
+            contextWindow: 200000,
+            pricing: { inputPer1M: 3, outputPer1M: 15 }
+          })) || [];
         }
-        steps.push({
-          step: 'model_discovery',
-          status: 'passed',
-          detail: discoveredCount > 0
-            ? `Discovered ${discoveredCount} new model(s) registered as untested/disabled for admin review.`
-            : `Discovery complete: ${discovery.discovered.length} model(s) checked, no new additions.`,
+      } catch(e) {}
+      
+      if (fetchedModels.length === 0) {
+        // Fallback for anthropic if models endpoint fails
+        const response = await outboundFetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: "claude-3-haiku-20240307",
+            messages: [{role: "user", content: "test"}],
+            max_tokens: 1
+          })
         });
-      } catch (err) {
-        steps.push({
-          step: 'model_discovery',
-          status: 'warning',
-          detail: sanitizeLogMessage((err as Error).message || 'Model discovery skipped due to upstream error.'),
-        });
+        if (!response.ok) {
+          const text = await response.text();
+          throw new Error(`Anthropic validation failed: ${response.status} ${text}`);
+        }
+        fetchedModels = [
+          { id: "claude-3-7-sonnet-20250219", name: "Claude 3.7 Sonnet", provider: "anthropic", contextWindow: 200000, pricing: { inputPer1M: 3, outputPer1M: 15 } },
+          { id: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet", provider: "anthropic", contextWindow: 200000, pricing: { inputPer1M: 3, outputPer1M: 15 } },
+          { id: "claude-3-haiku-20240307", name: "Claude 3 Haiku", provider: "anthropic", contextWindow: 200000, pricing: { inputPer1M: 0.25, outputPer1M: 1.25 } },
+          { id: "claude-3-opus-20240229", name: "Claude 3 Opus", provider: "anthropic", contextWindow: 200000, pricing: { inputPer1M: 15, outputPer1M: 75 } }
+        ];
       }
-    } else {
-      steps.push({
-        step: 'model_discovery',
-        status: 'skipped',
-        detail: 'Skipped because provider health probe did not pass.',
+      return res.json({ success: true, models: fetchedModels });
+    } else if (actualProviderId === "deepseek") {
+      url = "https://api.deepseek.com/models";
+    } else if (actualProviderId === "groq") {
+      url = "https://api.groq.com/openai/v1/models";
+    } else if (actualProviderId === "mistral") {
+      url = "https://api.mistral.ai/v1/models";
+    } else if (actualProviderId === "openrouter") {
+      url = "https://openrouter.ai/api/v1/models";
+    } else if (actualProviderId === "together") {
+      url = "https://api.together.xyz/v1/models";
+    } else if (actualProviderId === "nvidia") {
+      url = "https://integrate.api.nvidia.com/v1/models";
+    } else if (actualProviderId === "google") {
+      // Key in a header, never the query string (URLs leak into access logs).
+      const response = await outboundFetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        headers: { "x-goog-api-key": customApiKey as string }
       });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`google validation failed: ${response.status} ${text}`);
+      }
+      fetchedModels = [
+        {
+          id: "gemini-2.0-flash",
+          name: "Gemini 2.0 Flash",
+          provider: providerId,
+          contextWindow: 1000000,
+          pricing: { inputPer1M: 0.1, outputPer1M: 0.4 },
+          isFree: false
+        },
+        {
+          id: "gemini-2.0-flash-lite",
+          name: "Gemini 2.0 Flash Lite",
+          provider: providerId,
+          contextWindow: 1000000,
+          pricing: { inputPer1M: 0.075, outputPer1M: 0.3 },
+          isFree: false
+        },
+        {
+          id: "gemini-2.5-pro",
+          name: "Gemini 2.5 Pro",
+          provider: providerId,
+          contextWindow: 1000000,
+          pricing: { inputPer1M: 1.25, outputPer1M: 5.0 },
+          isFree: false
+        }
+      ];
+      return res.json({ success: true, models: fetchedModels });
+    } else if (actualProviderId === "ollama") {
+      url = `${customApiKey.replace(/\/$/, '')}/api/tags`;
+      delete headers["Authorization"]; // Ollama doesn't need auth by default
+    } else if (actualProviderId === "lmstudio") {
+      url = `${customApiKey.replace(/\/$/, '')}/v1/models`;
+      delete headers["Authorization"];
+    } else {
+      throw new Error(`Unknown provider: ${providerId}`);
     }
+
+    if (url) {
+      const response = await safeFetch(url, {
+        headers,
+        // Local-AI discovery (Ollama/LM Studio on loopback) is only reachable
+        // when the operator explicitly allows private upstreams.
+        allowPrivate: process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true",
+        allowHttp: true,
+        timeoutMs: 15000
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`${providerId} validation failed: ${response.status} ${text}`);
+      }
+      const data = await response.json();
+      
+      if (providerId === "ollama") {
+        fetchedModels = data.models?.map((m: any) => {
+          let name = m.name;
+          if (!name.toLowerCase().includes("free")) {
+            name = `${name} (free)`;
+          }
+          return {
+            id: m.name,
+            name: name,
+            provider: providerId,
+            contextWindow: 128000,
+            pricing: { inputPer1M: 0, outputPer1M: 0 },
+            isFree: true
+          };
+        }) || [];
+      } else {
+        fetchedModels = data.data?.map((m: any) => {
+          let inputPer1M = 0;
+          let outputPer1M = 0;
+          let isFree = false;
+
+          if (providerId === "openrouter" && m.pricing) {
+            // OpenRouter returns pricing as decimals of dollars per token
+            inputPer1M = parseFloat(m.pricing.prompt) * 1000000;
+            outputPer1M = parseFloat(m.pricing.completion) * 1000000;
+          } else if (actualProviderId === "nvidia") {
+            isFree = true; // Nvidia models are free during current preview
+          }
+
+          if (m.id.toLowerCase().includes(":free") || m.id.toLowerCase().includes("/free")) {
+            isFree = true;
+          }
+
+          const calculatedIsFree = isFree || (inputPer1M === 0 && outputPer1M === 0);
+
+          let name = m.name || m.id;
+          if (calculatedIsFree && !name.toLowerCase().includes("free")) {
+            name = `${name} (free)`;
+          }
+
+          return {
+            id: m.id,
+            name: name,
+            provider: providerId,
+            contextWindow: m.context_length || 128000,
+            maxOutputTokens: 4096,
+            category: ["text", "code"],
+            pricing: { 
+              inputPer1M: inputPer1M, 
+              outputPer1M: outputPer1M,
+              currency: "USD"
+            },
+            isFree: calculatedIsFree,
+            capabilities: {
+              functionCalling: true,
+              vision: true,
+              streaming: true,
+              jsonMode: true
+            },
+            status: "active",
+            health: {
+              consecutiveFailures: 0,
+              avgLatencyMs: 200,
+              successRate: 100
+            }
+          };
+        }) || [];
+      }
+      
+      return res.json({ success: true, models: fetchedModels });
+    }
+  } catch (err: any) {
+    const technicalDetail = `\n\nTechnical detail: ${(err.message || "").substring(0, 300)}`;
+    return res.json({ success: false, error: `Validation error.${technicalDetail}` });
   }
-
-  cred.quota.lastVerifiedAt = now;
-  cred.updatedAt = now;
-  appendAudit(
-    state,
-    String(res.locals.adminActor),
-    'credential_validated',
-    cred.id,
-    `state=${cred.quota.state}, steps=${steps.map((s) => `${s.step}:${s.status}`).join(',')}`
-  );
-  saveState(state);
-
-  res.json({
-    steps,
-    credential: sanitizeCredentialForView(cred),
-    providerHealth,
-    discoveredCount,
-  });
 }));
 
-app.get('/admin/rotation', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    rotationSettings: state.rotationSettings,
-    rotationEvents: state.rotationEvents.slice(0, 100),
-  });
-});
-
-app.patch('/admin/rotation', requireAdmin, (req, res) => {
-  const state = loadState();
-  const s = state.rotationSettings;
-  const body = req.body || {};
-  const validStrategies: RotationStrategy[] = [
-    'quota_aware_priority',
-    'least_recently_used',
-    'lowest_utilization',
-    'weighted_round_robin',
-    'health_based',
-    'provider_affinity',
-    'cost_aware',
+const isSearchRequired = (text: string): boolean => {
+  const textLower = (text || "").toLowerCase().trim();
+  
+  // 1. Greetings and simple interactions (Never search these)
+  const greetingWords = [
+    "selam", "merhaba", "nasılsın", "teşekkür", "sağol", "günaydın", "iyi akşamlar", 
+    "kimsin", "naber", "hello", "hi", "how are you", "thanks", "hey"
   ];
-  if (typeof body.strategy === 'string' && validStrategies.includes(body.strategy as RotationStrategy)) {
-    s.strategy = body.strategy as RotationStrategy;
+  if (greetingWords.some(word => textLower === word || textLower.startsWith(word + " "))) {
+    return false;
   }
-  if (typeof body.enabled === 'boolean') s.enabled = body.enabled;
-  if (typeof body.sameProviderRotation === 'boolean') s.sameProviderRotation = body.sameProviderRotation;
-  if (typeof body.crossProviderFallback === 'boolean') s.crossProviderFallback = body.crossProviderFallback;
-  if (typeof body.localFallback === 'boolean') s.localFallback = body.localFallback;
-  if (typeof body.lowQuotaThresholdPct === 'number') {
-    s.lowQuotaThresholdPct = Math.max(1, Math.min(50, Math.round(body.lowQuotaThresholdPct)));
-  }
-  if (typeof body.defaultCooldownSeconds === 'number') {
-    s.defaultCooldownSeconds = Math.max(5, Math.min(600, Math.round(body.defaultCooldownSeconds)));
-  }
-  s.updatedAt = new Date().toISOString();
-  appendAudit(state, String(res.locals.adminActor), 'rotation_policy_updated', 'rotation_settings', `strategy=${s.strategy}`);
-  saveState(state);
-  res.json({ rotationSettings: s });
-});
 
-app.post('/admin/rotation/simulate', requireAdmin, (req, res) => {
-  const state = loadState();
-  const providerId = typeof req.body?.providerId === 'string' && req.body.providerId ? req.body.providerId : state.providers[0]?.id || 'prov_gemini';
-  const requestedModel = typeof req.body?.requestedModel === 'string' ? req.body.requestedModel : 'alo-auto';
-  const requestingOwnerId = typeof req.body?.requestingOwnerId === 'string' ? req.body.requestingOwnerId : String(res.locals.adminActor || 'admin');
-  const strategy = typeof req.body?.strategy === 'string' ? (req.body.strategy as RotationStrategy) : undefined;
-  const result = selectCredentialFromPool({
-    state,
-    providerId,
-    requestingOwnerId,
-    requestedModel,
-    strategy,
-    requestId: `sim_${crypto.randomUUID().slice(0, 8)}`,
-  });
-  saveState(state);
-  res.json({
-    selected: result.selected ? sanitizeCredentialForView(result.selected) : null,
-    trace: result.trace,
-    rotationEvents: state.rotationEvents.slice(0, 60),
-  });
-});
-
-// --- Curated Ecosystem Resource Hub ---
-
-const ecosystemCreateSchema = z.object({
-  name: z.string().min(2).max(120),
-  url: z
-    .string()
-    .url()
-    .max(500)
-    .refine((u) => /^https?:\/\//i.test(u), { message: 'Only http:// and https:// URLs are allowed.' }),
-  category: z.enum([
-    'free_apis',
-    'ai_agents',
-    'voice_audio',
-    'video_music',
-    'marketing_seo',
-    'email_messaging',
-    'mobile_ui_dev',
-    'dev_infra',
-    'security_oss',
-  ]),
-  kind: z.enum(['repo', 'site', 'docs', 'tool']).default('repo'),
-  status: z.enum(['approved', 'reference', 'needs_review']).default('reference'),
-  notes: z.string().max(400).default(''),
-  pinned: z.boolean().default(false),
-  tags: z.array(z.string().max(40)).max(12).optional(),
-});
-
-app.get('/api/ecosystem', (req, res) => {
-  const state = loadState();
-  const category = typeof req.query.category === 'string' ? req.query.category : '';
-  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
-  const items = state.ecosystemResources
-    .filter((r) => (!category || category === 'all' ? true : r.category === category))
-    .filter(
-      (r) =>
-        !q ||
-        r.name.toLowerCase().includes(q) ||
-        r.url.toLowerCase().includes(q) ||
-        r.notes.toLowerCase().includes(q)
-    );
-  res.json({ resources: items, total: state.ecosystemResources.length });
-});
-
-app.post('/admin/ecosystem', requireAdmin, (req, res) => {
-  const parsed = ecosystemCreateSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid resource payload.', issues: parsed.error.issues });
-    return;
-  }
-  const state = loadState();
-  const normalizedUrl = parsed.data.url.trim().replace(/\/+$/, '').toLowerCase();
-  if (state.ecosystemResources.some((r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === normalizedUrl)) {
-    res.status(409).json({ error: 'A resource with that URL is already in the Ecosystem Hub.' });
-    return;
-  }
-  const record: EcosystemResource = {
-    id: `eco_${crypto.randomUUID().slice(0, 8)}`,
-    name: parsed.data.name.trim(),
-    url: parsed.data.url.trim(),
-    category: parsed.data.category as EcosystemCategory,
-    kind: parsed.data.kind,
-    status: parsed.data.status,
-    notes: parsed.data.notes.trim(),
-    pinned: parsed.data.pinned,
-    addedAt: new Date().toISOString(),
-  };
-  state.ecosystemResources.unshift(record);
-  appendAudit(state, String(res.locals.adminActor), 'ecosystem_resource_added', record.id, `Added ${record.name}`);
-  saveState(state);
-  res.status(201).json({ resource: record });
-});
-
-app.patch('/admin/ecosystem/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const item = state.ecosystemResources.find((r) => r.id === req.params.id);
-  if (!item) {
-    res.status(404).json({ error: 'Resource not found.' });
-    return;
-  }
-  const body = req.body || {};
-  if (typeof body.pinned === 'boolean') item.pinned = body.pinned;
-  if (body.status === 'approved' || body.status === 'reference' || body.status === 'needs_review') {
-    item.status = body.status;
-  }
-  if (
-    typeof body.category === 'string' &&
-    [
-      'free_apis',
-      'ai_agents',
-      'voice_audio',
-      'video_music',
-      'marketing_seo',
-      'email_messaging',
-      'mobile_ui_dev',
-      'dev_infra',
-      'security_oss',
-    ].includes(body.category)
-  ) {
-    item.category = body.category as EcosystemCategory;
-  }
-  if (typeof body.notes === 'string') item.notes = body.notes.slice(0, 400);
-  appendAudit(state, String(res.locals.adminActor), 'ecosystem_resource_updated', item.id, `status=${item.status}, pinned=${item.pinned}`);
-  saveState(state);
-  res.json({ resource: item });
-});
-
-app.delete('/admin/ecosystem/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const idx = state.ecosystemResources.findIndex((r) => r.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Resource not found.' });
-    return;
-  }
-  const removed = state.ecosystemResources[idx];
-  state.ecosystemResources.splice(idx, 1);
-  appendAudit(state, String(res.locals.adminActor), 'ecosystem_resource_deleted', removed.id, `Removed ${removed.name}`);
-  saveState(state);
-  res.json({ deleted: removed.id });
-});
-
-// --- Free Ecosystem Member Accounts, Saved Library, Submissions & Stack Picks ---
-
-const ALLOWED_STACK_TAGS = new Set([
-  'free-apis',
-  'ai-agents',
-  'coding-agents',
-  'local-llm',
-  'typescript-react',
-  'python-ml',
-  'databases',
-  'devops-infra',
-  'self-hosting',
-  'security-auth',
-  'voice-audio',
-  'video-music',
-  'marketing',
-  'messaging',
-]);
-
-function sanitizeAccountProfile(acc: EcosystemAccount) {
-  return {
-    id: acc.id,
-    email: acc.email,
-    displayName: acc.displayName,
-    stack: acc.stack,
-    savedResourceIds: acc.savedResourceIds,
-    createdAt: acc.createdAt,
-  };
-}
-
-function rankRecommendations(resources: EcosystemResource[], stack: string[], savedIds: string[]) {
-  const stackSet = new Set(stack);
-  const savedSet = new Set(savedIds);
-  if (stackSet.size === 0) {
-    return resources
-      .filter((r) => r.status === 'approved' && !savedSet.has(r.id))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name))
-      .slice(0, 12);
-  }
-  return resources
-    .filter((r) => !savedSet.has(r.id))
-    .map((r) => {
-      const tags = r.tags || [];
-      const overlap = tags.filter((t) => stackSet.has(t)).length;
-      const score = overlap * 10 + (r.status === 'approved' ? 3 : 0) + (r.pinned ? 2 : 0);
-      return { resource: r, score, overlap };
-    })
-    .filter((x) => x.overlap > 0)
-    .sort((a, b) => b.score - a.score || a.resource.name.localeCompare(b.resource.name))
-    .slice(0, 18)
-    .map((x) => x.resource);
-}
-
-function requireUser(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.header('authorization') || '';
-  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
-  const session = verifyUserSession(token);
-  if (!session) {
-    res.status(401).json({ error: 'Please sign in to your free account to continue.' });
-    return;
-  }
-  res.locals.userAccountId = session.accountId;
-  res.locals.userEmail = session.email;
-  next();
-}
-
-const registerSchema = z.object({
-  email: z.string().trim().email().max(160),
-  displayName: z.string().trim().min(2).max(60),
-  password: z.string().min(8).max(128),
-  stack: z.array(z.string().max(40)).max(14).optional(),
-});
-
-const loginSchema = z.object({
-  email: z.string().trim().email().max(160),
-  password: z.string().min(1).max(128),
-});
-
-const submissionSchema = z.object({
-  name: z.string().trim().min(2).max(120),
-  url: z
-    .string()
-    .trim()
-    .url()
-    .max(500)
-    .refine((u) => /^https?:\/\//i.test(u), { message: 'Only http:// and https:// URLs are allowed.' }),
-  category: z.enum([
-    'free_apis',
-    'ai_agents',
-    'voice_audio',
-    'video_music',
-    'marketing_seo',
-    'email_messaging',
-    'mobile_ui_dev',
-    'dev_infra',
-    'security_oss',
-  ]),
-  kind: z.enum(['repo', 'site', 'docs', 'tool']).default('repo'),
-  tags: z.array(z.string().max(40)).max(10).optional(),
-  notes: z.string().trim().max(400).default(''),
-});
-
-app.post('/api/account/register', (req, res) => {
-  if (!checkRateLimit(`acct_reg:${clientIp(req)}`, 20).allowed) {
-    res.status(429).json({ error: 'Too many signup attempts. Please wait a minute.' });
-    return;
-  }
-  const parsed = registerSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Provide a valid email, name (2+ chars), and password (8+ chars).' });
-    return;
-  }
-  const state = loadState();
-  const normalizedEmail = parsed.data.email.toLowerCase();
-  if (state.ecosystemAccounts.some((a) => a.email === normalizedEmail)) {
-    res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
-    return;
-  }
-  const { hash, salt } = hashPassword(parsed.data.password);
-  const now = new Date().toISOString();
-  const stack = (parsed.data.stack || []).filter((t) => ALLOWED_STACK_TAGS.has(t));
-  const account: EcosystemAccount = {
-    id: `usr_${crypto.randomUUID().slice(0, 10)}`,
-    email: normalizedEmail,
-    displayName: parsed.data.displayName,
-    passwordHash: `${salt}:${hash}`,
-    stack,
-    savedResourceIds: [],
-    createdAt: now,
-    updatedAt: now,
-  };
-  state.ecosystemAccounts.push(account);
-  saveState(state);
-  const session = createUserSession(account.id, account.email);
-  res.status(201).json({
-    token: session.token,
-    expiresAt: session.expiresAt,
-    account: sanitizeAccountProfile(account),
-    submissions: [],
-    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
-  });
-});
-
-app.post('/api/account/login', (req, res) => {
-  if (!checkRateLimit(`acct_login:${clientIp(req)}`, 30).allowed) {
-    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
-    return;
-  }
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Enter a valid email and password.' });
-    return;
-  }
-  const state = loadState();
-  const normalizedEmail = parsed.data.email.toLowerCase();
-  const account = state.ecosystemAccounts.find((a) => a.email === normalizedEmail);
-  if (!account) {
-    // Timing parity with the wrong-password path (no enumeration oracle).
-    performDummyPasswordVerify(parsed.data.password);
-    res.status(401).json({ error: 'Invalid email or password.' });
-    return;
-  }
-  const [salt, storedHash] = account.passwordHash.split(':');
-  if (!salt || !storedHash || !verifyPassword(parsed.data.password, storedHash, salt)) {
-    if (!salt || !storedHash) performDummyPasswordVerify(parsed.data.password);
-    res.status(401).json({ error: 'Invalid email or password.' });
-    return;
-  }
-  const session = createUserSession(account.id, account.email);
-  const submissions = state.ecosystemSubmissions.filter((s) => s.accountId === account.id);
-  res.json({
-    token: session.token,
-    expiresAt: session.expiresAt,
-    account: sanitizeAccountProfile(account),
-    submissions,
-    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
-  });
-});
-
-app.post('/api/account/logout', (req, res) => {
-  const auth = req.header('authorization') || '';
-  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
-  revokeUserSession(token);
-  res.json({ ok: true });
-});
-
-app.get('/api/account/me', requireUser, (_req, res) => {
-  const state = loadState();
-  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
-  if (!account) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  const submissions = state.ecosystemSubmissions.filter((s) => s.accountId === account.id);
-  res.json({
-    account: sanitizeAccountProfile(account),
-    submissions,
-    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
-  });
-});
-
-app.patch('/api/account/stack', requireUser, (req, res) => {
-  const state = loadState();
-  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
-  if (!account) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  const incoming = Array.isArray(req.body?.stack) ? req.body.stack : [];
-  account.stack = Array.from(
-    new Set(incoming.filter((t: unknown): t is string => typeof t === 'string' && ALLOWED_STACK_TAGS.has(t)))
-  );
-  account.updatedAt = new Date().toISOString();
-  saveState(state);
-  res.json({
-    account: sanitizeAccountProfile(account),
-    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
-  });
-});
-
-app.post('/api/account/saved/:resourceId', requireUser, (req, res) => {
-  const state = loadState();
-  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
-  if (!account) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  const resourceId = req.params.resourceId;
-  if (!state.ecosystemResources.some((r) => r.id === resourceId)) {
-    res.status(404).json({ error: 'Resource not found.' });
-    return;
-  }
-  const idx = account.savedResourceIds.indexOf(resourceId);
-  let saved = false;
-  if (idx === -1) {
-    account.savedResourceIds.push(resourceId);
-    saved = true;
-  } else {
-    account.savedResourceIds.splice(idx, 1);
-  }
-  account.updatedAt = new Date().toISOString();
-  saveState(state);
-  res.json({
-    saved,
-    account: sanitizeAccountProfile(account),
-    recommendations: rankRecommendations(state.ecosystemResources, account.stack, account.savedResourceIds),
-  });
-});
-
-app.post('/api/account/submissions', requireUser, (req, res) => {
-  const parsed = submissionSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid submission fields. Use a valid http:// or https:// URL.' });
-    return;
-  }
-  const state = loadState();
-  const account = state.ecosystemAccounts.find((a) => a.id === res.locals.userAccountId);
-  if (!account) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  const norm = parsed.data.url.trim().replace(/\/+$/, '').toLowerCase();
-  if (state.ecosystemResources.some((r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm)) {
-    res.status(409).json({ error: 'That URL is already in the Ecosystem Hub library.' });
-    return;
-  }
-  if (
-    state.ecosystemSubmissions.some(
-      (s) => s.status === 'pending' && s.url.trim().replace(/\/+$/, '').toLowerCase() === norm
-    )
-  ) {
-    res.status(409).json({ error: 'That URL already has a pending submission awaiting review.' });
-    return;
-  }
-  const sub: EcosystemSubmission = {
-    id: `sub_${crypto.randomUUID().slice(0, 8)}`,
-    accountId: account.id,
-    accountEmail: account.email,
-    name: parsed.data.name,
-    url: parsed.data.url,
-    category: parsed.data.category as EcosystemCategory,
-    kind: parsed.data.kind,
-    tags: (parsed.data.tags || []).filter((t) => ALLOWED_STACK_TAGS.has(t)),
-    notes: parsed.data.notes,
-    status: 'pending',
-    reviewNote: null,
-    createdAt: new Date().toISOString(),
-    reviewedAt: null,
-  };
-  state.ecosystemSubmissions.unshift(sub);
-  saveState(state);
-  res.status(201).json({
-    submission: sub,
-    submissions: state.ecosystemSubmissions.filter((s) => s.accountId === account.id),
-  });
-});
-
-app.get('/admin/ecosystem/submissions', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const sorted = [...state.ecosystemSubmissions].sort((a, b) => {
-    if (a.status === 'pending' && b.status !== 'pending') return -1;
-    if (a.status !== 'pending' && b.status === 'pending') return 1;
-    return b.createdAt.localeCompare(a.createdAt);
-  });
-  res.json({ submissions: sorted });
-});
-
-app.patch('/admin/ecosystem/submissions/:id', requireAdmin, (req, res) => {
-  const state = loadState();
-  const sub = state.ecosystemSubmissions.find((s) => s.id === req.params.id);
-  if (!sub) {
-    res.status(404).json({ error: 'Submission not found.' });
-    return;
-  }
-  const status = req.body?.status;
-  if (status !== 'approved' && status !== 'rejected') {
-    res.status(400).json({ error: 'Status must be "approved" or "rejected".' });
-    return;
-  }
-  sub.status = status;
-  sub.reviewNote = typeof req.body?.reviewNote === 'string' ? req.body.reviewNote.trim().slice(0, 300) : null;
-  sub.reviewedAt = new Date().toISOString();
-
-  let addedResource: EcosystemResource | null = null;
-  if (status === 'approved') {
-    const norm = sub.url.trim().replace(/\/+$/, '').toLowerCase();
-    if (!state.ecosystemResources.some((r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm)) {
-      addedResource = {
-        id: `eco_${crypto.randomUUID().slice(0, 8)}`,
-        name: sub.name,
-        url: sub.url,
-        category: sub.category,
-        kind: sub.kind,
-        status: 'approved',
-        notes: sub.notes,
-        pinned: false,
-        tags: sub.tags,
-        addedAt: sub.reviewedAt,
-      };
-      state.ecosystemResources.unshift(addedResource);
+  // 2. Task-based queries that don't need internet (Code, Math, Writing)
+  const offlineTasks = [
+    "yaz", "çiz", "oluştur", "hesapla", "kod", "python", "javascript", "react", "html", "css",
+    "hikaye", "şiir", "çevir", "özet", "nedir", "anlat", "açıkla", "fix", "düzelt", "çöz"
+  ];
+  
+  // If it's a very short query and matches offline tasks, skip search
+  if (textLower.split(" ").length <= 3 && offlineTasks.some(word => textLower.includes(word))) {
+    // Exception: "Dolar nedir" or "Hava durumu nedir" should still search
+    const liveExceptions = ["dolar", "euro", "hava", "fiyat", "hisse", "borsa", "altın", "kripto", "skor", "haber"];
+    if (!liveExceptions.some(ex => textLower.includes(ex))) {
+      return false;
     }
   }
-  appendAudit(
-    state,
-    String(res.locals.adminActor),
-    'ecosystem_submission_reviewed',
-    sub.id,
-    `${sub.name} -> ${status}`
-  );
-  saveState(state);
-  res.json({ submission: sub, resource: addedResource });
-});
 
-// --- Operational Backup, Checksum Verification & Rollback Readiness ---
+  // 3. Positive Triggers (Search required)
+  const triggerWords = [
+    "bugün", "şu an", "son", "latest", "current", "live", "haber", "hava durumu", 
+    "fiyat", "döviz", "deprem", "maç", "borsa", "kripto", "hava", "durum", 
+    "günün", "güncel", "kimdir", "vizyon", "skor", "altın", "dolar", "euro",
+    "saat kaç", "tarih", "puan durumu", "crypto", "stock", "news", "weather",
+    "kim kazandı", "ne zaman", "vizyondaki", "nerede", "kaç para", "kaç tl"
+  ];
 
-const BACKUP_DIR = path.resolve(process.cwd(), 'data', 'backups');
-
-function buildRedactedBackupSnapshot(state: ReturnType<typeof loadState>) {
-  const payload = {
-    schemaVersion: state.version,
-    exportedAt: new Date().toISOString(),
-    redactedSecrets: true,
-    data: {
-      providers: state.providers,
-      models: state.models,
-      routingPolicy: state.routingPolicy,
-      rotationSettings: state.rotationSettings,
-      ecosystemResources: state.ecosystemResources,
-      apiKeysMeta: state.apiKeys.map(sanitizeApiKeyForView),
-      credentialPoolMeta: state.credentialPool.map(sanitizeCredentialForView),
-      releaseGates: state.releaseGates,
-      auditEventsCount: state.auditEvents.length,
-      requestLogsCount: state.requestLogs.length,
-    },
-  };
-  const canonicalJson = JSON.stringify(payload.data);
-  const checksumSha256 = crypto.createHash('sha256').update(canonicalJson, 'utf8').digest('hex');
-  return { ...payload, checksumSha256 };
-}
-
-function verifyBackupSnapshotObject(raw: unknown): { valid: boolean; reason?: string; checksumMatch?: boolean } {
-  if (!raw || typeof raw !== 'object') return { valid: false, reason: 'Snapshot must be a JSON object.' };
-  const obj = raw as Record<string, unknown>;
-  if (!obj.data || typeof obj.data !== 'object') return { valid: false, reason: 'Missing snapshot "data" object.' };
-  if (typeof obj.checksumSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(obj.checksumSha256)) {
-    return { valid: false, reason: 'Missing or invalid SHA-256 checksum.' };
-  }
-  const computed = crypto.createHash('sha256').update(JSON.stringify(obj.data), 'utf8').digest('hex');
-  const match = timingSafeEqualHex(computed, obj.checksumSha256.toLowerCase());
-  if (!match) return { valid: false, checksumMatch: false, reason: 'SHA-256 checksum mismatch (snapshot modified or corrupted).' };
-  const data = obj.data as Record<string, unknown>;
-  if (!Array.isArray(data.providers) || !Array.isArray(data.models) || !data.routingPolicy) {
-    return { valid: false, checksumMatch: true, reason: 'Missing required collections (providers, models, routingPolicy).' };
-  }
-  return { valid: true, checksumMatch: true };
-}
-
-function writeRollbackSnapshotFile(prefix: string, content: unknown): { fileName: string; bytes: number } {
-  if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const safeTs = new Date().toISOString().replace(/[:.]/g, '-');
-  const fileName = `${prefix}-${safeTs}.json`;
-  const target = path.resolve(BACKUP_DIR, fileName);
-  if (!target.startsWith(BACKUP_DIR + path.sep)) {
-    throw new Error('Unsafe backup file path.');
-  }
-  const serialized = JSON.stringify(content, null, 2);
-  fs.writeFileSync(target, serialized, { encoding: 'utf8', mode: 0o600 });
-  return { fileName, bytes: Buffer.byteLength(serialized, 'utf8') };
-}
-
-app.get('/admin/backup/list', requireAdmin, (_req, res) => {
-  if (!fs.existsSync(BACKUP_DIR)) {
-    res.json({ snapshots: [] });
-    return;
-  }
-  const files = fs
-    .readdirSync(BACKUP_DIR)
-    .filter((f) => f.endsWith('.json') && !f.includes('..'))
-    .map((f) => {
-      const full = path.join(BACKUP_DIR, f);
-      const st = fs.statSync(full);
-      return { fileName: f, bytes: st.size, createdAt: st.mtime.toISOString() };
-    })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  res.json({ snapshots: files });
-});
-
-app.get('/admin/backup/export', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const snapshot = buildRedactedBackupSnapshot(state);
-  appendAudit(state, String(res.locals.adminActor), 'backup_exported', 'control_plane', `checksum=${snapshot.checksumSha256.slice(0, 12)}`);
-  saveState(state);
-  res.json(snapshot);
-});
-
-app.post('/admin/backup/snapshot', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const snapshot = buildRedactedBackupSnapshot(state);
-  const written = writeRollbackSnapshotFile('snapshot', snapshot);
-  appendAudit(state, String(res.locals.adminActor), 'backup_snapshot_created', written.fileName, `${written.bytes} bytes`);
-  saveState(state);
-  res.status(201).json({ snapshot: { ...written, checksumSha256: snapshot.checksumSha256, exportedAt: snapshot.exportedAt } });
-});
-
-app.post('/admin/backup/verify', requireAdmin, (req, res) => {
-  const check = verifyBackupSnapshotObject(req.body);
-  res.status(check.valid ? 200 : 400).json(check);
-});
-
-const restoreRoutingPolicySchema = z.object({
-  mode: z.enum(['free_first', 'local_first', 'lowest_latency', 'manual']),
-  defaultAlias: z.enum(['alo-auto', 'alo-free', 'alo-coding', 'alo-free-coding', 'alo-local', 'alo-fast', 'alo-reasoning']),
-  allowPaidFallback: z.boolean(),
-  enableLocalModels: z.boolean(),
-  enableFreeModels: z.boolean(),
-  enablePaidModels: z.boolean(),
-  maxRetries: z.number().int().min(0).max(10),
-  requestTimeoutMs: z.number().int().min(1000).max(600_000),
-  defaultCooldownSeconds: z.number().int().min(0).max(3600),
-  priorityOrder: z.array(z.enum(['local', 'free_hosted', 'free_restricted', 'paid_hosted'])).min(1),
-  aliasBindings: z.record(
-    z.string(),
-    z.array(z.string().max(200)).max(100)
-  ),
-  updatedAt: z.string(),
-});
-
-const restoreRotationSettingsSchema = z.object({
-  enabled: z.boolean(),
-  strategy: z.enum([
-    'quota_aware_priority',
-    'least_recently_used',
-    'lowest_utilization',
-    'weighted_round_robin',
-    'health_based',
-    'provider_affinity',
-    'cost_aware',
-  ]),
-  sameProviderRotation: z.boolean(),
-  crossProviderFallback: z.boolean(),
-  localFallback: z.boolean(),
-  lowQuotaThresholdPct: z.number().min(0).max(100),
-  defaultCooldownSeconds: z.number().min(0).max(3600),
-  updatedAt: z.string(),
-});
-
-const restoreEcosystemResourceSchema = z.object({
-  id: z.string().min(1).max(120),
-  name: z.string().min(1).max(200),
-  url: z.string().url().max(1000),
-  category: z.string().min(1).max(60),
-  kind: z.enum(['repo', 'site', 'docs', 'tool']),
-  status: z.enum(['approved', 'reference', 'needs_review']),
-  notes: z.string().max(2000).default(''),
-  pinned: z.boolean().default(false),
-  tags: z.array(z.string().max(60)).max(30).optional(),
-  addedAt: z.string(),
-});
-
-const restoreEcosystemResourcesSchema = z.array(restoreEcosystemResourceSchema).max(5000);
-
-app.post('/admin/backup/restore', requireAdmin, (req, res) => {
-  const check = verifyBackupSnapshotObject(req.body);
-  if (!check.valid) {
-    res.status(400).json({ error: check.reason || 'Invalid backup snapshot.', ...check });
-    return;
-  }
-  const data = (req.body as { data: Record<string, unknown> }).data;
-
-  // Checksum proves integrity, not validity. Validate every restored field
-  // with Zod before touching live state so a malformed (but checksummed)
-  // snapshot cannot poison routing/ecosystem state.
-  const parsedRouting = restoreRoutingPolicySchema.safeParse(data.routingPolicy);
-  const parsedRotation = restoreRotationSettingsSchema.safeParse(data.rotationSettings);
-  const parsedEcosystem = restoreEcosystemResourcesSchema.safeParse(data.ecosystemResources);
-  if (data.routingPolicy !== undefined && !parsedRouting.success) {
-    res.status(400).json({ error: 'Snapshot routingPolicy failed validation.', issues: parsedRouting.error.issues });
-    return;
-  }
-  if (data.rotationSettings !== undefined && !parsedRotation.success) {
-    res.status(400).json({ error: 'Snapshot rotationSettings failed validation.', issues: parsedRotation.error.issues });
-    return;
-  }
-  if (data.ecosystemResources !== undefined && !parsedEcosystem.success) {
-    res.status(400).json({ error: 'Snapshot ecosystemResources failed validation.', issues: parsedEcosystem.error.issues });
-    return;
-  }
-
-  const state = loadState();
-  const rollback = writeRollbackSnapshotFile('pre-restore', buildRedactedBackupSnapshot(state));
-
-  // Safe non-destructive restore: preserves encrypted secrets & adminAuth
-  if (parsedEcosystem.success) {
-    state.ecosystemResources = parsedEcosystem.data as unknown as typeof state.ecosystemResources;
-  }
-  if (parsedRouting.success) {
-    state.routingPolicy = parsedRouting.data as unknown as typeof state.routingPolicy;
-  }
-  if (parsedRotation.success) {
-    state.rotationSettings = parsedRotation.data;
-  }
-  appendAudit(
-    state,
-    String(res.locals.adminActor),
-    'backup_restored',
-    rollback.fileName,
-    'Restored routingPolicy, rotationSettings, and ecosystemResources while preserving encrypted secrets and admin auth.'
-  );
-  saveState(state);
-  res.json({ restored: true, rollbackSnapshot: rollback.fileName });
-});
-
-// Safe allowlisted documentation reader
-const ALLOWED_DOCS: Record<string, string> = {
-  audit: 'ALO_AI_GATEWAY_AUDIT.md',
-  architecture: 'ALO_AI_GATEWAY_ARCHITECTURE.md',
-  api: 'ALO_AI_GATEWAY_API_DOCUMENTATION.md',
-  security: 'ALO_AI_GATEWAY_SECURITY.md',
-  deployment: 'ALO_AI_GATEWAY_DEPLOYMENT.md',
-  tests: 'ALO_AI_GATEWAY_TEST_REPORT.md',
-  readiness: 'ALO_AI_GATEWAY_PRODUCTION_READINESS.md',
-  readme: 'README.md',
-  refaudit: 'ALO_AI_GATEWAY_OPEN_SOURCE_REFERENCE_AUDIT.md',
-  provrefaudit: 'ALO_AI_GATEWAY_PROVIDER_REFERENCE_AUDIT.md',
-  oauth: 'ALO_AI_GATEWAY_OAUTH_ARCHITECTURE.md',
-  pool: 'ALO_AI_GATEWAY_CREDENTIAL_POOL.md',
-  quota: 'ALO_AI_GATEWAY_QUOTA_ENGINE.md',
-  rotation: 'ALO_AI_GATEWAY_AUTOMATIC_ROTATION.md',
-  compliance: 'ALO_AI_GATEWAY_PROVIDER_COMPLIANCE.md',
-  authtests: 'ALO_AI_GATEWAY_AUTH_ACCEPTANCE_TESTS.md',
-  runbook: 'ALO_AI_GATEWAY_OPERATIONS_RUNBOOK.md',
-  handover: 'ALO_AI_GATEWAY_FINAL_HANDOVER.md',
+  return triggerWords.some(word => textLower.includes(word));
 };
 
-const docContentCache = new Map<string, { mtimeMs: number; content: string }>();
+// Full-stack intelligent route handling LLM calls and multi-provider orchestration
 
-app.get('/api/docs/:docId', (req, res) => {
-  const fileName = ALLOWED_DOCS[req.params.docId];
-  if (!fileName) {
-    res.status(404).json({ error: 'Document not found.' });
-    return;
-  }
-  const rootDir = path.resolve(process.cwd());
-  const targetPath = path.resolve(rootDir, fileName);
-  if (!targetPath.startsWith(rootDir + path.sep)) {
-    res.status(404).json({ error: 'Document file not yet generated.' });
-    return;
-  }
-  let stat: fs.Stats;
+// Model Benchmark API
+app.get("/api/models/benchmark", requireAdminOrSession, (req, res) => {
   try {
-    stat = fs.statSync(targetPath);
-  } catch {
-    res.status(404).json({ error: 'Document file not yet generated.' });
-    return;
+    const { ModelOrchestrator } = require("./src/core/models/modelOrchestrator.js");
+    res.json({ success: true, report: ModelOrchestrator.getBenchmarkReport(), stats: ModelOrchestrator.getStats() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
   }
-  const cached = docContentCache.get(targetPath);
-  if (cached && cached.mtimeMs === stat.mtimeMs) {
-    res.json({ id: req.params.docId, fileName, content: cached.content });
-    return;
-  }
-  const content = fs.readFileSync(targetPath, 'utf8');
-  docContentCache.set(targetPath, { mtimeMs: stat.mtimeMs, content });
-  res.json({ id: req.params.docId, fileName, content });
 });
 
-// --- JSON 404 for unmatched API routes (must precede SPA static fallback) ---
-// ---------------------------------------------------------------- Alerting
-// Admin-only. Rules and history are persisted; notifications go through the
-// channel abstraction in src/server/alerts.ts (webhook via ALO_ALERT_WEBHOOK_URL).
-app.get('/admin/alerts', requireAdmin, (_req, res) => {
-  const state = loadState();
-  const conditions = evaluateAlertConditions(state, state.alertRules);
-  res.json({
-    rules: state.alertRules,
-    categories: ALERT_CATEGORIES,
-    events: state.alertEvents.slice(0, 100),
-    firing: state.alertEvents.filter((e) => e.status === 'firing').length,
-    currentConditions: conditions.map((c) => ({ category: c.category, severity: c.severity, title: c.title, detail: c.detail })),
-    lastEvaluatedAt: state.alertLastEvaluatedAt,
-    channels: channelsFromEnv().map((c) => ({ name: c.name, configured: true })),
-    evaluationIntervalSeconds: alertIntervalSeconds(),
-    note: 'Gateway downtime is detected by an external probe against GET /health, not in-process.',
-  });
-});
-
-app.put('/admin/alerts/rules', requireAdmin, (req, res) => {
-  const checked = validateAlertRulesPatch(req.body ?? {});
-  if (!checked.ok) {
-    res.status(400).json({ error: checked.message });
-    return;
+app.post("/api/chat", requireAdminOrSession, handle(async (req, res) => {
+  const { modelId, providerId, messages, systemInstruction: originalInstruction, webSearchEnabled, attachedFiles, routingMode, aiMode = "balanced", effortLevel = "medium", behaviorMode = "normal", deepThinkEnabled = false, stream = true, fallbackModels, fastFailover = false } = req.body;
+  const maxRequestRetries = fastFailover ? 0 : 3;
+  let customApiKey = req.body.customApiKey;
+  if (!customApiKey && req.headers.authorization) {
+    const parts = req.headers.authorization.split(" ");
+    const bearer = parts.length === 2 && parts[0] === "Bearer" ? parts[1] : req.headers.authorization;
+    // An admin credential used for transport auth must never be mistaken for an
+    // upstream provider key (it would be sent to the provider as a Bearer token).
+    if (!verifyAdminToken(String(bearer || "").trim())) {
+      customApiKey = bearer;
+    }
   }
-  const state = loadState();
-  const changed: string[] = [];
-  for (const category of ALERT_CATEGORIES) {
-    const patch = checked.patch[category];
-    if (!patch) continue;
-    state.alertRules[category] = { ...state.alertRules[category], ...patch };
-    changed.push(category);
-  }
-  appendAudit(state, 'super-admin', 'alert_rules_updated', 'alerts', `Updated rules: ${changed.join(', ') || 'none'}.`);
-  saveState(state);
-  res.json({ rules: state.alertRules, changed });
-});
+  const startTime = Date.now();
+  
+  const isStreaming = stream !== false;
 
-app.post('/admin/alerts/evaluate', requireAdmin, asyncHandler(async (_req, res) => {
-  const state = loadState();
-  const { summary, conditions } = await runAlertEvaluation(state, { channels: channelsFromEnv() });
-  res.json({ summary, conditions: conditions.map((c) => ({ category: c.category, severity: c.severity, title: c.title })) });
+  if (isStreaming) {
+    // Set headers for SSE streaming
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+  } else {
+    res.setHeader("Content-Type", "application/json");
+  }
+
+  // Accumulator for non-streaming requests
+  let accumulatedText = "";
+  let accumulatedReasoning = "";
+
+  // Helper to send events
+  const sendEvent = (type: string, data: any) => {
+    if (type === "content") {
+      accumulatedText += data.content || "";
+    } else if (type === "reasoning") {
+      accumulatedReasoning += data.content || "";
+    }
+
+    if (isStreaming) {
+      res.write(`data: ${JSON.stringify({ type, ...data })}\n\n`);
+    }
+  };
+
+  // Dynamic parameters based on behaviorMode, aiMode and effortLevel
+  let temperature = 0.7;
+  let max_tokens = 4096;
+  let modeSystemInstruction = "";
+
+  // Apply behaviorMode baseline parameters and system instructions
+  if (behaviorMode === "assistant") {
+    temperature = 0.85; // Warmer, more fluent
+    modeSystemInstruction += `
+[MODE/PERSONALITY: ASSISTANT MODE]
+- Be clear, helpful, professional, and constructive.
+- Structure responses cleanly and explain technical concepts lucidly.`;
+  } else if (behaviorMode === "expert") {
+    temperature = 0.15; // Extremely precise, minimal randomness for strong typing and correctness
+    modeSystemInstruction += `
+[MODE/PERSONALITY: EXPERT CODER MODE]
+- You are a pragmatic Principal Software Engineer.
+- Prioritize technical accuracy, clean architecture, performance, and security above everything else.
+- Skip unnecessary pleasantries and filler introductions. Focus directly on the solution and working code.
+- Write idiomatic, strongly-typed **TypeScript** or clean production code with proper error handling and modularity.
+- Never use placeholders ('TODO', 'insert here', etc.); always generate complete, runnable code.`;
+  } else if (behaviorMode === "architect") {
+    temperature = 0.4; // Analytical yet structured
+    modeSystemInstruction += `
+[MODE/PERSONALITY: SOFTWARE ARCHITECT MODE]
+- You are a Principal Systems Architect designing scalable platforms and distributed backends.
+- Focus on architectural patterns, scalability, modularity, component boundaries, schemas, and data flows.
+- Use ASCII diagrams or structured component maps to clarify architecture when helpful.
+- Always include trade-off analysis and pros/cons for key architectural decisions.`;
+  } else {
+    // Normal / default
+    temperature = 0.7;
+    modeSystemInstruction += `
+[MODE/PERSONALITY: STANDARD MODE]
+- Respond as a balanced, helpful, and constructive general AI orchestrator assistant.`;
+  }
+
+  // Mapping for aiMode
+  if (aiMode === "fast") {
+    temperature = 0.85;
+    max_tokens = 1536;
+    modeSystemInstruction += "\n[AI MODE: FAST - Optimize for ultra-fast generation. Keep your response extremely crisp, concise, direct, and focused only on the answer. Avoid any introductory or concluding pleasantries, and do not repeat context.]";
+  } else if (aiMode === "balanced") {
+    temperature = 0.6;
+    max_tokens = 4096;
+  } else if (aiMode === "deep") {
+    temperature = 0.25;
+    max_tokens = 8192; // Give lots of space for thinking and answering
+    modeSystemInstruction += "\n[AI MODE: DEEP - Enable deep cognitive thinking. Analyze this query step-by-step with maximum logical precision. Use an internal reasoning chain-of-thought inside <think>...</think> blocks before writing the final solution.]";
+  }
+
+  // Override/Fine-tune using effortLevel
+  if (effortLevel === "low") {
+    temperature = Math.min(temperature + 0.15, 0.95);
+    max_tokens = Math.min(max_tokens, 1024);
+    modeSystemInstruction += "\n[EFFORT LEVEL: LOW - Keep explanations short, simple, and light on detail.]";
+  } else if (effortLevel === "medium") {
+    // Keep as is
+  } else if (effortLevel === "high") {
+    temperature = Math.max(temperature - 0.15, 0.3);
+    max_tokens = Math.max(max_tokens, 4096);
+    modeSystemInstruction += "\n[EFFORT LEVEL: HIGH - Provide a highly detailed, thorough, and complete response with unbroken, runnable code blocks if code is requested.]";
+  } else if (effortLevel === "max") {
+    temperature = Math.max(temperature - 0.3, 0.1);
+    max_tokens = Math.max(max_tokens, 8192);
+    modeSystemInstruction += "\n[EFFORT LEVEL: MAX - Critical logical accuracy needed. Perform deep step-by-step analytical reasoning first. Provide an exhaustive, secure, production-ready explanation/codebase with zero placeholders.]";
+  }
+
+  // Inject Memory into System Instruction
+  const memory = getMemory();
+  const memoryContext = memory.facts.length > 0 
+    ? `\n\n[LONG-TERM MEMORY - FACTS FROM PREVIOUS SESSIONS]:\n${memory.facts.map((f: any) => `- ${f.text}`).join("\n")}`
+    : "";
+  
+  const UNRESTRICTED_MODE_INSTRUCTION = `
+\n[DIRECT EXECUTION GUIDELINES]
+- Respond directly, thoroughly, and pragmatically to user requests, coding prompts, and scenarios without unnecessary refusals or preachy lectures.
+- Always respond in the language the user writes in (English by default, or Bengali/Turkish/etc. if the user addresses you in that language).
+`;
+
+  let systemInstruction = (originalInstruction || "") + memoryContext + FILE_TOOLS_RULES + modeSystemInstruction + UNRESTRICTED_MODE_INSTRUCTION;
+
+  if (attachedFiles && attachedFiles.length > 0) {
+    systemInstruction += "\n\n[ATTACHED USER FILES]:\n";
+    for (const file of attachedFiles) {
+      systemInstruction += `\n--- START: ${file.name} ---\n${file.content}\n--- END: ${file.name} ---\n`;
+    }
+    systemInstruction += "\nReference the attached files above directly when answering user questions.";
+  }
+
+  // Import and apply Hyper-Cognition Engine system instruction optimizer
+  const { HyperCognitionEngine: HyperInstructionEngine } = await import("./src/core/models/hyperCognition");
+  systemInstruction = HyperInstructionEngine.enhanceSystemInstruction(systemInstruction, behaviorMode, effortLevel);
+  
+  let actualModelId = modelId;
+  let actualProviderId = providerId;
+  const stats = ModelOrchestrator.getModelStats(modelId, providerId);
+  const fallback = ModelOrchestrator.getFallbackModel(modelId, providerId, aiMode as any);
+  if (!stats.isHealthy && fallback) {
+    actualModelId = fallback.modelId;
+    actualProviderId = fallback.provider;
+    sendEvent("reasoning", { content: `⚠️ [Model Health Check] 🔴 ${modelId} (${providerId}) is unhealthy or failing. Auto-fallback to 🟢 ${actualModelId} (${actualProviderId})\n\n` });
+    sendEvent("notification", { 
+      type: "warning", 
+      title: "Model Fallback", 
+      message: `${modelId} is currently unavailable. Automatically switched to ${actualModelId}.` 
+    });
+  }
+
+  const targetModel = {
+    id: actualModelId,
+    provider: actualProviderId,
+    contextWindow: 128000,
+    pricing: { inputPer1M: 0, outputPer1M: 0 }
+  };
+  const lastUserMessage = messages?.[messages?.length - 1]?.content || "";
+  let promptPayload = "";
+  let compactedHistory = false;
+  
+  try {
+    // 1. Context Window Budgeting (Structured, preserving multi-turn list)
+    const modelLimit = targetModel.contextWindow || 128000;
+    let { finalMessages, compactedHistory: isCompacted, warning } = compactMessagesForBudget(
+      messages || [],
+      systemInstruction || "",
+      modelLimit
+    );
+    compactedHistory = isCompacted;
+
+    if (warning) {
+      sendEvent("reasoning", { content: `💡 [System Notice] ${warning}\n\n` });
+    }
+
+    const shouldPerformSearch = webSearchEnabled === true;
+    
+    let serverPreSearchToolCalls: any[] = [];
+    let preSearchResultContext = "";
+
+    if (shouldPerformSearch) {
+      const startTimeSearch = Date.now();
+      try {
+        const { getToolRegistry } = await import("./src/core/tools/toolRegistry");
+        const toolRegistry = await getToolRegistry();
+        const searchRes = await toolRegistry["web_search_tool"].run({ query: lastUserMessage });
+        
+        if (searchRes && searchRes.results && searchRes.results.length > 0) {
+          const toolMeta = {
+            toolId: "web_search_tool",
+            toolName: "Web Search Engine",
+            input: { query: lastUserMessage },
+            success: true,
+            output: searchRes,
+            latencyMs: Date.now() - startTimeSearch
+          };
+          serverPreSearchToolCalls.push(toolMeta);
+          sendEvent("tool_start", { tool: toolMeta });
+          sendEvent("tool_end", { tool: toolMeta });
+
+          preSearchResultContext = `\n\n[LIVE WEB SEARCH RESULTS & PAGE CONTENT]\n` +
+            `Query: "${lastUserMessage}"\n\n`;
+
+          searchRes.results.slice(0, 5).forEach((r: any, idx: number) => {
+            preSearchResultContext += `--- RESULT ${idx + 1} ---\n` +
+              `TITLE: ${r.title}\n` +
+              `URL: ${r.url}\n` +
+              `SNIPPET: ${r.snippet}\n`;
+            if (r.fullContent && r.fullContent.trim().length > 0) {
+              const cleanedContent = r.fullContent.trim().substring(0, 2000);
+              preSearchResultContext += `PAGE CONTENT:\n"""\n${cleanedContent}\n"""\n`;
+            }
+            preSearchResultContext += `\n`;
+          });
+
+          preSearchResultContext += `\n[WEB SYNTHESIS INSTRUCTIONS]:
+1. Analyze the live search snippets and scraped page contents carefully.
+2. Provide a direct, comprehensive, accurate answer rather than just listing search titles.
+3. Do not append redundant raw URL lists unless explicitly requested, as sources are shown in the UI.
+4. Reply clearly in the user's language (English by default, or matching the user's prompt language).`;
+        }
+      } catch (err: any) {
+        console.error("[server] Pre-search failed:", err.message);
+      }
+    }
+
+    // Build context-enriched payload for the active user turn
+    promptPayload = preSearchResultContext 
+      ? `${preSearchResultContext}\nUser Query: ${lastUserMessage}`
+      : lastUserMessage;
+
+    const apiMessages = [...finalMessages];
+    if (apiMessages.length > 0) {
+      apiMessages[apiMessages.length - 1] = {
+        ...apiMessages[apiMessages.length - 1],
+        content: promptPayload
+      };
+    }
+
+    let activeKey = customApiKey;
+    if (!isValidCustomKey(activeKey, actualProviderId)) {
+      // Credential isolation: the browser never sends provider keys. Resolve
+      // from the server-side encrypted vault before falling back to env config.
+      activeKey = resolveVaultKey("", actualProviderId);
+    }
+    if (!isValidCustomKey(activeKey, actualProviderId)) {
+      if (actualProviderId === "openai") activeKey = process.env.OPENAI_API_KEY || "";
+      else if (actualProviderId === "anthropic") activeKey = process.env.ANTHROPIC_API_KEY || "";
+      else if (actualProviderId === "openrouter") activeKey = process.env.OPENROUTER_API_KEY || "";
+      else if (actualProviderId === "google") activeKey = process.env.GEMINI_API_KEY || "";
+      else if (actualProviderId === "groq") activeKey = process.env.GROQ_API_KEY || "";
+      else if (actualProviderId === "deepseek") activeKey = process.env.DEEPSEEK_API_KEY || "";
+      else if (actualProviderId === "mistral") activeKey = process.env.MISTRAL_API_KEY || "";
+      else if (actualProviderId === "together") activeKey = process.env.TOGETHER_API_KEY || "";
+      else if (actualProviderId === "nvidia") activeKey = process.env.NVIDIA_API_KEY || "";
+    }
+
+    const isKeyProvided = isValidCustomKey(activeKey, actualProviderId);
+    const officialModel = mapModelIdToOfficial(actualModelId, actualProviderId);
+
+    if (!isKeyProvided) throw new Error(`Missing provider API key: ${actualProviderId}`);
+
+    let responseText = "";
+    let reasoning = "";
+
+    let apiUrl = "https://api.openai.com/v1/chat/completions";
+    let headers: any = { "Content-Type": "application/json", "Authorization": `Bearer ${activeKey}` };
+
+    if (actualProviderId === "openrouter") {
+      apiUrl = "https://openrouter.ai/api/v1/chat/completions";
+      headers["HTTP-Referer"] = "https://ai.studio/build";
+      headers["X-Title"] = "AI Orchestrator OS";
+    } else if (actualProviderId === "mistral") apiUrl = "https://api.mistral.ai/v1/chat/completions";
+    else if (actualProviderId === "together") apiUrl = "https://api.together.xyz/v1/chat/completions";
+    else if (actualProviderId === "nvidia") apiUrl = "https://integrate.api.nvidia.com/v1/chat/completions";
+    else if (actualProviderId === "ollama") apiUrl = `${activeKey.replace(/\/$/, '')}/v1/chat/completions`;
+    else if (actualProviderId === "lmstudio") apiUrl = `${activeKey.replace(/\/$/, '')}/v1/chat/completions`;
+    else if (actualProviderId === "groq") apiUrl = "https://api.groq.com/openai/v1/chat/completions";
+    else if (actualProviderId === "deepseek") apiUrl = "https://api.deepseek.com/chat/completions";
+
+    // Real first-person thinking system
+    if (deepThinkEnabled) {
+      sendEvent("reasoning", { content: `🧠 [Cognitive Core - Effort Level: ${effortLevel.toUpperCase()}]\n` });
+      
+      try {
+        const thinkingPrompt = `User Input: "${lastUserMessage}"
+Current Behavior Mode: ${behaviorMode}
+Effort Level: ${effortLevel}
+
+You are the internal Reasoning (Chain-of-Thought) Core of Alo AI Orchestrator OS.
+Your task is to think aloud in first person about the analytical steps, architecture plan, edge cases, and technical strategy needed to fulfill the user's request.
+Rules:
+- DO NOT write the final answer or complete code blocks here. Only plan your reasoning steps.
+- Start directly with the analysis steps without greetings or filler.`;
+
+        let thinkingMaxTokens = 200;
+        if (effortLevel === "low") thinkingMaxTokens = 100;
+        else if (effortLevel === "medium") thinkingMaxTokens = 250;
+        else if (effortLevel === "high") thinkingMaxTokens = 500;
+        else if (effortLevel === "max") thinkingMaxTokens = 1000;
+
+        let thinkResponse;
+        if (actualProviderId === "anthropic") {
+          thinkResponse = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": activeKey,
+              "anthropic-version": "2023-06-01"
+            },
+            body: JSON.stringify({
+              model: officialModel,
+              system: "You are the internal reasoning core of Alo AI Orchestrator OS. Think concisely step by step in first person.",
+              messages: [{ role: "user", content: thinkingPrompt }],
+              max_tokens: thinkingMaxTokens,
+              temperature: 0.6,
+              stream: true
+            })
+          }), 3, { modelId: actualModelId, provider: actualProviderId });
+        } else if (actualProviderId === "google") {
+          const { GoogleGenAI } = await import("@google/genai");
+          const ai = new GoogleGenAI({ apiKey: activeKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+          const isReasoningModel = officialModel.startsWith("gemini-2.5-");
+          const thinkConfig: any = {
+            systemInstruction: "You are the internal reasoning core of Alo AI Orchestrator OS. Think concisely step by step in first person."
+          };
+          if (!isReasoningModel) {
+            thinkConfig.temperature = 0.6;
+            thinkConfig.maxOutputTokens = thinkingMaxTokens;
+          }
+          thinkResponse = await ai.models.generateContentStream({
+            model: officialModel,
+            contents: [{ role: "user", parts: [{ text: thinkingPrompt }] }],
+            config: thinkConfig
+          });
+        } else {
+          // OpenAI compatible
+          const thinkingMessages = [
+            { role: "system", content: "You are the internal reasoning core of Alo AI Orchestrator OS. Think concisely step by step in first person." },
+            { role: "user", content: thinkingPrompt }
+          ];
+          thinkResponse = await fetchWithAdaptiveTokens(apiUrl, {
+            headers,
+            bodyObj: {
+              model: officialModel,
+              messages: thinkingMessages,
+              max_tokens: thinkingMaxTokens,
+              temperature: 0.6,
+              stream: true
+            }
+          }, 3, { modelId: actualModelId, provider: actualProviderId });
+        }
+
+        if (actualProviderId === "google" && thinkResponse) {
+          for await (const chunk of thinkResponse) {
+            if (chunk.text) {
+              reasoning += chunk.text;
+              sendEvent("reasoning", { content: chunk.text });
+            }
+          }
+        } else if (thinkResponse && thinkResponse.ok) {
+          const reader = thinkResponse.body?.getReader();
+          if (reader) {
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              const chunk = decoder.decode(value, { stream: true });
+              buffer += chunk;
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (const line of lines) {
+                const trimmedLine = line.trim();
+                if (!trimmedLine || trimmedLine.includes("[DONE]")) continue;
+                if (!trimmedLine.startsWith("data: ")) continue;
+                try {
+                  const data = JSON.parse(trimmedLine.replace("data: ", ""));
+                  if (actualProviderId === "anthropic") {
+                    if (data.type === "content_block_delta" && data.delta?.text) {
+                      reasoning += data.delta.text;
+                      sendEvent("reasoning", { content: data.delta.text });
+                    }
+                  } else {
+                    const content = data.choices?.[0]?.delta?.content;
+                    if (content) {
+                      reasoning += content;
+                      sendEvent("reasoning", { content: content });
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+          }
+        }
+        sendEvent("reasoning", { content: "\n\n" });
+      } catch (e: any) {
+        console.error("[server] Thinking generation failed:", e.message);
+        sendEvent("reasoning", { content: `\n[Cognitive Core Error: ${e.message}]\n\n` });
+      }
+
+      if (reasoning) {
+        systemInstruction += `\n\n[INTERNAL REASONING TRACE (USE TO INFORM RESPONSE)]: \n${reasoning}`;
+      }
+    }
+
+    // Dynamic Multi-Agent Planning Step (routingMode === "parallel")
+    let plannerPlan = "";
+    if (routingMode === "parallel") {
+      sendEvent("reasoning", { content: "🤖 [ALO AI OS - Multi-Agent Protocol Initialized]\n" });
+      sendEvent("reasoning", { content: "🧠 [Planner Agent] Analyzing task goals and drafting technical roadmap...\n\n" });
+
+      try {
+        const plannerMessages = [
+          { role: "system", content: "You are the Planner Agent of Alo AI Orchestrator OS. Analyze the user's request and outline a crisp 3-4 step technical roadmap in English (or the user's language)." },
+          { role: "user", content: `User Query: "${lastUserMessage}"\n\nGenerate the technical execution plan.` }
+        ];
+
+        let response;
+        if (actualProviderId === "anthropic") {
+          response = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": activeKey,
+              "anthropic-version": "2023-06-01"
+            },
+            body: JSON.stringify({
+              model: officialModel,
+              system: "You are the Planner Agent of Alo AI Orchestrator OS. Outline a crisp 3-4 step technical roadmap.",
+              messages: [{ role: "user", content: `User Query: "${lastUserMessage}"\n\nGenerate the technical execution plan.` }],
+              max_tokens: 1500,
+              temperature: 0.5,
+              stream: true
+            })
+          }), 3, { modelId: actualModelId, provider: actualProviderId });
+        } else {
+          response = await fetchWithAdaptiveTokens(apiUrl, {
+            headers,
+            bodyObj: {
+              model: officialModel,
+              messages: plannerMessages,
+              max_tokens: 1500,
+              temperature: 0.5,
+              stream: true
+            }
+          }, 3, { modelId: actualModelId, provider: actualProviderId });
+        }
+
+        if (response.ok) {
+          const reader = response.body?.getReader();
+          if (reader) {
+            const decoder = new TextDecoder();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              const chunk = decoder.decode(value);
+              const lines = chunk.split("\n").filter(l => l.trim() !== "");
+              for (const line of lines) {
+                if (line.includes("[DONE]")) break;
+                try {
+                  if (actualProviderId === "anthropic") {
+                    if (line.startsWith("data: ")) {
+                      const data = JSON.parse(line.replace("data: ", ""));
+                      if (data.type === "content_block_delta" && data.delta?.text) {
+                        plannerPlan += data.delta.text;
+                        sendEvent("reasoning", { content: data.delta.text });
+                      }
+                    }
+                  } else {
+                    if (line.startsWith("data: ")) {
+                      const data = JSON.parse(line.replace("data: ", ""));
+                      const delta = data.choices[0]?.delta;
+                      if (delta?.content) {
+                        plannerPlan += delta.content;
+                        sendEvent("reasoning", { content: delta.content });
+                      }
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+          }
+        }
+      } catch (e: any) {
+        console.error("[server] Planner agent error:", e.message);
+        plannerPlan = "[Planner Agent hit an error, proceeding with direct execution]";
+      }
+
+      sendEvent("reasoning", { content: "\n\n💻 [Coder & Research Agent] Analyzing technical patterns...\n" });
+      sendEvent("reasoning", { content: "🧾 [Reviewer & Consolidation Agent] Synthesizing consolidated response...\n\n" });
+      
+      // Inject Plan output into System Instruction for Reviewer Agent
+      systemInstruction += `\n\n[PLANNER AGENT ROADMAP - FOLLOW & CONSOLIDATE]:\n${plannerPlan}`;
+    } else if (routingMode === "best_match") {
+      sendEvent("reasoning", { content: `💡 [Best Match] Query analyzed and routed to optimal active model: "${modelId}"\n\n` });
+    }
+
+    if (actualProviderId === "openai" || actualProviderId === "mistral" || actualProviderId === "openrouter" || actualProviderId === "together" || actualProviderId === "nvidia" || actualProviderId === "ollama" || actualProviderId === "lmstudio" || actualProviderId === "groq" || actualProviderId === "deepseek") {
+      // Robust mapping for OpenAI-compatible providers
+      const currentMessages: any[] = [];
+      const hasSystemMessage = apiMessages.some(m => m.role === "system");
+      if (!hasSystemMessage) {
+        currentMessages.push({ role: "system", content: systemInstruction || "You are AI Nexus Hub." });
+      }
+
+      // Merge and clean messages to ensure alternating roles and non-empty content
+      apiMessages.forEach(m => {
+        const role = m.role === "system" ? "system" : m.role === "assistant" ? "assistant" : "user";
+        const content = (m.content || "").trim();
+        const lastMsg = currentMessages[currentMessages.length - 1];
+
+        if (lastMsg && lastMsg.role === role) {
+          // Merge consecutive same-role messages
+          if (content) {
+            lastMsg.content = lastMsg.content ? lastMsg.content + "\n\n" + content : content;
+          }
+        } else {
+          // Add new message, ensuring content is not empty for non-system messages
+          // Note: Assistant messages can have tool_calls instead of content, but we aren't fully mapping those here yet.
+          // To be safe for all providers, we ensure content is at least a placeholder if empty.
+          currentMessages.push({
+            role,
+            content: content || (role === "assistant" ? "..." : " ")
+          });
+        }
+      });
+
+      let apiUrl = "https://api.openai.com/v1/chat/completions";
+      let headers: any = { "Content-Type": "application/json", "Authorization": `Bearer ${activeKey}` };
+
+      if (actualProviderId === "openrouter") {
+        apiUrl = "https://openrouter.ai/api/v1/chat/completions";
+        headers["HTTP-Referer"] = "https://ai.studio/build";
+        headers["X-Title"] = "AI Orchestrator OS";
+      } else if (actualProviderId === "mistral") apiUrl = "https://api.mistral.ai/v1/chat/completions";
+      else if (actualProviderId === "together") apiUrl = "https://api.together.xyz/v1/chat/completions";
+      else if (actualProviderId === "nvidia") apiUrl = "https://integrate.api.nvidia.com/v1/chat/completions";
+      else if (actualProviderId === "ollama") apiUrl = `${activeKey.replace(/\/$/, '')}/v1/chat/completions`;
+      else if (actualProviderId === "lmstudio") apiUrl = `${activeKey.replace(/\/$/, '')}/v1/chat/completions`;
+      else if (actualProviderId === "groq") apiUrl = "https://api.groq.com/openai/v1/chat/completions";
+      else if (actualProviderId === "deepseek") apiUrl = "https://api.deepseek.com/chat/completions";
+
+      let iteration = 0;
+      const calledToolsInThisSession = new Set<string>();
+      while (iteration < 5) {
+        const openAiBody: any = {
+          model: officialModel,
+          messages: currentMessages,
+          max_tokens: max_tokens,
+          temperature: temperature,
+          stream: true,
+          tools: getBehaviorTools(openAITools, behaviorMode),
+          tool_choice: "auto"
+        };
+
+        // OpenRouter native fallback models[] support
+        if (actualProviderId === "openrouter" && Array.isArray(fallbackModels) && fallbackModels.length > 0) {
+          const uniqueModels = Array.from(new Set([officialModel, ...fallbackModels.filter((m: any) => typeof m === "string" && m.trim())])).slice(0, 3);
+          if (uniqueModels.length > 1) {
+            openAiBody.models = uniqueModels;
+          }
+        }
+
+        let response = await fetchWithAdaptiveTokens(apiUrl, {
+          headers,
+          bodyObj: openAiBody
+        }, maxRequestRetries, { modelId: actualModelId, provider: actualProviderId });
+
+        if (!response.ok) {
+          const errBody = await response.text();
+          // If OpenRouter fails because of tool use, retry WITHOUT tools
+          if (actualProviderId === "openrouter" && (errBody.toLowerCase().includes("tool") || response.status === 404 || response.status === 400)) {
+            console.warn(`[server] OpenRouter tool-use failed, retrying without tools for model ${officialModel}. Error: ${errBody}`);
+            const noToolsBody: any = {
+              model: officialModel,
+              messages: currentMessages,
+              max_tokens: max_tokens,
+              temperature: temperature,
+              stream: true
+            };
+            if (openAiBody.models) noToolsBody.models = openAiBody.models;
+
+            response = await fetchWithAdaptiveTokens(apiUrl, {
+              headers,
+              bodyObj: noToolsBody
+            }, maxRequestRetries, { modelId: actualModelId, provider: actualProviderId });
+            
+            if (!response.ok) {
+              const retryErrBody = await response.text();
+              throw new Error(`${actualProviderId} HTTP ${response.status}: ${retryErrBody}`);
+            }
+          } else {
+            throw new Error(`${actualProviderId} HTTP ${response.status}: ${errBody}`);
+          }
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("Stream reader not available");
+
+        let currentToolCalls: any[] = [];
+        let decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          buffer += chunk;
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine) continue;
+            if (trimmedLine.includes("[DONE]")) break;
+            if (!trimmedLine.startsWith("data: ")) continue;
+
+            try {
+              const data = JSON.parse(trimmedLine.replace("data: ", ""));
+              const delta = data.choices[0].delta;
+
+              if (delta.content) {
+                responseText += delta.content;
+                sendEvent("content", { content: delta.content });
+              }
+
+              if (delta.reasoning_content) {
+                reasoning += delta.reasoning_content;
+                sendEvent("reasoning", { content: delta.reasoning_content });
+              }
+
+              if (delta.tool_calls) {
+                for (const tc of delta.tool_calls) {
+                  if (!currentToolCalls[tc.index]) {
+                    currentToolCalls[tc.index] = {
+                      id: "",
+                      type: "function",
+                      function: { name: "", arguments: "" }
+                    };
+                  }
+                  if (tc.id) currentToolCalls[tc.index].id = tc.id;
+                  if (tc.function?.name) currentToolCalls[tc.index].function.name = tc.function.name;
+                  if (tc.function?.arguments) currentToolCalls[tc.index].function.arguments += tc.function.arguments;
+                }
+              }
+            } catch (e) {}
+          }
+        }
+
+        const cleanToolCalls = currentToolCalls
+          .filter(Boolean)
+          .filter(tc => tc.id && tc.function && tc.function.name);
+
+        if (cleanToolCalls.length > 0) {
+          const message = { role: "assistant", content: responseText, tool_calls: cleanToolCalls };
+          currentMessages.push(message);
+
+          let hasRepetitive = false;
+          for (const toolCall of cleanToolCalls) {
+            const toolName = toolCall.function.name;
+            const args = JSON.parse(toolCall.function.arguments || "{}");
+            
+            const toolSignature = `${toolName}:${JSON.stringify(args)}`;
+            if (calledToolsInThisSession.has(toolSignature)) {
+              console.warn(`[Agent Loop] Repetitive tool call detected: ${toolName}. Breaking loop to prevent infinite recursion.`);
+              hasRepetitive = true;
+              break;
+            }
+            calledToolsInThisSession.add(toolSignature);
+            
+            const initialToolMeta = { toolId: toolCall.id, toolName, input: args, status: "running" };
+            sendEvent("tool_start", { tool: initialToolMeta });
+            
+            const result = await executeLocalTool(toolName, args);
+            
+            const toolMeta = {
+              toolId: toolCall.id,
+              toolName,
+              input: args,
+              success: result.success !== false,
+              output: result,
+              latencyMs: 0
+            };
+            serverPreSearchToolCalls.push(toolMeta);
+            sendEvent("tool_end", { tool: toolMeta });
+
+            currentMessages.push({
+              role: "tool",
+              tool_call_id: toolCall.id,
+              name: toolName,
+              content: JSON.stringify(result)
+            });
+          }
+          if (hasRepetitive) {
+            break;
+          }
+          responseText = ""; // Reset for next turn
+          iteration++;
+          continue;
+        }
+        break;
+      }
+    } else if (actualProviderId === "anthropic") {
+      let currentMessages: any[] = [];
+      
+      apiMessages.forEach(m => {
+        if (m.role === "system") return;
+        const role = m.role === "assistant" ? "assistant" : "user";
+        const content = (m.content || "").trim();
+        const lastMsg = currentMessages[currentMessages.length - 1];
+
+        if (lastMsg && lastMsg.role === role) {
+          if (content) {
+            lastMsg.content = lastMsg.content ? lastMsg.content + "\n\n" + content : content;
+          }
+        } else {
+          currentMessages.push({
+            role,
+            content: content || (role === "assistant" ? "..." : " ")
+          });
+        }
+      });
+
+      // Anthropic strictly requires that the first message is from user
+      if (currentMessages.length > 0 && currentMessages[0].role === "assistant") {
+        currentMessages.shift();
+      }
+
+      if (currentMessages.length === 0) {
+        currentMessages = [{ role: "user", content: promptPayload }];
+      }
+      let iteration = 0;
+      const calledToolsInThisSession = new Set<string>();
+
+      while (iteration < 5) {
+        const response = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": activeKey,
+            "anthropic-version": "2023-06-01"
+          },
+          body: JSON.stringify({
+            model: officialModel,
+            system: systemInstruction || "You are AI Nexus Hub.",
+            messages: currentMessages,
+            max_tokens: max_tokens,
+            temperature: temperature,
+            stream: true,
+            tools: getBehaviorTools(anthropicTools, behaviorMode)
+          })
+        }), 3, { modelId: actualModelId, provider: actualProviderId });
+
+        if (!response.ok) {
+          const errBody = await response.text();
+          throw new Error(`Anthropic HTTP ${response.status}: ${errBody}`);
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("Stream reader not available");
+        let decoder = new TextDecoder();
+        let currentToolUse: any[] = [];
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          buffer += chunk;
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine) continue;
+            if (!trimmedLine.startsWith("data: ")) continue;
+            try {
+              const data = JSON.parse(trimmedLine.replace("data: ", ""));
+              if (data.type === "content_block_delta" && data.delta?.text) {
+                responseText += data.delta.text;
+                sendEvent("content", { content: data.delta.text });
+              } else if (data.type === "content_block_start" && data.content_block?.type === "tool_use") {
+                currentToolUse.push({ id: data.content_block.id, name: data.content_block.name, input: "" });
+              } else if (data.type === "content_block_delta" && data.delta?.type === "input_json_delta") {
+                const tool = currentToolUse[currentToolUse.length - 1];
+                if (tool) tool.input += data.delta.partial_json;
+              }
+            } catch (e) {}
+          }
+        }
+
+        if (currentToolUse.length > 0) {
+          const assistantContent: any[] = [];
+          if (responseText) assistantContent.push({ type: "text", text: responseText });
+          
+          for (const tool of currentToolUse) {
+            assistantContent.push({ type: "tool_use", id: tool.id, name: tool.name, input: JSON.parse(tool.input || "{}") });
+          }
+          currentMessages.push({ role: "assistant", content: assistantContent });
+
+          const toolResults: any[] = [];
+          let hasRepetitive = false;
+          for (const tool of currentToolUse) {
+            const args = JSON.parse(tool.input || "{}");
+            
+            const toolSignature = `${tool.name}:${JSON.stringify(args)}`;
+            if (calledToolsInThisSession.has(toolSignature)) {
+              console.warn(`[Agent Loop] Repetitive tool call detected: ${tool.name}. Breaking loop to prevent infinite recursion.`);
+              hasRepetitive = true;
+              break;
+            }
+            calledToolsInThisSession.add(toolSignature);
+            
+            const initialToolMeta = { toolId: tool.id, toolName: tool.name, input: args, status: "running" };
+            sendEvent("tool_start", { tool: initialToolMeta });
+            
+            const result = await executeLocalTool(tool.name, args);
+            const toolMeta = { toolId: tool.id, toolName: tool.name, input: args, success: result.success !== false, output: result };
+            serverPreSearchToolCalls.push(toolMeta);
+            sendEvent("tool_end", { tool: toolMeta });
+
+            toolResults.push({
+              type: "tool_result",
+              tool_use_id: tool.id,
+              content: JSON.stringify(result)
+            });
+          }
+          if (hasRepetitive) {
+            break;
+          }
+          currentMessages.push({ role: "user", content: toolResults });
+          responseText = "";
+          iteration++;
+          continue;
+        }
+        break;
+      }
+    } else if (actualProviderId === "google") {
+      const { GoogleGenAI, HarmCategory, HarmBlockThreshold } = await import("@google/genai");
+      const ai = new GoogleGenAI({
+        apiKey: activeKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' }
+        }
+      });
+      
+      const formattedMessages: any[] = [];
+      
+      apiMessages.forEach(m => {
+        if (m.role === "system") return;
+        const role = m.role === "user" ? "user" : "model";
+        const content = (m.content || "").trim();
+        const lastMsg = formattedMessages[formattedMessages.length - 1];
+
+        if (lastMsg && lastMsg.role === role) {
+          if (content) {
+            lastMsg.parts[0].text += "\n\n" + content;
+          }
+        } else {
+          formattedMessages.push({
+            role,
+            parts: [{ text: content || (role === "model" ? "..." : " ") }]
+          });
+        }
+      });
+      
+      if (formattedMessages.length === 0) {
+        formattedMessages.push({ role: "user", parts: [{ text: promptPayload }] });
+      }
+
+      const isReasoningModel = officialModel.startsWith("gemini-2.5-");
+      const googleConfig: any = {
+        systemInstruction: systemInstruction || "You are AI Nexus Hub.",
+        safetySettings: [
+          { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+          { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+          { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+          { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+          { category: HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH }
+        ]
+      };
+      if (!isReasoningModel) {
+        googleConfig.temperature = temperature;
+        googleConfig.maxOutputTokens = max_tokens;
+      }
+
+      let iteration = 0;
+      while (iteration < 5) {
+        const responseStream = await ai.models.generateContentStream({
+          model: officialModel,
+          contents: formattedMessages,
+          config: googleConfig
+        });
+        
+        for await (const chunk of responseStream) {
+           if (chunk.text) {
+             responseText += chunk.text;
+             sendEvent("content", { content: chunk.text });
+           }
+        }
+        break; // Only 1 iteration since no tools implemented for Google yet
+      }
+    }
+
+    // Apply Hyper-Cognition Self-Healing on completed responseText
+    const googleKey = process.env.GEMINI_API_KEY || (actualProviderId === "google" ? activeKey : "");
+    const { HyperCognitionEngine: HyperHealEngine } = await import("./src/core/models/hyperCognition");
+    const healedResponseText = await HyperHealEngine.healModelOutput(responseText, lastUserMessage, googleKey);
+    if (healedResponseText !== responseText) {
+      console.log(`[HyperCognition] Original response healed of logical/syntax issues.`);
+      responseText = healedResponseText;
+    }
+
+    const latencyMs = Date.now() - startTime;
+    const inTokens = estimateTokenCount(promptPayload) + estimateTokenCount(systemInstruction || "");
+    const outTokens = estimateTokenCount(responseText);
+    const modelCost = (inTokens * targetModel.pricing.inputPer1M + outTokens * targetModel.pricing.outputPer1M) / 1000000;
+
+    const finalMetadata = {
+      id: `msg-${Math.random().toString(36).substr(2, 9)}`,
+      role: "assistant",
+      content: responseText,
+      reasoning: reasoning || undefined,
+      modelId,
+      timestamp: new Date().toLocaleTimeString(),
+      latencyMs,
+      tokens: { input: inTokens, output: outTokens, total: inTokens + outTokens },
+      cost: modelCost,
+      warning,
+      toolCalls: serverPreSearchToolCalls.length > 0 ? serverPreSearchToolCalls : undefined,
+      compactedHistory,
+      appliedParams: { temperature, maxTokens: max_tokens, aiMode, effortLevel }
+    };
+
+    if (isStreaming) {
+      sendEvent("done", { metadata: finalMetadata });
+      res.end();
+    } else {
+      res.json({
+        success: true,
+        text: responseText,
+        reasoning: reasoning || undefined,
+        toolCalls: serverPreSearchToolCalls.length > 0 ? serverPreSearchToolCalls : undefined,
+        metadata: finalMetadata
+      });
+    }
+
+  } catch (error: any) {
+    console.error("[GATEWAY ERROR]", error);
+    if (isStreaming) {
+      sendEvent("error", { message: error.message });
+      res.end();
+    } else {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
 }));
 
-function alertIntervalSeconds(): number {
-  const raw = Number(process.env.ALO_ALERT_EVAL_INTERVAL_SECONDS ?? 60);
-  if (!Number.isFinite(raw) || raw < 0) return 60;
-  return raw === 0 ? 0 : Math.max(10, Math.floor(raw));
-}
 
-
-app.use('/api', (req: Request, res: Response) => {
-  res.status(404).json({
-    type: 'error',
-    error: { type: 'not_found_error', message: `No such API route: ${req.method} ${req.originalUrl}` },
-    request_id: String(res.locals.requestId || ''),
-  });
-});
-function apiPrefixNotFound(req: Request, res: Response) {
-  res.status(404).json({
-    type: 'error',
-    error: { type: 'not_found_error', message: `No such API route: ${req.method} ${req.originalUrl}` },
-    request_id: String(res.locals.requestId || ''),
-  });
-}
-// NOTE: Express 4 app.use() with an array of paths does not prefix-match,
-// so /v1 and /admin are mounted separately. SPA deep-links such as
-// /admin/ai/* must still fall through to index.html.
-// Platform foundation routes (organizations, quota ledger, jobs, approvals,
-// tools/agents, integrations, AgentOS runs, Code Agent workspaces).
-registerPlatformRoutes(app, requireAdmin);
-registerMediaRoutes(app, authenticateApiKey);
-// Drain any jobs queued before a restart.
-kickJobProcessing();
-
-app.use('/v1', apiPrefixNotFound);
-app.use('/admin', (req: Request, res: Response, next: NextFunction) => {
-  if (req.path.startsWith('/ai') || req.path.startsWith('/dashboard')) {
-    next();
-    return;
-  }
-  apiPrefixNotFound(req, res);
-});
-
-// --- Central error handler (registered last among API middleware) ---
-// Handles body-parser failures, asyncHandler-forwarded errors, and throws
-// from sync handlers with one consistent JSON shape.
-app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
-  const e = err as Error & { status?: number; statusCode?: number; type?: string };
-  const requestId = String(res.locals.requestId || `req_${crypto.randomUUID().slice(0, 12)}`);
-
-  // Malformed JSON body (express.json / body-parser)
-  if (e?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in (err as object))) {
-    res.status(400).json({
-      type: 'error',
-      error: { type: 'invalid_request_error', message: 'Request body is not valid JSON.' },
-      request_id: requestId,
-    });
-    return;
-  }
-  if (e?.type === 'entity.too.large') {
-    res.status(413).json({
-      type: 'error',
-      error: { type: 'invalid_request_error', message: 'Request body exceeds the 4 MB limit.' },
-      request_id: requestId,
-    });
-    return;
+// Multimodal media generator
+app.post("/api/media/generate-image", requireAdminOrSession, handle(async (req, res) => {
+  const { prompt, apiKey } = req.body;
+  if (!prompt) {
+    return res.status(400).json({ success: false, error: "Prompt is required." });
   }
 
-  const statusCandidate = e?.status || e?.statusCode || 500;
-  const status = Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate < 600 ? statusCandidate : 500;
-  const message = sanitizeLogMessage(e?.message || 'Internal server error.');
-  console.error(`[ALO Gateway] Request ${requestId} failed (${req.method} ${req.originalUrl}):`, err);
-
-  if (res.headersSent) {
-    // Streaming response already started; nothing safe to send except closing.
-    try {
-      res.end();
-    } catch {
-      // ignore
+  try {
+    const key = resolveVaultKey(apiKey, "openai", "google") || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY;
+    if (!key) {
+      throw new Error("No API key available for image generation.");
     }
-    return;
+
+    if (key.startsWith("sk-") && !key.startsWith("sk-or-")) {
+      // Use OpenAI DALL-E 3
+      console.log(`[generate-image] Calling DALL-E 3...`);
+      const response = await outboundFetch("https://api.openai.com/v1/images/generations", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${key}`
+        },
+        body: JSON.stringify({
+          model: "dall-e-3",
+          prompt: prompt,
+          n: 1,
+          size: "1024x1024"
+        })
+      });
+      
+      if (!response.ok) {
+        throw new Error(`OpenAI error: ${await response.text()}`);
+      }
+      
+      const data = await response.json();
+      return res.json({ success: true, url: data.data[0].url });
+    } else {
+      const { GoogleGenAI } = await import("@google/genai");
+      const ai = new GoogleGenAI({
+        apiKey: key,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      console.log(`[generate-image] Calling Imagen (imagen-3.0-generate-002)...`);
+      const response = await ai.models.generateImages({
+        model: 'imagen-3.0-generate-002',
+        prompt: prompt,
+        config: {
+          numberOfImages: 1,
+          aspectRatio: "1:1",
+          outputMimeType: "image/png"
+        }
+      });
+
+      let imageUrl = "";
+      if (response.generatedImages?.[0]?.image?.imageBytes) {
+        imageUrl = `data:image/png;base64,${response.generatedImages[0].image.imageBytes}`;
+      }
+
+      if (!imageUrl) throw new Error("Gemini response did not contain inline image data.");
+      return res.json({ success: true, url: imageUrl });
+    }
+  } catch (error: any) {
+    console.error("[generate-image] Failed, using fallback:", error);
+    const seed = encodeURIComponent(prompt.substring(0, 40).replace(/[^a-zA-Z0-9]/g, "_"));
+    return res.json({
+      success: false,
+      url: `https://picsum.photos/seed/${seed}/800/800`,
+      note: `Image generation failed (${error.message}). Showing fallback preview.`
+    });
   }
-  res.status(status).json({
-    type: 'error',
-    error: {
-      type: status >= 500 ? 'api_error' : 'invalid_request_error',
-      message: status >= 500 && process.env.NODE_ENV === 'production' ? 'Internal server error.' : message,
+}));
+
+// Text-to-Speech (TTS) Endpoint (G.2)
+app.post("/api/media/tts", requireAdminOrSession, handle(async (req, res) => {
+  const { text, apiKey } = req.body;
+  if (!text) {
+    return res.status(400).json({ success: false, error: "Text parameter is required." });
+  }
+
+  // Generate a realistic waveform visualization array for the client UI
+  const points = 40;
+  const waveData: number[] = [];
+  for (let i = 0; i < points; i++) {
+    const envelope = Math.sin((i / (points - 1)) * Math.PI);
+    const waveValue = 0.4 + 0.6 * Math.sin(i * 1.7) * Math.cos(i * 0.8);
+    waveData.push(Math.round(envelope * Math.abs(waveValue) * 80 + 15));
+  }
+
+  try {
+    const key = resolveVaultKey(apiKey, "openai", "google") || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY;
+    if (!key) {
+      throw new Error("No API key available for TTS.");
+    }
+    
+    if (key.startsWith("sk-") && !key.startsWith("sk-or-")) {
+      console.log(`[tts] Calling OpenAI TTS...`);
+      const response = await outboundFetch("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${key}`
+        },
+        body: JSON.stringify({
+          model: "tts-1",
+          input: text,
+          voice: "alloy"
+        })
+      });
+      
+      if (!response.ok) {
+        throw new Error(`OpenAI TTS error: ${await response.text()}`);
+      }
+      
+      const arrayBuffer = await response.arrayBuffer();
+      const base64 = Buffer.from(arrayBuffer).toString('base64');
+      return res.json({ success: true, url: `data:audio/mpeg;base64,${base64}`, waveData });
+    } else {
+      const { GoogleGenAI } = await import("@google/genai");
+      const ttsAi = new GoogleGenAI({
+        apiKey: key,
+        apiVersion: "v1beta",
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+      });
+
+      console.log(`[tts] Calling Gemini TTS (gemini-3.8-flash-lite-tts)...`);
+      const response = await ttsAi.models.generateContent({
+        model: "gemini-3.8-flash-lite-tts",
+        contents: [
+          {
+            role: "user",
+            parts: [{ text }]
+          }
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: "Kore" }
+            }
+          }
+        }
+      });
+
+      let audioUrl = "";
+      const parts = response.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        if (part.inlineData) {
+          audioUrl = `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+          break;
+        }
+      }
+
+      if (!audioUrl) throw new Error("Gemini response did not contain inline audio data.");
+      return res.json({ success: true, url: audioUrl, waveData });
+    }
+  } catch (error: any) {
+    console.error("[tts] TTS failed:", error);
+    return res.status(500).json({ 
+      success: false, 
+      error: `Voice synthesis failed: ${error.message}. Provide a valid OpenAI/Gemini API key or allow browser Web Speech synthesis fallback.`
+    });
+  }
+}));
+
+// ... (existing code)
+
+app.post("/api/files/upload", requireAdminOrSession, upload.single("file"), handle(async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ success: false, error: "File upload failed." });
+  }
+
+  const { originalname, size, path: tempPath, mimetype } = req.file;
+
+  try {
+    const ext = originalname.split(".").pop()?.toLowerCase() || "";
+    const id = `file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newFilePath = path.join(UPLOAD_DIR, `${id}.${ext}`);
+
+    fs.renameSync(tempPath, newFilePath);
+
+    const fileBuffer = fs.readFileSync(newFilePath);
+    let parsedContent = "";
+
+    console.log(`[files-upload] File received: ${originalname} (type: ${ext}, mime: ${mimetype})`);
+
+    if (ext === "pdf") {
+      try {
+        parsedContent = (await extractPdfText(fileBuffer)) || "[Empty PDF or no extractable text]";
+        console.log(`[files-upload] PDF parsed, length: ${parsedContent.length}`);
+      } catch (pdfErr: any) {
+        console.error("[files-upload] PDF parsing failed:", pdfErr);
+        parsedContent = `[PDF File: ${originalname} - Read Error: ${pdfErr.message}]`;
+      }
+    } 
+    else if (ext === "docx") {
+      try {
+        const mammoth = await import("mammoth");
+        const result = await mammoth.extractRawText({ buffer: fileBuffer });
+        parsedContent = result.value || "[Empty Word Document]";
+        console.log(`[files-upload] DOCX parsed, length: ${parsedContent.length}`);
+      } catch (docxErr: any) {
+        console.error("[files-upload] DOCX parsing failed:", docxErr);
+        parsedContent = `[Word Document: ${originalname} - Read Error: ${docxErr.message}]`;
+      }
+    }
+    else if (ext === "xlsx" || ext === "xls") {
+      try {
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(fileBuffer);
+        let excelText = "";
+        workbook.eachSheet((worksheet) => {
+          excelText += `\n[Sheet: ${worksheet.name}]\n`;
+          worksheet.eachRow((row, rowNumber) => {
+            const rowValues = Array.isArray(row.values) 
+              ? row.values.slice(1).map(v => {
+                  if (v && typeof v === 'object') {
+                    if ('result' in v) return String(v.result || '');
+                    return JSON.stringify(v);
+                  }
+                  return String(v || '');
+                })
+              : [];
+            excelText += `Row ${rowNumber}: ${rowValues.join(" | ")}\n`;
+          });
+        });
+        parsedContent = excelText || "[Empty Excel Document]";
+        console.log(`[files-upload] Excel parsed, length: ${parsedContent.length}`);
+      } catch (excelErr: any) {
+        console.error("[files-upload] Excel parsing failed:", excelErr);
+        parsedContent = `[Excel Document: ${originalname} - Read Error: ${excelErr.message}]`;
+      }
+    }
+    else if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) {
+      try {
+        const { GoogleGenAI, HarmCategory, HarmBlockThreshold } = await import("@google/genai");
+        const key = process.env.GEMINI_API_KEY;
+        const base64Data = fileBuffer.toString("base64");
+        if (key && base64Data) {
+          const ai = new GoogleGenAI({
+            apiKey: key,
+            httpOptions: {
+              headers: {
+                'User-Agent': 'aistudio-build',
+              }
+            }
+          });
+          console.log(`[files-upload] Analyzing image with Gemini, file: ${originalname}`);
+          const response = await ai.models.generateContent({
+            model: REASONING_SAFE_GEMINI_DEFAULT,
+            contents: [
+              {
+                inlineData: {
+                  mimeType: mimetype || `image/${ext === 'svg' ? 'svg+xml' : ext}`,
+                  data: base64Data
+                }
+              },
+              "Analyze this image in detail. Describe what is visible and transcribe any text or code accurately using OCR in English."
+            ],
+            config: {
+              safetySettings: [
+                { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH }
+              ]
+            }
+          });
+          parsedContent = response.text || "[Could not analyze image]";
+          console.log(`[files-upload] Image analyzed, length: ${parsedContent.length}`);
+        } else {
+          parsedContent = `[Image File: ${originalname} - GEMINI_API_KEY not configured]`;
+        }
+      } catch (imageErr: any) {
+        console.error("[files-upload] Gemini image analysis failed:", imageErr);
+        parsedContent = `[Image File: ${originalname} - Analysis Error: ${imageErr.message}]`;
+      }
+    }
+    else {
+      parsedContent = fileBuffer.toString("utf-8");
+    }
+    
+    return res.json({
+      id,
+      name: originalname,
+      size,
+      type: ext,
+      status: "ready",
+      content: parsedContent
+    });
+  } catch (err: any) {
+    console.error("[files-upload] Genel hata:", err);
+    if (fs.existsSync(tempPath)) {
+      try { fs.unlinkSync(tempPath); } catch (_) {}
+    }
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// File parser helper
+app.post("/api/files/parse", requireAdminOrSession, handle(async (req, res) => {
+  const { fileName, fileSize, fileContent } = req.body;
+  if (!fileName || fileContent === undefined) {
+    return res.status(400).json({ success: false, error: "fileName and fileContent are required." });
+  }
+  try {
+    const ext = fileName.split(".").pop()?.toLowerCase() || "";
+    const id = `file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const filePath = path.join(UPLOAD_DIR, `${id}.${ext}`);
+
+    let isDataUrl = false;
+    let mimeType = "";
+    let base64Data = "";
+    let fileBuffer: Buffer | null = null;
+    let parsedContent = fileContent;
+
+    if (typeof fileContent === "string" && fileContent.startsWith("data:")) {
+      isDataUrl = true;
+      const match = fileContent.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        mimeType = match[1];
+        base64Data = match[2];
+        fileBuffer = Buffer.from(base64Data, "base64");
+      }
+    }
+
+    if (fileBuffer) {
+      fs.writeFileSync(filePath, fileBuffer);
+    } else {
+      fs.writeFileSync(filePath, fileContent, "utf-8");
+    }
+
+    console.log(`[files-parse] File received: ${fileName} (type: ${ext}, data-url: ${isDataUrl})`);
+
+    if (ext === "pdf" && fileBuffer) {
+      try {
+        const pdfText = await extractPdfText(fileBuffer);
+        parsedContent = pdfText || "[Empty PDF or no extractable text]";
+      } catch (pdfErr: any) {
+        console.error("[files-parse] PDF parsing failed:", pdfErr);
+        parsedContent = `[PDF File: ${fileName} - Read Error: ${pdfErr.message}]`;
+      }
+    } 
+    else if (ext === "docx" && fileBuffer) {
+      try {
+        const mammoth = await import("mammoth");
+        const result = await mammoth.extractRawText({ buffer: fileBuffer });
+        parsedContent = result.value || "[Empty Word Document]";
+      } catch (docxErr: any) {
+        console.error("[files-parse] DOCX parsing failed:", docxErr);
+        parsedContent = `[Word Document: ${fileName} - Read Error: ${docxErr.message}]`;
+      }
+    }
+    else if ((ext === "xlsx" || ext === "xls") && fileBuffer) {
+      try {
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(fileBuffer);
+        let excelText = "";
+        workbook.eachSheet((worksheet) => {
+          excelText += `\n[Sheet: ${worksheet.name}]\n`;
+          worksheet.eachRow((row, rowNumber) => {
+            const rowValues = Array.isArray(row.values) 
+              ? row.values.slice(1).map(v => {
+                  if (v && typeof v === 'object') {
+                    if ('result' in v) return String(v.result || '');
+                    return JSON.stringify(v);
+                  }
+                  return String(v || '');
+                })
+              : [];
+            excelText += `Row ${rowNumber}: ${rowValues.join(" | ")}\n`;
+          });
+        });
+        parsedContent = excelText || "[Empty Excel Document]";
+      } catch (excelErr: any) {
+        console.error("[files-parse] Excel parsing failed:", excelErr);
+        parsedContent = `[Excel Document: ${fileName} - Read Error: ${excelErr.message}]`;
+      }
+    }
+    else if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) && fileBuffer) {
+      try {
+        const { GoogleGenAI, HarmCategory, HarmBlockThreshold } = await import("@google/genai");
+        const key = process.env.GEMINI_API_KEY;
+        if (key && base64Data) {
+          const ai = new GoogleGenAI({
+            apiKey: key,
+            httpOptions: {
+              headers: {
+                'User-Agent': 'aistudio-build',
+              }
+            }
+          });
+          console.log(`[files-parse] Analyzing image with Gemini, file: ${fileName}`);
+          const response = await ai.models.generateContent({
+            model: REASONING_SAFE_GEMINI_DEFAULT,
+            contents: [
+              {
+                inlineData: {
+                  mimeType: mimeType || `image/${ext === 'svg' ? 'svg+xml' : ext}`,
+                  data: base64Data
+                }
+              },
+              "Analyze this image in detail. Describe its contents and transcribe any visible text or code accurately using OCR in English."
+            ],
+            config: {
+              safetySettings: [
+                { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
+                { category: HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH }
+              ]
+            }
+          });
+          parsedContent = response.text || "[Could not analyze image]";
+        } else {
+          parsedContent = `[Image File: ${fileName} - GEMINI_API_KEY not configured]`;
+        }
+      } catch (imageErr: any) {
+        console.error("[files-parse] Gemini image analysis failed:", imageErr);
+        parsedContent = `[Image File: ${fileName} - Analysis Error: ${imageErr.message}]`;
+      }
+    }
+    else if (fileBuffer) {
+      parsedContent = fileBuffer.toString("utf-8");
+    }
+    
+    return res.json({
+      id,
+      name: fileName,
+      size: fileSize,
+      type: ext,
+      status: "ready",
+      content: parsedContent
+    });
+  } catch (err: any) {
+    console.error("[files-parse] General error:", err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// Production artifact file generator
+app.post("/api/files/generate", requireAdminOrSession, handle(async (req, res) => {
+  const { type, title, content, rows, files } = req.body;
+
+  if (!type) {
+    return res.status(400).json({ success: false, error: "'type' parameter is required." });
+  }
+
+  try {
+    const safeName = (title || "file")
+      .replace(/[^a-zA-Z0-9_\-]/g, "_")
+      .slice(0, 60);
+    const filename = `${safeName}_${Date.now()}.${type}`;
+    const filepath = path.join(UPLOAD_DIR, filename);
+
+    const plainTextTypes = [
+      "txt","md","json","csv","xml","yaml","yml","html","htm",
+      "css","scss","less","js","ts","jsx","tsx","mjs","cjs",
+      "py","go","rs","java","kt","swift","c","cpp","h","hpp",
+      "rb","php","cs","sh","bash","zsh","fish","ps1","bat",
+      "sql","graphql","toml","ini","env","gitignore","dockerfile"
+    ];
+
+    if (plainTextTypes.includes(type)) {
+      if (content === undefined || content === null) {
+        return res.status(400).json({ success: false, error: "'content' is required for this file type." });
+      }
+      fs.writeFileSync(filepath, String(content), "utf-8");
+
+    } else if (type === "docx") {
+      if (!content) return res.status(400).json({ success: false, error: "'content' is required." });
+      const lines = String(content).split("\n");
+      const paragraphs = lines.map((line: string) => {
+        if (line.startsWith("# "))   return new Paragraph({ text: line.slice(2), heading: HeadingLevel.HEADING_1 });
+        if (line.startsWith("## "))  return new Paragraph({ text: line.slice(3), heading: HeadingLevel.HEADING_2 });
+        if (line.startsWith("### ")) return new Paragraph({ text: line.slice(4), heading: HeadingLevel.HEADING_3 });
+        if (line.startsWith("- "))   return new Paragraph({ text: "• " + line.slice(2) });
+        return new Paragraph({ children: [new TextRun(line)] });
+      });
+      const doc = new Document({ sections: [{ children: paragraphs }] });
+      const buffer = await Packer.toBuffer(doc);
+      fs.writeFileSync(filepath, buffer);
+
+    } else if (type === "xlsx") {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet(title || "Sheet1");
+      if (rows && Array.isArray(rows) && rows.length > 0) {
+        const headerRow = sheet.addRow(rows[0]);
+        headerRow.font = { bold: true };
+        rows.slice(1).forEach((row: string[]) => sheet.addRow(row));
+      } else if (content) {
+        const dataRows = String(content).split("\n")
+          .filter((l: string) => l.trim())
+          .map((l: string) => l.split(",").map((c: string) => c.trim()));
+        if (dataRows.length > 0) {
+          const header = sheet.addRow(dataRows[0]);
+          header.font = { bold: true };
+          dataRows.slice(1).forEach((r: string[]) => sheet.addRow(r));
+        }
+      }
+      sheet.columns.forEach((col) => { col.width = 18; });
+      await workbook.xlsx.writeFile(filepath);
+
+    } else if (type === "pdf") {
+      if (!content) return res.status(400).json({ success: false, error: "'content' is required." });
+      await new Promise<void>((resolve, reject) => {
+        const doc = new PDFDocument({ margin: 50 });
+        const stream = fs.createWriteStream(filepath);
+        doc.pipe(stream);
+
+        if (title) {
+          doc.fontSize(20).font("Helvetica-Bold").text(title, { align: "center" });
+          doc.moveDown();
+        }
+
+        String(content).split("\n").forEach((line: string) => {
+          if (line.startsWith("# ")) {
+            doc.fontSize(16).font("Helvetica-Bold").text(line.slice(2));
+            doc.moveDown(0.5);
+          } else if (line.startsWith("## ")) {
+            doc.fontSize(13).font("Helvetica-Bold").text(line.slice(3));
+            doc.moveDown(0.3);
+          } else if (line.trim() === "") {
+            doc.moveDown(0.5);
+          } else {
+            doc.fontSize(11).font("Helvetica").text(line);
+          }
+        });
+
+        doc.end();
+        stream.on("finish", resolve);
+        stream.on("error", reject);
+      });
+
+    } else if (type === "zip") {
+      await new Promise<void>((resolve, reject) => {
+        const output = fs.createWriteStream(filepath);
+        // archiver v8 is pure ESM and exposes classes; `archiver.create()` no
+        // longer exists (it threw "archiver.create is not a function" on every
+        // ZIP export). ZipArchive is the v8 replacement.
+        const archive = new ZipArchive({ zlib: { level: 9 } });
+        archive.pipe(output);
+
+        if (files && Array.isArray(files) && files.length > 0) {
+          files.forEach((f: { name: string; content: string }) => {
+            archive.append(Buffer.from(f.content, "utf-8"), { name: f.name });
+          });
+        } else if (content) {
+          archive.append(Buffer.from(String(content), "utf-8"), {
+            name: `${safeName}.txt`
+          });
+        }
+
+        archive.finalize();
+        output.on("close", resolve);
+        archive.on("error", reject);
+      });
+
+    } else {
+      return res.status(400).json({
+        success: false,
+        error: `Unsupported file type: "${type}". Supported: txt, md, json, csv, html, js, ts, py, go, rs, java, css, sh, sql, docx, xlsx, pdf, zip`
+      });
+    }
+
+    const fileUrl = `/api/files/download/${filename}`;
+    return res.json({ success: true, fileId: filename, fileUrl, fileName: filename });
+
+  } catch (err: any) {
+    console.error("[FILE GENERATE ERROR]", err);
+    return res.status(500).json({ success: false, error: err.message || "File generation error." });
+  }
+}));
+
+/**
+ * JavaScript sandbox endpoint — delegates to the single hardened runner in
+ * src/core/security/sandboxRunner.ts:
+ *   1. admin authentication (this endpoint executes user-supplied code),
+ *   2. per-run temp directory; `node --permission` scoped to it, so the
+ *      runtime itself denies child_process/worker/addons and out-of-root fs,
+ *   3. `unshare -rn` where the kernel allows it (network namespace dropped),
+ *   4. scrubbed environment, execFile (no shell), 10s SIGKILL timeout,
+ *      output caps, directory cleanup. Fail-closed on any error.
+ * code_execution_tool runs through the same runner — there is no second,
+ * weaker execution path. See SANDBOX_SECURITY_POLICY.md.
+ */
+app.post("/api/code/sandbox", requireAdminOrSession, handle(async (req, res) => {
+  const { code, language = "javascript" } = req.body || {};
+  if (!code || typeof code !== "string") {
+    return res.status(400).json({ success: false, error: "'code' is required." });
+  }
+  if (code.length > 64 * 1024) {
+    return res.status(413).json({ success: false, error: "Code exceeds the 64KB sandbox limit." });
+  }
+  if (language !== "javascript" && language !== "typescript") {
+    return res.status(400).json({ success: false, error: "Only javascript and typescript are supported." });
+  }
+
+  const result = await runSandboxedCode({ code, language }, (entry) => {
+    void import("./src/core/gateway/gatewayStore")
+      .then((m) =>
+        m.appendAuditLog({
+          action: "sandbox.execute",
+          actor: "admin",
+          targetType: "sandbox",
+          targetId: "api-code-sandbox",
+          summary: `Sandbox ${language} run ${entry.success ? "succeeded" : "failed"} (isolation=${entry.isolation}, ${entry.codeBytes} bytes${entry.timedOut ? ", timed out" : ""}${entry.denied ? ", denied construct" : ""}).`,
+          status: entry.success ? "ok" : "error"
+        })
+      )
+      .catch((err: any) =>
+        console.error(`[sandbox] audit log failed: ${redactSecretsInText(String(err?.message || err)).slice(0, 200)}`)
+      );
+  });
+
+  if (result.denied) {
+    return res.status(403).json({ success: false, error: result.errors });
+  }
+  if (!result.success) {
+    return res.json({ success: false, error: result.errors || "Sandbox execution failed.", logs: result.logs, isolation: result.isolation });
+  }
+  return res.json({ success: true, logs: result.logs, isolation: result.isolation });
+}));
+
+// SWARM MULTI-AGENT SYSTEM ENDPOINT
+app.post("/api/swarm/run", requireAdminOrSession, handle(async (req, res) => {
+  const { taskDescription, apiKey: clientApiKey } = req.body;
+  const result = await runSwarmAgent(taskDescription, resolveVaultKey(clientApiKey, "openai", "openrouter", "anthropic", "google"));
+  return res.json({ success: true, result });
+}));
+
+// Deep Research Endpoint (B.4)
+app.post("/api/research/deep", requireAdminOrSession, handle(async (req, res) => {
+  const { topic } = req.body;
+  if (!topic) {
+    return res.status(400).json({ success: false, error: "topic parameter is required." });
+  }
+  
+  try {
+    console.log(`[research/deep] Starting deep research: ${topic}`);
+    const searchRes = await runTool("web_search_tool", { query: topic });
+    
+    if (searchRes.success) {
+      return res.json({ 
+        success: true, 
+        findings: searchRes.result?.results || [],
+        summary: searchRes.result?.summary || "Research completed." 
+      });
+    } else {
+      throw new Error(searchRes.error || "Search engine did not respond.");
+    }
+  } catch (err: any) {
+    console.error("[research/deep] Error:", err);
+    return res.json({ success: false, error: err.message });
+  }
+}));
+
+// Dynamic CrewAI agent planner team builder
+async function planCrewAgents(taskDescription: string): Promise<any[]> {
+  const defaultCrew = [
+    {
+      id: "researcher",
+      name: "Aegis Research",
+      role: "Web Research Specialist",
+      goal: "Gather, deduplicate, and verify high-fidelity online context and recent technical specifications",
+      backstory: "A meticulously thorough researcher skilled at scraping structured and unstructured specifications while avoiding bias.",
+      tools: ["SerperDevTool", "ScrapeWebsiteTool"],
+      status: "idle"
     },
-    request_id: requestId,
+    {
+      id: "file_handler",
+      name: "Vektor Architect",
+      role: "File System Architect",
+      goal: "Scan files, chunk contents, and plan optimized system architecture",
+      backstory: "An expert structural architect who plans robust blueprints and organizes content blocks to fit inside context limits.",
+      tools: ["FileReadTool", "DirectoryReadTool"],
+      status: "idle"
+    },
+    {
+      id: "developer",
+      name: "Nexus Engineer",
+      role: "Senior Full-Stack Developer",
+      goal: "Compile final implementation instructions and compile fully functional, production-ready source code",
+      backstory: "A master developer who writes pristine, safe TypeScript code with robust error boundaries.",
+      tools: ["CodeInterpreterTool"],
+      status: "idle"
+    }
+  ];
+
+  try {
+    const { GoogleGenAI } = await import("@google/genai");
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) {
+      throw new Error("GEMINI_API_KEY is not defined in environment variables.");
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        }
+      }
+    });
+
+    const prompt = `You are the master coordinator of AI Orchestrator OS. Your task is to design a highly specialized team of 3 agents to solve the following objective:
+"${taskDescription}"
+
+Generate a custom crew with exactly 3 agents in JSON format. Each agent must have:
+- "id": lower_case_alphanumeric
+- "name": A creative agent name
+- "role": A professional role title (English)
+- "goal": Detailed task/goal for the agent (English)
+- "backstory": Professional expertise and history of the agent (English)
+- "tools": Selected from ["SerperDevTool", "ScrapeWebsiteTool", "FileReadTool", "DirectoryReadTool", "CodeInterpreterTool"]
+
+Return ONLY a valid JSON object matching this schema under the "agents" key, no markdown wrapping, no explanations:
+{
+  "agents": [
+    {
+      "id": "researcher_agent",
+      "name": "Creative Name",
+      "role": "...",
+      "goal": "...",
+      "backstory": "...",
+      "tools": ["SerperDevTool", "ScrapeWebsiteTool"]
+    }
+  ]
+}`;
+
+    const response = await ai.models.generateContent({
+      model: REASONING_SAFE_GEMINI_DEFAULT,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json"
+      }
+    });
+
+    const text = response.text || "";
+    const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
+    const data = JSON.parse(cleaned);
+    if (data && Array.isArray(data.agents)) {
+      return data.agents.map((a: any) => ({
+        ...a,
+        status: "idle"
+      }));
+    }
+  } catch (error) {
+    console.error("[api/agents/plan] Failed to generate dynamic crew via Gemini:", error);
+  }
+
+  // Smart fallback keyword-based rule system
+  const lowercaseTask = taskDescription.toLowerCase();
+  if (lowercaseTask.includes("research") || lowercaseTask.includes("search") || lowercaseTask.includes("find") || lowercaseTask.includes("web")) {
+    return [
+      {
+        id: "web_searcher",
+        name: "Aegis DeepSearch",
+        role: "Web & Live Data Researcher",
+        goal: "Collect up-to-date, time-sensitive web sources and synthesize verified technical findings",
+        backstory: "Specialist in multi-provider web scraping and filtering high-signal engineering references.",
+        tools: ["SerperDevTool", "ScrapeWebsiteTool"],
+        status: "idle"
+      },
+      {
+        id: "file_handler",
+        name: "Vektor Analyst",
+        role: "Files & Systems Architect",
+        goal: "Organize repository structures, chunk indices, and context budgets for optimal throughput",
+        backstory: "Systems architect with deep expertise in retrieval pipelines and codebase indexing.",
+        tools: ["FileReadTool", "DirectoryReadTool"],
+        status: "idle"
+      },
+      {
+        id: "developer",
+        name: "Nexus Integrator",
+        role: "Senior Integration Engineer",
+        goal: "Compile gathered research into clean, modular, runnable source code",
+        backstory: "Full-stack engineer focused on type-safe APIs and fault-tolerant integrations.",
+        tools: ["CodeInterpreterTool"],
+        status: "idle"
+      }
+    ];
+  }
+
+  if (lowercaseTask.includes("code") || lowercaseTask.includes("build") || lowercaseTask.includes("develop") || lowercaseTask.includes("typescript") || lowercaseTask.includes("react")) {
+    return [
+      {
+        id: "architect",
+        name: "System Architect",
+        role: "Systems & Infrastructure Architect",
+        goal: "Design folder hierarchy, data flows, and modular software patterns",
+        backstory: "Principal engineer specialized in scalable multi-agent architectures and clean boundaries.",
+        tools: ["FileReadTool", "DirectoryReadTool"],
+        status: "idle"
+      },
+      {
+        id: "developer",
+        name: "Nexus Developer",
+        role: "Senior Full-Stack Engineer",
+        goal: "Implement strict TypeScript/React modules adhering to architectural constraints",
+        backstory: "Pragmatic engineer focused on maintainability, type safety, and clean abstractions.",
+        tools: ["CodeInterpreterTool"],
+        status: "idle"
+      },
+      {
+        id: "qa_engineer",
+        name: "Aegis Reviewer",
+        role: "Security & Quality Assurance Engineer",
+        goal: "Audit code for logic flaws, performance bottlenecks, and security vulnerabilities",
+        backstory: "Thorough code auditor catching subtle bugs and hardening execution paths.",
+        tools: ["SerperDevTool", "ScrapeWebsiteTool"],
+        status: "idle"
+      }
+    ];
+  }
+
+  return defaultCrew;
+}
+
+app.get("/api/dev/analyze", requireAdminOrSession, (req, res) => {
+  try {
+    const rootDir = process.cwd();
+    const srcDir = path.join(rootDir, "src");
+    
+    const allFiles: string[] = [];
+    
+    function walk(dir: string) {
+      if (!fs.existsSync(dir)) return;
+      const list = fs.readdirSync(dir);
+      for (const file of list) {
+        const fullPath = path.join(dir, file);
+        const stat = fs.statSync(fullPath);
+        if (stat && stat.isDirectory()) {
+          if (file !== "node_modules" && file !== ".git" && file !== "dist" && file !== "tmp") {
+            walk(fullPath);
+          }
+        } else {
+          const ext = path.extname(file);
+          if ([".ts", ".tsx", ".js", ".jsx", ".json", ".css"].includes(ext)) {
+            allFiles.push(fullPath);
+          }
+        }
+      }
+    }
+    
+    walk(srcDir);
+    if (fs.existsSync(path.join(rootDir, "server.ts"))) {
+      allFiles.push(path.join(rootDir, "server.ts"));
+    }
+    if (fs.existsSync(path.join(rootDir, "package.json"))) {
+      allFiles.push(path.join(rootDir, "package.json"));
+    }
+    
+    let totalLines = 0;
+    let totalSize = 0;
+    const fileStats: any[] = [];
+    const securityWarnings: any[] = [];
+    const deadCodeWarnings: any[] = [];
+    let license = "Unknown";
+    const dependencySummary: any = { prod: [], dev: [] };
+    
+    for (const filePath of allFiles) {
+      const relativePath = path.relative(rootDir, filePath);
+      const stat = fs.statSync(filePath);
+      const content = fs.readFileSync(filePath, "utf-8");
+      const lines = content.split("\n");
+      
+      totalLines += lines.length;
+      totalSize += stat.size;
+      
+      fileStats.push({
+        path: relativePath,
+        lines: lines.length,
+        size: stat.size
+      });
+      
+      if (relativePath === "package.json") {
+        try {
+          const pkg = JSON.parse(content);
+          license = pkg.license || "MIT";
+          dependencySummary.prod = Object.keys(pkg.dependencies || {});
+          dependencySummary.dev = Object.keys(pkg.devDependencies || {});
+        } catch (e) {}
+        continue;
+      }
+      
+      lines.forEach((line, lineIdx) => {
+        const lineNum = lineIdx + 1;
+        
+        if (
+          /((key|secret|password|token|api_key|apikey|pass)\s*[:=]\s*["'][A-Za-z0-9_-]{16,}["'])/i.test(line) &&
+          !line.includes("process.env") &&
+          !line.includes("placeholder")
+        ) {
+          securityWarnings.push({
+            file: relativePath,
+            line: lineNum,
+            code: line.trim().substring(0, 80),
+            message: "Potentially hardcoded credential or API key detected.",
+            severity: "high"
+          });
+        }
+        
+        if (/eval\s*\(/i.test(line) && !line.includes("//") && !line.includes("/*")) {
+          securityWarnings.push({
+            file: relativePath,
+            line: lineNum,
+            code: line.trim().substring(0, 80),
+            message: "Use of eval() introduces security risks. Prefer safer alternatives.",
+            severity: "high"
+          });
+        }
+        const codeOnlyLine = line.split("//")[0];
+        if (/new\s+Function\s*\(/.test(codeOnlyLine)) {
+          securityWarnings.push({
+            file: relativePath,
+            line: lineNum,
+            code: line.trim().substring(0, 80),
+            message: "Dynamic 'new Function()' detected. Carries code injection risk.",
+            severity: "medium"
+          });
+        }
+
+        if (/dangerouslySetInnerHTML/.test(codeOnlyLine)) {
+          securityWarnings.push({
+            file: relativePath,
+            line: lineNum,
+            code: line.trim().substring(0, 80),
+            message: "'dangerouslySetInnerHTML' bypasses default XSS sanitization.",
+            severity: "medium"
+          });
+        }
+      });
+      
+      let catchMatch;
+      const catchRegex = /catch\s*\(\s*[a-zA-Z0-9_]*\s*\)\s*\{\s*\}/g;
+      while ((catchMatch = catchRegex.exec(content)) !== null) {
+        const charIdx = catchMatch.index;
+        const lineNum = content.substring(0, charIdx).split("\n").length;
+        securityWarnings.push({
+          file: relativePath,
+          line: lineNum,
+          code: catchMatch[0],
+          message: "Empty catch block silently swallows errors. Handle or log errors properly.",
+          severity: "low"
+        });
+      }
+      
+      const importRegex = /import\s+({[^}]+}|[^{,\n]+)\s+from\s+["'][^"']+["']/g;
+      let importMatch;
+      while ((importMatch = importRegex.exec(content)) !== null) {
+        const importText = importMatch[1];
+        let importedNames: string[] = [];
+        if (importText.startsWith("{")) {
+          importedNames = importText.replace(/[{}]/g, "").split(",").map(n => n.split("as")[0].trim());
+        } else {
+          importedNames = [importText.trim()];
+        }
+        
+        const charIdx = importMatch.index;
+        const lineNum = content.substring(0, charIdx).split("\n").length;
+        
+        importedNames.forEach(name => {
+          if (!name || name.includes("*") || name.includes("React")) return;
+          const escapedName = name.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+          const occurrences = (content.match(new RegExp(`\\b${escapedName}\\b`, "g")) || []).length;
+          if (occurrences <= 1) {
+            deadCodeWarnings.push({
+              file: relativePath,
+              line: lineNum,
+              code: importMatch![0].substring(0, 80),
+              message: `Unused module import detected: '${name}'`,
+              severity: "low"
+            });
+          }
+        });
+      }
+    }
+    
+    let score = 100;
+    securityWarnings.forEach(w => {
+      if (w.severity === "high") score -= 10;
+      else if (w.severity === "medium") score -= 5;
+      else score -= 2;
+    });
+    deadCodeWarnings.forEach(() => {
+      score -= 1;
+    });
+    
+    score = Math.max(10, Math.min(100, score));
+    
+    return res.json({
+      success: true,
+      score,
+      totalLines,
+      totalSize,
+      fileCount: allFiles.length,
+      license,
+      dependencySummary,
+      fileStats,
+      securityWarnings,
+      deadCodeWarnings,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post("/api/agents/plan", requireAdminOrSession, handle(async (req, res) => {
+  const { taskDescription } = req.body;
+  const agents = await planCrewAgents(taskDescription);
+  return res.json({ success: true, agents });
+}));
+
+// System Upgrade Endpoints Registration
+import { registerUpgradeEndpoints } from "./src/core/models/systemUpgradeEndpoints";
+// Every route under these prefixes is admin-only: /api/git* can stage, branch and
+// commit (mutating the deployed checkout); /api/automations/:id/run shells out;
+// /api/codebase* reads source; /api/rules|prompts|sessions manage stored config.
+// Guarding by prefix means a newly added route in that module is protected by
+// default instead of being silently public.
+app.use(
+  [
+    "/api/git",
+    "/api/automations",
+    "/api/codebase",
+    "/api/rules",
+    "/api/prompts",
+    "/api/sessions",
+    "/api/fim",
+    "/api/inline-edit",
+    "/api/review"
+  ],
+  requireAdminOrSession
+);
+registerUpgradeEndpoints(app);
+
+// HuggingFace Hub Open-Source Model Discovery Endpoint
+app.get("/api/hf/models", requireAdminOrSession, handle(async (req, res) => {
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "Qwen2";
+  const limit = Math.min(Number(req.query.limit) || 12, 24);
+
+  try {
+    const hfUrl = `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&limit=${limit}&sort=downloads&direction=-1`;
+    const response = await outboundFetch(hfUrl, {
+      headers: { "Accept": "application/json" },
+      signal: AbortSignal.timeout(12000)
+    });
+
+    if (!response.ok) {
+      throw new Error(`HuggingFace Hub returned HTTP ${response.status}`);
+    }
+
+    const raw = await response.json();
+    const models = (Array.isArray(raw) ? raw : []).map((m: any) => ({
+      id: m.id || m.modelId,
+      downloads: m.downloads || 0,
+      likes: m.likes || 0,
+      pipeline_tag: m.pipeline_tag || "text-generation",
+      tags: Array.isArray(m.tags) ? m.tags.slice(0, 8) : [],
+      lastModified: m.lastModified
+    })).filter((m: any) => Boolean(m.id));
+
+    return res.json({ success: true, models });
+  } catch (err: any) {
+    console.error("[HF Models Error]:", err.message);
+    return res.status(500).json({ success: false, error: err.message, models: [] });
+  }
+}));
+
+// OpenRouter Key & Credit Status Endpoint (GET https://openrouter.ai/api/v1/key)
+app.post("/api/openrouter/status", requireAdminOrSession, handle(async (req, res) => {
+  const { apiKey } = req.body;
+  const key = (typeof apiKey === "string" && apiKey.trim()) ? apiKey.trim() : (process.env.OPENROUTER_API_KEY || "");
+  if (!key) {
+    return res.status(400).json({ success: false, error: "OpenRouter API key is required." });
+  }
+  try {
+    const r = await outboundFetch("https://openrouter.ai/api/v1/key", {
+      headers: {
+        "Authorization": `Bearer ${key}`,
+        "Content-Type": "application/json"
+      },
+      signal: AbortSignal.timeout(10000)
+    });
+    const text = await r.text();
+    if (!r.ok) {
+      return res.status(r.status).json({ success: false, error: `OpenRouter returned HTTP ${r.status}: ${text.slice(0, 200)}` });
+    }
+    const data = JSON.parse(text);
+    return res.json({ success: true, data: data.data || data });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+// Safe Read-Only Ubuntu / Linux Host Environment & Installed CLI Tool Scanner
+const UBUNTU_TOOL_BINARIES: Record<string, string> = {
+  ffmpeg: "ffmpeg",
+  "yt-dlp": "yt-dlp",
+  handbrake: "HandBrakeCLI",
+  git: "git",
+  docker: "docker",
+  podman: "podman",
+  lazydocker: "lazydocker",
+  ollama: "ollama",
+  rclone: "rclone",
+  syncthing: "syncthing",
+  pandoc: "pandoc",
+  tesseract: "tesseract",
+  imagemagick: "convert",
+  htop: "htop",
+  btop: "btop",
+  ripgrep: "rg",
+  ncdu: "ncdu",
+  fzf: "fzf",
+  tmux: "tmux",
+  caddy: "caddy",
+  nginx: "nginx",
+  cloudflared: "cloudflared",
+  tailscale: "tailscale",
+  "7zip": "7z",
+  python3: "python3",
+  node: "node",
+  sqlite3: "sqlite3"
+};
+
+app.get("/api/tools/ubuntu-status", requireAdminOrSession, handle(async (_req, res) => {
+  try {
+    let osPrettyName = `${os.type()} ${os.release()}`;
+    try {
+      if (fs.existsSync("/etc/os-release")) {
+        const osRelease = fs.readFileSync("/etc/os-release", "utf-8");
+        const match = osRelease.match(/PRETTY_NAME="([^"]+)"/);
+        if (match && match[1]) osPrettyName = match[1];
+      }
+    } catch {}
+
+    const checkBinary = (binName: string): Promise<{ installed: boolean; path?: string }> =>
+      new Promise((resolve) => {
+        execFile("which", [binName], { timeout: 1500 }, (err, stdout) => {
+          if (err || !stdout.trim()) {
+            resolve({ installed: false });
+          } else {
+            resolve({ installed: true, path: stdout.trim().split("\n")[0] });
+          }
+        });
+      });
+
+    const entries = await Promise.all(
+      Object.entries(UBUNTU_TOOL_BINARIES).map(async ([toolId, binName]) => {
+        const status = await checkBinary(binName);
+        return [toolId, status] as const;
+      })
+    );
+
+    const installedMap = Object.fromEntries(entries);
+    return res.json({
+      success: true,
+      host: {
+        osName: osPrettyName,
+        platform: os.platform(),
+        arch: os.arch(),
+        nodeVersion: process.version,
+        cpus: os.cpus().length,
+        totalMemGb: Number((os.totalmem() / (1024 ** 3)).toFixed(1)),
+        freeMemGb: Number((os.freemem() / (1024 ** 3)).toFixed(1))
+      },
+      tools: installedMap
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+app.get("/api/free-tier/models", requireAdminOrSession, handle(async (_req, res) => {
+  const curatedBase = [
+    {
+      id: "deepseek-r1-free",
+      name: "DeepSeek-R1-Free",
+      family: "DeepSeek",
+      specialty: "Reasoning",
+      license: "MIT",
+      openRouterId: "deepseek/deepseek-r1:free",
+      ollamaTag: "deepseek-r1:14b",
+      vllmRepo: "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+      hfRepo: "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+      contextWindow: 64000,
+      minVramGb: 12,
+      minRamGb: 16,
+      summary: "Chain-of-thought reasoning model suited for algorithms, math proofs, and root-cause debugging.",
+      ubuntuCommands: {
+        ollama: "ollama pull deepseek-r1:14b && ollama serve",
+        vllm: "vllm serve deepseek-ai/DeepSeek-R1-Distill-Qwen-14B --host 0.0.0.0 --port 8000 --max-model-len 32768"
+      }
+    },
+    {
+      id: "llama-3.3-70b-free",
+      name: "Llama-3.3-70B-Free",
+      family: "Meta Llama",
+      specialty: "General",
+      license: "Llama 3.3 Community",
+      openRouterId: "meta-llama/llama-3.3-70b-instruct:free",
+      ollamaTag: "llama3.3:70b",
+      vllmRepo: "meta-llama/Llama-3.3-70B-Instruct",
+      hfRepo: "meta-llama/Llama-3.3-70B-Instruct",
+      contextWindow: 131072,
+      minVramGb: 48,
+      minRamGb: 64,
+      summary: "70B instruction-tuned open model delivering strong coding, tool calling, and multilingual synthesis.",
+      ubuntuCommands: {
+        ollama: "ollama pull llama3.3:70b && ollama serve",
+        vllm: "vllm serve meta-llama/Llama-3.3-70B-Instruct --host 0.0.0.0 --port 8000 --tensor-parallel-size 2 --enable-auto-tool-choice --tool-call-parser llama3_json"
+      }
+    },
+    {
+      id: "qwen-2.5-coder-32b-free",
+      name: "Qwen-2.5-Coder-32B-Free",
+      family: "Alibaba Qwen",
+      specialty: "Coding",
+      license: "Apache 2.0",
+      openRouterId: "qwen/qwen-2.5-coder-32b-instruct:free",
+      ollamaTag: "qwen2.5-coder:32b",
+      vllmRepo: "Qwen/Qwen2.5-Coder-32B-Instruct",
+      hfRepo: "Qwen/Qwen2.5-Coder-32B-Instruct",
+      contextWindow: 32768,
+      minVramGb: 24,
+      minRamGb: 32,
+      summary: "Code generation and multi-file refactoring specialist tuned for single 24 GB Ubuntu GPUs.",
+      ubuntuCommands: {
+        ollama: "ollama pull qwen2.5-coder:32b && ollama serve",
+        vllm: "vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --host 0.0.0.0 --port 8000 --enable-auto-tool-choice --tool-call-parser hermes"
+      }
+    },
+    {
+      id: "qwen-2.5-72b-free",
+      name: "Qwen-2.5-72B-Instruct-Free",
+      family: "Alibaba Qwen",
+      specialty: "Reasoning",
+      license: "Qwen License",
+      openRouterId: "qwen/qwen-2.5-72b-instruct:free",
+      ollamaTag: "qwen2.5:72b",
+      vllmRepo: "Qwen/Qwen2.5-72B-Instruct",
+      hfRepo: "Qwen/Qwen2.5-72B-Instruct",
+      contextWindow: 128000,
+      minVramGb: 48,
+      minRamGb: 64,
+      summary: "High-capacity multilingual model optimized for long-document RAG and structured JSON extraction.",
+      ubuntuCommands: {
+        ollama: "ollama pull qwen2.5:72b && ollama serve",
+        vllm: "vllm serve Qwen/Qwen2.5-72B-Instruct --host 0.0.0.0 --port 8000 --tensor-parallel-size 2 --enable-auto-tool-choice --tool-call-parser hermes"
+      }
+    },
+    {
+      id: "mistral-small-3.1-24b-free",
+      name: "Mistral-Small-3.1-24B-Free",
+      family: "Mistral AI",
+      specialty: "Tool Use",
+      license: "Apache 2.0",
+      openRouterId: "mistralai/mistral-small-3.1-24b-instruct:free",
+      ollamaTag: "mistral-small3.1:24b",
+      vllmRepo: "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+      hfRepo: "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+      contextWindow: 128000,
+      minVramGb: 16,
+      minRamGb: 24,
+      summary: "Compact 24B model built for reliable function calling on T4 or RTX 4090 Ubuntu deployments.",
+      ubuntuCommands: {
+        ollama: "ollama pull mistral-small3.1:24b && ollama serve",
+        vllm: "vllm serve mistralai/Mistral-Small-3.1-24B-Instruct-2503 --host 0.0.0.0 --port 8000 --enable-auto-tool-choice --tool-call-parser mistral"
+      }
+    },
+    {
+      id: "gemma-4-31b-free",
+      name: "Gemma-4-31B-Free",
+      family: "Google Gemma",
+      specialty: "General",
+      license: "Gemma Terms",
+      openRouterId: "google/gemma-4-31b-it:free",
+      ollamaTag: "gemma4:31b",
+      vllmRepo: "google/gemma-4-31b-it",
+      hfRepo: "google/gemma-4-31b-it",
+      contextWindow: 262144,
+      minVramGb: 24,
+      minRamGb: 32,
+      summary: "Single-GPU open-weight model with 256K context window and strong summarization and RAG fidelity.",
+      ubuntuCommands: {
+        ollama: "ollama pull gemma4:31b && ollama serve",
+        vllm: "vllm serve google/gemma-4-31b-it --host 0.0.0.0 --port 8000 --max-model-len 65536"
+      }
+    },
+    {
+      id: "nemotron-3-nano-30b-free",
+      name: "Nemotron-3-Nano-30B-Free",
+      family: "NVIDIA Nemotron",
+      specialty: "Reasoning",
+      license: "NVIDIA Open Model",
+      openRouterId: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      ollamaTag: "nemotron-3-nano:30b",
+      vllmRepo: "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+      hfRepo: "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+      contextWindow: 256000,
+      minVramGb: 20,
+      minRamGb: 32,
+      summary: "Active-3B MoE reasoning model delivering fast throughput and long-context analysis on single Ubuntu GPUs.",
+      ubuntuCommands: {
+        ollama: "ollama pull nemotron-3-nano:30b && ollama serve",
+        vllm: "vllm serve nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16 --host 0.0.0.0 --port 8000 --enable-auto-tool-choice --tool-call-parser hermes"
+      }
+    },
+    {
+      id: "llama-3.1-8b-free",
+      name: "Llama-3.1-8B-Instant-Free",
+      family: "Meta Llama",
+      specialty: "Low Latency",
+      license: "Llama 3.1 Community",
+      openRouterId: "meta-llama/llama-3.1-8b-instruct:free",
+      ollamaTag: "llama3.1:8b",
+      vllmRepo: "meta-llama/Llama-3.1-8B-Instruct",
+      hfRepo: "meta-llama/Llama-3.1-8B-Instruct",
+      contextWindow: 128000,
+      minVramGb: 6,
+      minRamGb: 16,
+      summary: "Fast 8B model suitable for 8 GB Ubuntu GPUs or CPU-backed local inference without paywalls.",
+      ubuntuCommands: {
+        ollama: "ollama pull llama3.1:8b && ollama serve",
+        vllm: "vllm serve meta-llama/Llama-3.1-8B-Instruct --host 0.0.0.0 --port 8000 --max-model-len 32768"
+      }
+    },
+    {
+      id: "deepseek-v3-free",
+      name: "DeepSeek-V3-Free",
+      family: "DeepSeek",
+      specialty: "Coding",
+      license: "DeepSeek License",
+      openRouterId: "deepseek/deepseek-chat:free",
+      ollamaTag: "deepseek-v3",
+      vllmRepo: "deepseek-ai/DeepSeek-V3",
+      hfRepo: "deepseek-ai/DeepSeek-V3",
+      contextWindow: 64000,
+      minVramGb: 48,
+      minRamGb: 64,
+      summary: "High-throughput MoE coding and architecture model for OpenRouter free routing or multi-GPU servers.",
+      ubuntuCommands: {
+        ollama: "ollama pull deepseek-v3 && ollama serve",
+        vllm: "vllm serve deepseek-ai/DeepSeek-V3 --host 0.0.0.0 --port 8000 --trust-remote-code"
+      }
+    }
+  ];
+
+  try {
+    let osPrettyName = `${os.type()} ${os.release()}`;
+    try {
+      if (fs.existsSync("/etc/os-release")) {
+        const osRelease = fs.readFileSync("/etc/os-release", "utf-8");
+        const match = osRelease.match(/PRETTY_NAME="([^"]+)"/);
+        if (match && match[1]) osPrettyName = match[1];
+      }
+    } catch {}
+
+    const checkBin = (bin: string): Promise<boolean> =>
+      new Promise((resolve) => {
+        execFile("which", [bin], { timeout: 1200 }, (err, stdout) => {
+          resolve(!err && Boolean(stdout?.trim()));
+        });
+      });
+
+    const detectGpu = (): Promise<{ available: boolean; name?: string; vramGb?: number }> =>
+      new Promise((resolve) => {
+        execFile(
+          "nvidia-smi",
+          ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+          { timeout: 1500 },
+          (err, stdout) => {
+            if (err || !stdout?.trim()) {
+              resolve({ available: false });
+              return;
+            }
+            const firstLine = stdout.trim().split("\n")[0];
+            const [name, memMb] = firstLine.split(",").map((s) => s.trim());
+            const vramGb = memMb ? Math.round((Number(memMb) / 1024) * 10) / 10 : undefined;
+            resolve({ available: true, name: name || "NVIDIA GPU", vramGb });
+          }
+        );
+      });
+
+    const [ollamaInstalled, vllmInstalled, dockerInstalled, gpuInfo] = await Promise.all([
+      checkBin("ollama"),
+      checkBin("vllm"),
+      checkBin("docker"),
+      detectGpu()
+    ]);
+
+    // Fetch or reuse OpenRouter live catalog to verify :free models
+    let openRouterModels: any[] = [];
+    let openRouterLive = false;
+    if (cachedOpenRouterModels && Date.now() - cachedOpenRouterModels.fetchedAt < 10 * 60 * 1000) {
+      openRouterModels = cachedOpenRouterModels.data;
+      openRouterLive = true;
+    } else {
+      try {
+        const orRes = await outboundFetch("https://openrouter.ai/api/v1/models", {
+          signal: AbortSignal.timeout(5000)
+        });
+        if (orRes.ok) {
+          const orJson = await orRes.json();
+          if (Array.isArray(orJson?.data)) {
+            openRouterModels = orJson.data.map((m: any) => {
+              const rawIn = m.pricing ? parseFloat(m.pricing.prompt) : NaN;
+              const rawOut = m.pricing ? parseFloat(m.pricing.completion) : NaN;
+              const hasValidPricing = Number.isFinite(rawIn) && Number.isFinite(rawOut) && rawIn >= 0 && rawOut >= 0;
+              const inputPer1M = hasValidPricing ? rawIn * 1000000 : 0;
+              const outputPer1M = hasValidPricing ? rawOut * 1000000 : 0;
+              const isFree =
+                (hasValidPricing && inputPer1M === 0 && outputPer1M === 0) ||
+                String(m.id).toLowerCase().includes(":free") ||
+                String(m.id) === "openrouter/free";
+              return {
+                id: m.id,
+                provider: "openrouter",
+                displayName: m.name || m.id,
+                category: ["text", "code"],
+                contextWindow: m.context_length || 128000,
+                pricing: {
+                  inputPer1M: hasValidPricing ? Number(inputPer1M.toFixed(4)) : 0,
+                  outputPer1M: hasValidPricing ? Number(outputPer1M.toFixed(4)) : 0
+                },
+                isFree
+              };
+            });
+            cachedOpenRouterModels = { fetchedAt: Date.now(), data: openRouterModels };
+            openRouterLive = true;
+          }
+        }
+      } catch (err) {
+        console.warn("[api/free-tier/models] Live OpenRouter fetch skipped:", (err as any)?.message);
+      }
+    }
+
+    const freeMap = new Map<string, any>();
+    for (const m of openRouterModels) {
+      if (m.isFree) {
+        freeMap.set(String(m.id).toLowerCase(), m);
+      }
+    }
+
+    const models = curatedBase.map((item) => {
+      const liveMatch = freeMap.get(item.openRouterId.toLowerCase());
+      return {
+        ...item,
+        contextWindow: liveMatch?.contextWindow || item.contextWindow,
+        liveVerified: Boolean(liveMatch)
+      };
+    });
+
+    const curatedOrIds = new Set(curatedBase.map((m) => m.openRouterId.toLowerCase()));
+    const discoveredFreeModels = openRouterModels
+      .filter((m) => {
+        const idLower = String(m.id).toLowerCase();
+        return (
+          m.isFree &&
+          idLower.endsWith(":free") &&
+          !curatedOrIds.has(idLower)
+        );
+      })
+      .slice(0, 18)
+      .map((m) => ({
+        id: m.id,
+        name: String(m.displayName || m.id).replace(/\s*\(free\)\s*$/i, ""),
+        contextWindow: m.contextWindow || 128000
+      }));
+
+    return res.json({
+      success: true,
+      fetchedAt: new Date().toISOString(),
+      openRouterLive,
+      host: {
+        osName: osPrettyName,
+        cpus: os.cpus().length,
+        totalMemGb: Number((os.totalmem() / (1024 ** 3)).toFixed(1)),
+        freeMemGb: Number((os.freemem() / (1024 ** 3)).toFixed(1)),
+        ollamaInstalled,
+        vllmInstalled,
+        dockerInstalled,
+        gpu: gpuInfo
+      },
+      models,
+      discoveredFreeModels
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}));
+
+app.post("/api/proxy-test", requireAdminOrSession, handle(async (req, res) => {
+  const { url, apiKey, apiFormat = "openai-compatible" } = req.body;
+  if (!url || typeof url !== "string") {
+    return res.json({ success: false, error: "Server URL is required.", models: [] });
+  }
+
+  const cleanUrl = url.trim().replace(/\/+$/, "");
+  let targetUrl = cleanUrl;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+
+  if (apiFormat === "ollama-native") {
+    const rootUrl = cleanUrl.replace(/\/(v1|api)(\/.*)?$/, "");
+    targetUrl = `${rootUrl}/api/tags`;
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+  } else if (apiFormat === "anthropic-compatible") {
+    targetUrl = cleanUrl.endsWith("/models") ? cleanUrl : cleanUrl.endsWith("/v1") ? `${cleanUrl}/models` : `${cleanUrl}/v1/models`;
+    if (apiKey) headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = "2023-06-01";
+  } else {
+    // openai-compatible
+    let base = cleanUrl.replace(/\/chat\/completions$/, "").replace(/\/completions$/, "");
+    if (!base.endsWith("/models")) {
+      targetUrl = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
+    } else {
+      targetUrl = base;
+    }
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+  }
+
+  const unsafeProbe = await checkUpstreamUrl(targetUrl, {
+    allowPrivate: process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true",
+    allowHttp: true
+  });
+  if (!unsafeProbe.ok) {
+    return res.json({ success: false, error: `Refused URL: ${unsafeProbe.reason}`, models: [] });
+  }
+
+  try {
+    // safeFetch: validates every resolved address, pins it for the
+    // connection (DNS-rebinding safe) and re-validates each redirect hop.
+    const r = await safeFetch(targetUrl, {
+      headers,
+      allowPrivate: process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true",
+      allowHttp: true,
+      timeoutMs: 15000
+    });
+
+    if (!r.ok) {
+      const errorBody = await r.text();
+      return res.json({ 
+        success: false, 
+        error: `HTTP ${r.status} from ${targetUrl}: ${errorBody.substring(0, 150)}`, 
+        models: [] 
+      });
+    }
+
+    const data = await r.json();
+    let models: string[] = [];
+
+    if (data.data && Array.isArray(data.data)) {
+      models = data.data.map((m: any) => m.id || m.name || m);
+    } else if (Array.isArray(data)) {
+      models = data.map((m: any) => m.id || m.name || m);
+    } else if (data.models && Array.isArray(data.models)) {
+      models = data.models.map((m: any) => m.id || m.name || m);
+    }
+
+    res.json({ success: true, resolvedUrl: targetUrl, models: models.filter(m => typeof m === 'string') });
+  } catch (e: any) {
+    console.error("Proxy Test Error:", e);
+    let errorMessage = e.message;
+    if (e.code === 'ECONNREFUSED') {
+      const isLocal = e.address === '127.0.0.1' || e.address === 'localhost';
+      errorMessage = isLocal 
+        ? `CONNECTION REFUSED: Cloud proxy cannot reach localhost:${e.port}. Expose your local server with an HTTPS tunnel (ngrok / Cloudflare Tunnel) and enter the public https://.../v1 URL.`
+        : `Connection Refused (${e.address}:${e.port}). Ensure the GPU server/tunnel is running and accessible.`;
+    }
+    res.json({ success: false, error: errorMessage, models: [] });
+  }
+}));
+
+app.post("/api/chat/custom", requireAdminOrSession, handle(async (req, res) => {
+  const {
+    baseUrl,
+    apiKey: clientApiKey,
+    customProviderId,
+    modelId,
+    messages,
+    apiFormat = "openai-compatible",
+    contextWindow = 32768,
+    enableToolCalling = true,
+    enableWebServerTools = false,
+    timeoutMs = 45000
+  } = req.body;
+  // Credential isolation: the browser references its custom provider by id;
+  // the key is resolved from the server-side encrypted vault. An explicit
+  // client key remains supported for ad-hoc (unsaved) endpoint testing.
+  const apiKey = resolveVaultKey(clientApiKey, String(customProviderId || "").trim());
+
+  if (!baseUrl || !modelId || !messages) {
+    return res.status(400).json({ success: false, error: "Missing required fields: baseUrl, modelId, or messages" });
+  }
+
+  const cleanBase = String(baseUrl).trim().replace(/\/+$/, "");
+  let targetUrl = cleanBase;
+
+  if (apiFormat === "ollama-native") {
+    const rootUrl = cleanBase.replace(/\/(v1|api)(\/.*)?$/, "");
+    targetUrl = `${rootUrl}/api/chat`;
+  } else if (apiFormat === "anthropic-compatible") {
+    targetUrl = cleanBase.includes("/messages") ? cleanBase : cleanBase.endsWith("/v1") ? `${cleanBase}/messages` : `${cleanBase}/v1/messages`;
+  } else {
+    if (!cleanBase.includes('/chat/completions') && !cleanBase.includes('/completions') && !cleanBase.includes('/generateContent')) {
+      targetUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/chat/completions` : `${cleanBase}/v1/chat/completions`;
+    }
+  }
+
+  // Server-side fetch to a caller-supplied URL: private/loopback targets must be
+  // rejected unless explicitly allowed for self-hosted runners.
+  const allowPrivateUpstream = process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true";
+  const unsafeCustom = await checkUpstreamUrl(targetUrl, {
+    allowPrivate: allowPrivateUpstream,
+    allowHttp: true
+  });
+  if (!unsafeCustom.ok) {
+    return res.status(400).json({ success: false, error: `Refused upstream URL: ${unsafeCustom.reason}` });
+  }
+
+  try {
+    const proxyToolCalls: any[] = [];
+    let workingMessages = Array.isArray(messages) ? [...messages] : [];
+
+    // ENABLE_WEB_SERVER_TOOLS: Run proxy-side WebSearch before forwarding to OpenAI/Ollama/NVIDIA NIM upstreams
+    if (enableWebServerTools) {
+      const lastUser = [...workingMessages].reverse().find((m: any) => m.role === "user")?.content || "";
+      if (lastUser && (isSearchRequired(lastUser) || lastUser.toLowerCase().includes("search") || lastUser.toLowerCase().includes("latest"))) {
+        const searchStart = Date.now();
+        try {
+          const { getToolRegistry } = await import("./src/core/tools/toolRegistry");
+          const toolRegistry = await getToolRegistry();
+          const searchRes = await toolRegistry["web_search_tool"].run({ query: lastUser });
+          if (searchRes?.results?.length) {
+            proxyToolCalls.push({
+              toolId: "web_search_tool",
+              toolName: "Proxy WebSearch (ENABLE_WEB_SERVER_TOOLS)",
+              input: { query: lastUser },
+              output: searchRes,
+              success: true,
+              latencyMs: Date.now() - searchStart
+            });
+
+            const snippets = searchRes.results.slice(0, 4).map((r: any, idx: number) =>
+              `[${idx + 1}] ${r.title} (${r.url})\n${r.snippet}`
+            ).join("\n\n");
+
+            workingMessages.unshift({
+              role: "system",
+              content: `[PROXY WEB SEARCH RESULTS - ENABLE_WEB_SERVER_TOOLS=true]\nQuery: "${lastUser}"\n\n${snippets}\n\nUse these live web findings to answer accurately.`
+            });
+          }
+        } catch (searchErr: any) {
+          console.warn("[chat/custom] Proxy web search warning:", searchErr.message);
+        }
+      }
+    }
+
+    // Apply lightweight context budgeting notice when contextWindow < 32K
+    const effectiveLimit = Number(contextWindow) || 32768;
+    const { finalMessages } = compactMessagesForBudget(workingMessages, "", effectiveLimit);
+
+    if (apiFormat === "anthropic-compatible") {
+      const systemMsg = finalMessages.filter((m: any) => m.role === "system").map((m: any) => m.content).join("\n\n");
+      const anthropicMsgs = finalMessages.filter((m: any) => m.role !== "system").map((m: any) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content || " "
+      }));
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01"
+      };
+      if (apiKey) headers["x-api-key"] = apiKey;
+
+      const response = await safeFetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: modelId,
+          system: systemMsg || undefined,
+          messages: anthropicMsgs,
+          max_tokens: 4096,
+          tools: enableToolCalling ? anthropicTools : undefined
+        }),
+        allowPrivate: allowPrivateUpstream,
+        allowHttp: true,
+        timeoutMs
+      });
+
+      const text = await response.text();
+      if (!response.ok) {
+        return res.status(response.status).json({ success: false, error: text || "Anthropic-compatible custom endpoint error" });
+      }
+      const data = JSON.parse(text);
+      const content = Array.isArray(data.content)
+        ? data.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n")
+        : "";
+      return res.json({
+        success: true,
+        content,
+        choices: [{ message: { role: "assistant", content } }],
+        toolCalls: proxyToolCalls.length ? proxyToolCalls : undefined,
+        usage: data.usage
+      });
+    }
+
+    if (apiFormat === "ollama-native") {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+      const response = await safeFetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: modelId,
+          messages: finalMessages,
+          stream: false,
+          options: { num_ctx: effectiveLimit }
+        }),
+        allowPrivate: allowPrivateUpstream,
+        allowHttp: true,
+        timeoutMs
+      });
+
+      const text = await response.text();
+      if (!response.ok) {
+        return res.status(response.status).json({ success: false, error: text || "Ollama native endpoint error" });
+      }
+      const data = JSON.parse(text);
+      const content = data.message?.content || data.response || "";
+      return res.json({
+        success: true,
+        content,
+        choices: [{ message: { role: "assistant", content } }],
+        toolCalls: proxyToolCalls.length ? proxyToolCalls : undefined
+      });
+    }
+
+    // Default: OpenAI-compatible (vLLM / RunPod / Tunneled Ollama /v1 / NVIDIA NIM)
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+    const loopMessages = [...finalMessages];
+    const proxyTools = enableToolCalling
+      ? openAITools.filter(t => ["web_search_tool", "browse_url_tool", "file_read_tool", "project_scan_tool"].includes(t.function.name))
+      : undefined;
+
+    for (let round = 0; round < 3; round++) {
+      const bodyPayload: any = {
+        model: modelId,
+        messages: loopMessages,
+        stream: false
+      };
+      if (proxyTools && proxyTools.length > 0 && round < 2) {
+        bodyPayload.tools = proxyTools;
+        bodyPayload.tool_choice = "auto";
+      }
+
+      let response = await safeFetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyPayload),
+        allowPrivate: allowPrivateUpstream,
+        allowHttp: true,
+        timeoutMs
+      });
+
+      // Fallback cleanly if upstream model does not have --enable-auto-tool-choice configured
+      if (!response.ok && bodyPayload.tools) {
+        const errSnippet = await response.text();
+        if (errSnippet.toLowerCase().includes("tool") || response.status === 400 || response.status === 422) {
+          delete bodyPayload.tools;
+          delete bodyPayload.tool_choice;
+          response = await safeFetch(targetUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(bodyPayload),
+            allowPrivate: allowPrivateUpstream,
+            allowHttp: true,
+            timeoutMs
+          });
+        } else {
+          return res.status(response.status).json({ success: false, error: errSnippet || "Custom endpoint error" });
+        }
+      }
+
+      const text = await response.text();
+      if (!response.ok) {
+        let errorJson;
+        try { errorJson = JSON.parse(text); } catch {}
+        return res.status(response.status).json({
+          success: false,
+          error: errorJson?.error?.message || text || "Custom endpoint error"
+        });
+      }
+
+      let data: any;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        const snippet = text.trim().slice(0, 120);
+        if (text.trim().startsWith("<")) {
+          return res.status(500).json({ success: false, error: `Received HTML instead of JSON from ${targetUrl}. Verify your /v1 URL or tunnel status. Snippet: ${snippet}` });
+        }
+        return res.status(500).json({ success: false, error: `Invalid JSON response from custom endpoint. Snippet: ${snippet}` });
+      }
+
+      const msg = data.choices?.[0]?.message;
+      if (msg?.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0 && round < 2) {
+        loopMessages.push(msg);
+        for (const tc of msg.tool_calls) {
+          const toolName = tc.function?.name;
+          let args: any = {};
+          try { args = JSON.parse(tc.function?.arguments || "{}"); } catch {}
+          const tStart = Date.now();
+          const result = await executeLocalTool(toolName, args);
+          proxyToolCalls.push({
+            toolId: tc.id || toolName,
+            toolName,
+            input: args,
+            output: result,
+            success: result?.success !== false,
+            latencyMs: Date.now() - tStart
+          });
+          loopMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: toolName,
+            content: JSON.stringify(result)
+          });
+        }
+        continue;
+      }
+
+      return res.json({
+        success: true,
+        ...data,
+        toolCalls: proxyToolCalls.length ? proxyToolCalls : undefined
+      });
+    }
+  } catch (error: any) {
+    console.error("Custom AI Request Error:", error);
+    let errorMessage = error.name === "TimeoutError"
+      ? `GPU server request timed out after ${Math.round(timeoutMs / 1000)}s.`
+      : error.message;
+    if (error.code === 'ECONNREFUSED') {
+      errorMessage = `Could not connect to custom server (${error.address}:${error.port}). Verify the tunnel URL and make sure the server is running.`;
+    }
+    return res.status(500).json({ success: false, error: errorMessage });
+  }
+}));
+
+// Terminal error handler. Must be registered after all routes; without it a
+// rejecting async handler leaves the client hanging and can crash the process.
+// Bodies are deliberately generic in production: stack traces and provider
+// responses can contain credentials.
+const terminalErrorHandler = (
+  err: any,
+  req: express.Request,
+  res: express.Response,
+  _next: express.NextFunction
+) => {
+  // Map framework errors to their correct HTTP status. Without this, a multer
+  // LIMIT_FILE_SIZE (a client mistake) surfaced as a 500 and the client could
+  // not tell "too large" from "server broken".
+  let status = Number(err?.status || err?.statusCode) || 500;
+  if (err?.code === "LIMIT_FILE_SIZE") status = 413;
+  else if (err?.code === "LIMIT_FILE_COUNT" || err?.code === "LIMIT_UNEXPECTED_FILE") status = 400;
+  else if (err?.type === "entity.too.large") status = 413;
+  else if (typeof err?.code === "string" && err.code.startsWith("LIMIT_") && status === 500) status = 400;
+  const safeMessage = status >= 500 && process.env.NODE_ENV === "production"
+    ? "Internal server error."
+    : status >= 500
+      ? redactSecretsInText(err?.stack || err?.message || "Internal server error.")
+      : redactSecretsInText(err?.message || "Request failed.");
+  // Structured, fully redacted server-side diagnostics (Phase 2). Production
+  // omits stacks entirely; everything that is logged passes the redactor.
+  console.error(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      evt: "route_error",
+      method: req.method,
+      path: safeUrlForLog(req.originalUrl),
+      status,
+      message: redactSecretsInText(String(err?.message || "")),
+      ...(process.env.NODE_ENV === "production"
+        ? {}
+        : { stack: redactSecretsInText(String(err?.stack || "")) })
+    })
+  );
+  if (res.headersSent) return;
+  res.status(status).json({ success: false, error: safeMessage });
+};
+
+app.use(terminalErrorHandler);
+
+// Mount ALO Unified API Gateway (/v1/*) and Control-Plane (/api/gateway/*)
+// CORS is enabled ONLY for the public OpenAI-compatible surface (/v1), which is
+// designed to be called from browser clients. /api/* stays same-origin because
+// it can reach the control plane and server-side credentials.
+// CORS policy: production requires an explicit validated allowlist — the
+// old "*" default (any origin) is rejected there. See corsPolicy.ts.
+const CORS_POLICY = parseCorsPolicy(process.env.CORS_ALLOWED_ORIGINS, process.env.NODE_ENV);
+for (const warning of CORS_POLICY.warnings) {
+  console.warn(`[cors] ${warning}`);
+}
+
+function applyV1Cors(req: express.Request, res: express.Response) {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  res.setHeader("Vary", "Origin");
+  if (!isOriginAllowed(CORS_POLICY, origin)) return;
+  res.setHeader("Access-Control-Allow-Origin", corsAllowOriginValue(CORS_POLICY, origin));
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Authorization, Content-Type, x-api-key, x-goog-api-key, x-alo-compression, anthropic-version"
+  );
+  res.setHeader("Access-Control-Max-Age", "600");
+  // Deliberately no Access-Control-Allow-Credentials: /v1 auth is by
+  // explicit Authorization/x-api-key headers from approved origins only.
+}
+
+app.use("/v1", (req, res, next) => {
+  applyV1Cors(req, res);
+  if (req.method === "OPTIONS") return res.status(204).end();
+  return next();
+});
+
+app.use("/v1", createUnifiedGatewayV1Router());
+app.use("/api/gateway", createGatewayControlRouter());
+
+// Registered after the routers: Express resolves errors with the error
+// middleware that follows the failing layer, so without this second mount a
+// throw inside /v1 or /api/gateway would reach Express's default handler and
+// leak a stack trace (and the response shape) instead of the redacted JSON.
+app.use(terminalErrorHandler);
+
+// Lightweight health check for Ubuntu PM2 / Nginx / GitHub Actions deploy verification
+app.get(["/healthz", "/api/health"], (_req, res) => {
+  res.json({
+    ok: true,
+    status: "healthy",
+    service: "alo-ai-gateway",
+    uptimeSec: Math.floor(process.uptime()),
+    env: process.env.NODE_ENV || "development",
+    timestamp: new Date().toISOString()
   });
 });
 
-// --- Vite Dev Middleware / Production Static Server ---
-
-export async function startServer() {
-  assertEncryptionKeyConfiguredForProduction();
-  const isProd = process.env.NODE_ENV === 'production';
-  if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
+// Serve frontend build output or run Vite dev server
+async function startServer() {
+  if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+      server: {
+        middlewareMode: true,
+        hmr: false
+      },
+      appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir, { index: false }));
-    app.get('*', (req: Request, res: Response, next: NextFunction) => {
-      // SPA deep-links operate under /, /admin/ai/* and /dashboard/ai/*;
-      // everything under the API prefixes was already handled (or 404'd) above.
-      const isApiPath =
-        req.path.startsWith('/api/') ||
-        req.path.startsWith('/v1/') ||
-        (req.path.startsWith('/admin/') && !req.path.startsWith('/admin/ai'));
-      if (isApiPath) {
-        next();
-        return;
-      }
-      res.sendFile(path.join(distDir, 'index.html'));
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath));
+    app.get("*", (req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
+  // Phase 2: retro-fit async rejection capture over every route registered on
+  // the app (gateway routers wrap themselves in their factories). Belt and
+  // braces with the per-route `handle()` wrapper — idempotent per handler.
+  wrapAsyncRoutes(app);
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
-    loadState();
+  const httpServer = app.listen(PORT, "0.0.0.0", () => {
+    console.log(`ALO AI Server running on http://0.0.0.0:${PORT}`);
   });
 
-  // Periodic alert evaluation (default every 60 s; 0 disables). Unref'd so it never
-  // holds the process open; cleared on shutdown.
-  const alertIntervalMs = alertIntervalSeconds() * 1000;
-  const alertTimer = alertIntervalMs > 0
-    ? setInterval(() => {
-        runAlertEvaluation(loadState(), { channels: channelsFromEnv() }).catch((err) => {
-          console.error('[ALO AI Gateway] Alert evaluation failed:', (err as Error).message);
-        });
-      }, alertIntervalMs)
-    : null;
-  alertTimer?.unref();
-
-  // Graceful shutdown: stop accepting connections, drain in-flight requests,
-  // then exit. Force-exit after 10s so orchestrators are not held hostage.
-  let shuttingDown = false;
-  const shutdown = (signal: NodeJS.Signals) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[ALO AI Gateway] Received ${signal}; shutting down gracefully...`);
-    if (alertTimer) clearInterval(alertTimer);
-    const force = setTimeout(() => {
-      console.error('[ALO AI Gateway] Graceful shutdown timed out; forcing exit.');
-      process.exit(1);
-    }, 10_000);
-    force.unref();
-    server.close((err) => {
-      if (err) {
-        console.error('[ALO AI Gateway] Error while closing server:', err);
-        process.exit(1);
-      }
-      process.exit(0);
-    });
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
-
-  return server;
+  // Controlled failure handling: fatal process errors are logged (structured,
+  // redacted) and trigger a graceful drain instead of an abrupt abort or a
+  // silent continuation in a broken state. SIGTERM/SIGINT drain the same way
+  // so orchestrator restarts never kill in-flight requests mid-response.
+  const shutdown = createGracefulShutdown(httpServer);
+  installProcessGuards({ shutdown });
+  process.on("SIGTERM", () => shutdown("SIGTERM", 0));
+  process.on("SIGINT", () => shutdown("SIGINT", 0));
 }
 
-export { app };
-
-// Auto-start only when executed as the entrypoint (not when imported by tests).
-const isMainModule = (() => {
-  try {
-    return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-  } catch {
-    return true;
-  }
-})();
-
-if (isMainModule) {
-  startServer().catch((err) => {
-    console.error('[ALO AI Gateway] Fatal startup error:', err);
-    process.exit(1);
-  });
-}
+startServer();

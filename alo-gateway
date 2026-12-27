@@ -1,25 +1,32 @@
 #!/usr/bin/env node
 /**
- * ALO AI Gateway operator CLI.
+ * ALO AI Gateway operator CLI (adapted to the alo-ai runtime contract).
  *
  *   ./alo-gateway setup                 Idempotent first-time/production setup
  *   ./alo-gateway start|stop|restart    Process lifecycle (pidfile + logfile)
- *   ./alo-gateway status                PID, uptime, health
+ *   ./alo-gateway status                PID, health
  *   ./alo-gateway update                git pull + deps + build + restart
  *   ./alo-gateway doctor                Environment diagnostics
  *   ./alo-gateway backup                Snapshot data dir (+ manifest/sha256)
  *   ./alo-gateway restore <dir>         Verified restore from a backup
  *   ./alo-gateway test [-- <paths>]     Run the test suite
  *   ./alo-gateway logs [-f] [--tail N]  Tail gateway log
- *   ./alo-gateway providers discover    Health-check + discover models per provider
- *   ./alo-gateway providers verify      Health-check providers only
- *   ./alo-gateway models refresh        (Re)discover models on enabled providers
+ *   ./alo-gateway providers verify      Verify every provider account connection
+ *   ./alo-gateway providers discover    Verify + report discovered models per account
+ *   ./alo-gateway models refresh        Alias of "providers discover"
  *   ./alo-gateway security audit        Unauthenticated-exposure probes
  *   ./alo-gateway production-check      Production readiness gate (exit != 0 = blocked)
  *
+ * Runtime contract (matches alo-ai server.ts):
+ *   - build artifact : dist/server.cjs (esbuild bundle, see `npm run build`)
+ *   - health         : GET /healthz
+ *   - admin auth     : ALO_ADMIN_TOKEN, sent as "Authorization: Bearer <token>"
+ *   - secrets        : ALO_GATEWAY_SECRET (credential encryption master key)
+ *   - data           : ALO_GATEWAY_DATA_DIR (default ./tmp, same as the server)
+ *
  * Secrets are read from ./.env (or the process environment). They are never
- * printed. Setup is idempotent: existing .env values, users, keys,
- * credentials and the data directory are never overwritten or deleted.
+ * printed. Setup is idempotent: existing .env values, keys, credentials and the
+ * data directory are never overwritten or deleted.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -33,6 +40,7 @@ const PID_FILE = path.join(RUNTIME_DIR, 'gateway.pid');
 const LOG_FILE = path.join(RUNTIME_DIR, 'gateway.log');
 const ENV_FILE = path.join(ROOT, '.env');
 const BACKUP_ROOT = path.join(ROOT, 'backups');
+const SERVER_BUNDLE = path.join(ROOT, 'dist', 'server.cjs');
 
 // ---------------------------------------------------------------- utilities
 function readEnvFile(file) {
@@ -61,7 +69,7 @@ function baseUrl() {
   return `http://127.0.0.1:${port()}`;
 }
 function dataDir() {
-  return env('ALO_GATEWAY_DATA_DIR') || env('GATEWAY_DATA_DIR') || path.join(ROOT, 'data');
+  return env('ALO_GATEWAY_DATA_DIR') || path.join(ROOT, 'tmp');
 }
 const paint = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
 const ok = (s) => console.log(`  ${paint('32', 'PASS')} ${s}`);
@@ -99,12 +107,10 @@ async function httpJson(urlPath, { method = 'GET', token, body, timeoutMs = 1500
     clearTimeout(timer);
   }
 }
-async function adminToken() {
-  const passcode = env('ALO_ADMIN_PASSCODE');
-  if (!passcode) throw new Error('ALO_ADMIN_PASSCODE is not set (in environment or .env). Run ./alo-gateway setup first.');
-  const { status, data } = await httpJson('/api/auth/login', { method: 'POST', body: { password: passcode } });
-  if (status !== 200 || !data?.token) throw new Error(`Admin login failed (HTTP ${status}). Check ALO_ADMIN_PASSCODE and that the gateway is running.`);
-  return data.token;
+function adminToken() {
+  const token = env('ALO_ADMIN_TOKEN');
+  if (!token) throw new Error('ALO_ADMIN_TOKEN is not set (in environment or .env). Run ./alo-gateway setup first.');
+  return token;
 }
 function readPid() {
   try {
@@ -121,7 +127,7 @@ async function waitHealthy(timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const { status } = await httpJson('/health', { timeoutMs: 3000 });
+      const { status } = await httpJson('/healthz', { timeoutMs: 3000 });
       if (status === 200) return true;
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 1000));
@@ -131,26 +137,26 @@ async function waitHealthy(timeoutMs = 60000) {
 function sha256File(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
+const hexSecret = (bytes) => crypto.randomBytes(bytes).toString('hex');
 
 // ---------------------------------------------------------------- commands
 async function cmdStart() {
   ensureRuntime();
   const existing = readPid();
   if (existing) { info(`Gateway already running (pid ${existing}).`); return 0; }
-  const distServer = path.join(ROOT, 'dist', 'server.js');
-  if (!fs.existsSync(distServer)) {
-    fail('dist/server.js not found. Run ./alo-gateway setup (or npm run build) first.');
+  if (!fs.existsSync(SERVER_BUNDLE)) {
+    fail('dist/server.cjs not found. Run ./alo-gateway setup (or npm run build) first.');
     return 1;
   }
   const logFd = fs.openSync(LOG_FILE, 'a');
   const childEnv = { ...fileEnv, ...process.env, PORT: String(port()) };
-  const child = spawn(process.execPath, [distServer], {
+  const child = spawn(process.execPath, [SERVER_BUNDLE], {
     cwd: ROOT, detached: true, stdio: ['ignore', logFd, logFd], env: childEnv,
   });
   child.unref();
   fs.writeFileSync(PID_FILE, `${child.pid}\n`);
   info(`Gateway starting (pid ${child.pid}) on port ${port()}...`);
-  if (await waitHealthy()) { ok(`Healthy at ${baseUrl()}/health`); return 0; }
+  if (await waitHealthy()) { ok(`Healthy at ${baseUrl()}/healthz`); return 0; }
   fail(`Gateway did not become healthy within 60s. See ${LOG_FILE} (./alo-gateway logs).`);
   return 1;
 }
@@ -186,7 +192,7 @@ async function cmdStatus() {
     info('Process: not running (no live pidfile)');
   }
   try {
-    const { status, data } = await httpJson('/health', { timeoutMs: 5000 });
+    const { status, data } = await httpJson('/healthz', { timeoutMs: 5000 });
     if (status === 200) {
       ok(`Health HTTP 200 — ${JSON.stringify(data).slice(0, 200)}`);
     } else {
@@ -205,16 +211,18 @@ function cmdDoctor() {
   head('Doctor — environment diagnostics');
   let failures = 0;
   const nodeMajor = Number(process.versions.node.split('.')[0]);
-  if (nodeMajor >= 18) ok(`Node ${process.version}`); else { fail(`Node ${process.version} — >= 18 required`); failures++; }
+  if (nodeMajor >= 22) ok(`Node ${process.version}`); else { fail(`Node ${process.version} — >= 22 required`); failures++; }
   if (fs.existsSync(path.join(ROOT, 'node_modules'))) ok('Dependencies installed (node_modules present)');
   else { fail('node_modules missing — run: npm ci'); failures++; }
-  if (fs.existsSync(path.join(ROOT, 'dist', 'server.js'))) ok('Build artifact dist/server.js present');
-  else warn('dist/server.js missing — run ./alo-gateway setup or npm run build');
-  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
-  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('PROVIDER_CREDENTIAL_ENCRYPTION_KEY set (value not shown)');
-  else { fail('PROVIDER_CREDENTIAL_ENCRYPTION_KEY missing/short — production requires a persistent key; run setup'); failures++; }
-  if (env('ALO_ADMIN_PASSCODE').length >= 12) ok('ALO_ADMIN_PASSCODE set (length ok, value not shown)');
-  else { warn('ALO_ADMIN_PASSCODE missing/short — admin bootstrap will be unavailable; run setup'); }
+  if (fs.existsSync(SERVER_BUNDLE)) ok('Build artifact dist/server.cjs present');
+  else warn('dist/server.cjs missing — run ./alo-gateway setup or npm run build');
+  const secret = env('ALO_GATEWAY_SECRET');
+  if (secret.length >= 32) ok('ALO_GATEWAY_SECRET set (value not shown)');
+  else { fail('ALO_GATEWAY_SECRET missing/short — production requires a persistent key; run setup'); failures++; }
+  const token = env('ALO_ADMIN_TOKEN');
+  if (token.length >= 32) ok('ALO_ADMIN_TOKEN set (length ok, value not shown)');
+  else if (token.length >= 16) warn('ALO_ADMIN_TOKEN is short (<32 chars) — run setup to regenerate for new installs');
+  else { fail('ALO_ADMIN_TOKEN missing — admin routes fail closed (503); run setup'); failures++; }
   try {
     fs.mkdirSync(dataDir(), { recursive: true });
     fs.accessSync(dataDir(), fs.constants.W_OK);
@@ -255,7 +263,7 @@ async function cmdBackup() {
   }
   fs.writeFileSync(path.join(dest, 'manifest.json'), JSON.stringify(manifest, null, 2));
   ok(`Backup written: ${dest} (${manifest.files.length} file(s), manifest.json included)`);
-  info('NOTE: .env (secrets) is NOT included. Store it separately and keep the encryption key with the backup.');
+  info('NOTE: .env (secrets) is NOT included. Store ALO_GATEWAY_SECRET and ALO_ADMIN_TOKEN separately — without the secret, backed-up credentials cannot be decrypted.');
   return 0;
 }
 
@@ -287,10 +295,9 @@ async function cmdRestore(backupDir) {
 }
 
 function cmdTest(extraArgs) {
-  const args = ['test', ...(extraArgs.length ? extraArgs : [])];
-  // Default: full suite via npm test. With args: npx tsx --test <paths>.
+  // Default: full suite via npm test. With args: tsx --test <paths>.
   if (extraArgs.length) return run('npx', ['tsx', '--test', ...extraArgs]);
-  return run('npm', args);
+  return run('npm', ['test']);
 }
 
 function cmdLogs(args) {
@@ -321,31 +328,30 @@ function cmdLogs(args) {
   return 0;
 }
 
+// Provider accounts are verified through the admin control plane:
+//   POST /api/gateway/accounts/verify-all  -> { results: [{ accountId, provider, label, ok, healthStatus, discoveredModels, ... }] }
 async function cmdProviders(action) {
-  const token = await adminToken();
-  const { status, data } = await httpJson('/admin/providers', { token });
-  const providers = Array.isArray(data) ? data : (data?.providers ?? data?.data);
-  if (status !== 200 || !Array.isArray(providers)) { fail(`Could not list providers (HTTP ${status}).`); return 1; }
-  head(`Providers ${action} — ${providers.length} configured`);
+  const token = adminToken();
+  const { status, data } = await httpJson('/api/gateway/accounts/verify-all', { method: 'POST', token, body: {}, timeoutMs: 120000 });
+  if (status !== 200 || !Array.isArray(data?.results)) {
+    fail(`Could not verify provider accounts (HTTP ${status}). Is the gateway running and ALO_ADMIN_TOKEN correct?`);
+    return 1;
+  }
+  const results = data.results;
+  head(`Providers ${action} — ${results.length} account(s)`);
   let failures = 0;
-  for (const p of providers) {
-    const label = `${p.name} [${p.id}]`;
-    if (action === 'verify') {
-      try {
-        const r = await httpJson(`/admin/providers/${encodeURIComponent(p.id)}/finish-connect`, { method: 'POST', token, body: { healthCheck: true, discover: false }, timeoutMs: 30000 });
-        const healthy = r.data?.healthStatus ?? 'unknown';
-        info(`${label}: health -> ${healthy} (HTTP ${r.status})`);
-        if (r.status !== 200) failures++;
-      } catch (err) { warn(`${label}: health check error: ${err.message}`); failures++; }
+  for (const r of results) {
+    const label = `${r.label || r.accountId} [${r.provider}]`;
+    const models = Array.isArray(r.discoveredModels) ? r.discoveredModels.length : 0;
+    if (r.ok) {
+      ok(`${label}: health=${r.healthStatus}${action === 'discover' ? ` discovered=${models}` : ''}`);
     } else {
-      try {
-        const r = await httpJson(`/admin/providers/${encodeURIComponent(p.id)}/finish-connect`, { method: 'POST', token, body: { healthCheck: true, discover: true }, timeoutMs: 60000 });
-        if (r.status === 200) ok(`${label}: health=${r.data.healthStatus} discovered=${r.data.discoveredCount} registered=${r.data.registeredCount}`);
-        else { warn(`${label}: finish-connect HTTP ${r.status} — ${JSON.stringify(r.data).slice(0, 160)}`); failures++; }
-      } catch (err) { warn(`${label}: finish-connect error: ${err.message}`); failures++; }
+      warn(`${label}: health=${r.healthStatus ?? 'unknown'}${r.error ? ` — ${String(r.error).slice(0, 160)}` : ''}`);
+      failures++;
     }
   }
-  info(failures === 0 ? 'All providers processed.' : `${failures} provider(s) had problems (see above).`);
+  if (results.length === 0) info('No provider accounts configured yet. Connect providers in the admin console.');
+  info(failures === 0 ? 'All provider accounts processed.' : `${failures} account(s) had problems (see above).`);
   return failures === 0 ? 0 : 1;
 }
 
@@ -356,13 +362,13 @@ async function cmdModelsRefresh() {
 async function cmdSecurityAudit() {
   head('Security audit — unauthenticated exposure probes');
   let failures = 0;
+  // Admin/control-plane routes must refuse requests without the admin token or a session.
   const probes = [
-    ['GET /admin/overview', '/admin/overview', { method: 'GET' }],
-    ['GET /admin/keys', '/admin/keys', { method: 'GET' }],
-    ['POST /api/decisions/classify', '/api/decisions/classify', { method: 'POST', body: {} }],
-    ['POST /api/thinking/analyze', '/api/thinking/analyze', { method: 'POST', body: {} }],
-    ['POST /api/playground/run', '/api/playground/run', { method: 'POST', body: {} }],
-    // /v1/models is an intentional public catalog (discoverability); probed separately below for secret leakage.
+    ['GET /api/credentials', '/api/credentials', { method: 'GET' }],
+    ['GET /api/gateway/state', '/api/gateway/state', { method: 'GET' }],
+    ['POST /api/gateway/accounts/verify-all', '/api/gateway/accounts/verify-all', { method: 'POST', body: {} }],
+    ['POST /api/chat', '/api/chat', { method: 'POST', body: {} }],
+    ['POST /api/tool/run', '/api/tool/run', { method: 'POST', body: {} }],
   ];
   for (const [label, urlPath, opts] of probes) {
     try {
@@ -371,39 +377,25 @@ async function cmdSecurityAudit() {
       else { fail(`${label} -> HTTP ${status} (EXPECTED 401/403!)`); failures++; }
     } catch (err) { fail(`${label}: probe error: ${err.message}`); failures++; }
   }
-  // Public catalog endpoints must not leak secrets or config status.
-  for (const [label, urlPath] of [['GET /v1/models', '/v1/models'], ['GET /v1/providers', '/v1/providers']]) {
-    try {
-      const { status, data } = await httpJson(urlPath, { timeoutMs: 8000 });
-      const raw = JSON.stringify(data ?? '');
-      const leaked = ['accountHint', 'encryptedAccessToken', 'apiKey', 'hasEnvKey', 'hasStoredCredential', 'ownerEmail', 'ciphertext'].filter((k) => raw.includes(`"${k}"`));
-      if (status === 200 && leaked.length === 0) ok(`${label} public but secret-free`);
-      else { fail(`${label} -> HTTP ${status}${leaked.length ? ` leaks: ${leaked.join(', ')}` : ''}`); failures++; }
-    } catch (err) { fail(`${label}: probe error: ${err.message}`); failures++; }
-  }
-  // Security headers on the public health endpoint.
+  // The public /v1 API requires a gateway client key; it must not serve catalog data anonymously.
   try {
-    const { status, headers } = await httpJson('/health', { timeoutMs: 8000 });
+    const { status, data } = await httpJson('/v1/models', { timeoutMs: 8000 });
+    const raw = JSON.stringify(data ?? '');
+    const leaked = ['apiKey', 'encryptedSecret', 'keyHash', 'ciphertext', 'accountHint'].filter((k) => raw.includes(`"${k}"`));
+    if (status === 401 && leaked.length === 0) ok('GET /v1/models -> HTTP 401 (client key required)');
+    else { fail(`GET /v1/models -> HTTP ${status}${leaked.length ? ` leaks: ${leaked.join(', ')}` : ''}`); failures++; }
+  } catch (err) { fail(`GET /v1/models: probe error: ${err.message}`); failures++; }
+  // Security headers on the health endpoint.
+  try {
+    const { status, headers } = await httpJson('/healthz', { timeoutMs: 8000 });
     if (status === 200) {
       const present = ['x-content-type-options', 'content-security-policy'].filter((h) => headers.get(h));
-      if (present.length === 2) ok('Security headers present on /health (nosniff + CSP)');
-      else warn(`Missing security headers on /health: ${['x-content-type-options', 'content-security-policy'].filter((h) => !headers.get(h)).join(', ')}`);
+      if (present.length === 2) ok('Security headers present on /healthz (nosniff + CSP)');
+      else warn(`Missing security headers on /healthz: ${['x-content-type-options', 'content-security-policy'].filter((h) => !headers.get(h)).join(', ')}`);
+    } else {
+      warn(`/healthz returned HTTP ${status}; header check skipped.`);
     }
-  } catch (err) { warn(`/health probe failed: ${err.message}`); }
-  // Config posture (booleans only — never values).
-  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
-  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('Persistent encryption key configured');
-  else { fail('No persistent encryption key — stored credentials will use an ephemeral dev key and be lost on restart'); failures++; }
-  try {
-    const token = await adminToken();
-    const { data } = await httpJson('/admin/routing', { token });
-    const policy = data?.routingPolicy ?? data;
-    if (policy) {
-      if (policy.allowPaidFallback === false) ok('Paid fallback is DISABLED in routing policy');
-      else { warn(`Paid fallback state: allowPaidFallback=${policy.allowPaidFallback} — directive requires OFF unless explicitly enabled by an admin`); }
-      if (policy.enablePaidModels === false) ok('Paid models disabled in routing policy');
-    }
-  } catch (err) { warn(`Could not read routing policy for posture check: ${err.message}`); }
+  } catch (err) { warn(`/healthz probe failed: ${err.message}`); }
   info(failures === 0 ? '\nSecurity audit: no blocking findings.' : `\nSecurity audit: ${failures} blocking finding(s).`);
   return failures === 0 ? 0 : 1;
 }
@@ -412,41 +404,43 @@ async function cmdProductionCheck() {
   head('Production readiness check');
   const blockers = [];
   const notes = [];
-  const encKey = env('PROVIDER_CREDENTIAL_ENCRYPTION_KEY');
-  if (/^[0-9a-fA-F]{64}$/.test(encKey) || encKey.length >= 32) ok('Persistent credential encryption key configured');
-  else blockers.push('PROVIDER_CREDENTIAL_ENCRYPTION_KEY missing/short — stored credentials would be undecryptable after restart');
-  if (env('ALO_ADMIN_PASSCODE').length >= 12) ok('Admin passcode configured');
-  else blockers.push('ALO_ADMIN_PASSCODE missing/short — no secure admin bootstrap');
-  const cors = env('ALO_CORS_ORIGINS');
-  if (cors && cors.includes('*')) blockers.push('ALO_CORS_ORIGINS contains wildcard *');
+  const secret = env('ALO_GATEWAY_SECRET');
+  if (secret.length >= 32) ok('Persistent credential encryption secret configured (ALO_GATEWAY_SECRET)');
+  else blockers.push('ALO_GATEWAY_SECRET missing/short — stored credentials would be undecryptable after restart');
+  const token = env('ALO_ADMIN_TOKEN');
+  if (token.length >= 32) ok('Admin token configured (ALO_ADMIN_TOKEN)');
+  else blockers.push('ALO_ADMIN_TOKEN missing/short (<32 chars) — generate with: openssl rand -hex 32');
+  const cors = env('CORS_ALLOWED_ORIGINS');
+  if (cors && cors.split(',').map((s) => s.trim()).includes('*')) blockers.push('CORS_ALLOWED_ORIGINS contains wildcard *');
   else if (cors) ok('CORS origins explicitly configured');
-  else notes.push('ALO_CORS_ORIGINS unset — gateway default (same-origin + APP_URL) applies; set explicitly for production');
-  const appUrl = env('APP_URL') || env('ALO_APP_URL');
+  else notes.push('CORS_ALLOWED_ORIGINS unset — /v1 CORS is disabled for browsers; set explicit origins for browser apps');
+  const appUrl = env('APP_URL');
   if (/^https:\/\//.test(appUrl)) ok(`APP_URL is HTTPS (${appUrl})`);
   else if (env('NODE_ENV') === 'production') blockers.push(`APP_URL must be an HTTPS origin in production (current: ${appUrl || 'unset'}) — terminate TLS at a reverse proxy`);
-  else notes.push(`APP_URL is not set to an HTTPS origin (current: ${appUrl || 'unset'}) — put the gateway behind TLS before exposing it`);
+  else notes.push(`APP_URL is not an HTTPS origin (current: ${appUrl || 'unset'}) — put the gateway behind TLS before exposing it`);
+  if (env('ALO_ALLOW_PRIVATE_UPSTREAM').toLowerCase() === 'true') blockers.push('ALO_ALLOW_PRIVATE_UPSTREAM=true — SSRF guard relaxed; leave false unless a local engine requires it');
+  else ok('Private upstream addresses blocked (ALO_ALLOW_PRIVATE_UPSTREAM not enabled)');
+  if (!env('TRUST_PROXY')) notes.push('TRUST_PROXY unset — set it to the number of reverse proxies in front of the gateway so rate limiting sees client IPs');
   try {
-    const { status } = await httpJson('/health', { timeoutMs: 5000 });
+    const { status } = await httpJson('/healthz', { timeoutMs: 5000 });
     if (status === 200) ok('Gateway healthy');
     else blockers.push(`Health endpoint HTTP ${status}`);
-  } catch { blockers.push('Gateway not reachable on /health — start it with ./alo-gateway start'); }
+  } catch { blockers.push('Gateway not reachable on /healthz — start it with ./alo-gateway start'); }
   try {
-    const token = await adminToken();
-    const { data } = await httpJson('/admin/routing', { token });
-    const policy = data?.routingPolicy ?? data;
-    if (policy?.allowPaidFallback === false) ok('Paid fallback disabled (free-first invariant)');
-    else if (policy) blockers.push('Paid fallback is ENABLED — directive requires it OFF by default');
-  } catch (err) { notes.push(`Routing policy check skipped: ${err.message}`); }
+    const { status } = await httpJson('/api/gateway/state', { timeoutMs: 5000 });
+    if (status === 401 || status === 403) ok('Control plane rejects unauthenticated requests');
+    else blockers.push(`Control plane answered unauthenticated request with HTTP ${status}`);
+  } catch (err) { notes.push(`Control-plane auth check skipped: ${err.message}`); }
   if (fs.existsSync(BACKUP_ROOT) && fs.readdirSync(BACKUP_ROOT).length > 0) ok('At least one backup exists under backups/');
   else notes.push('No backups yet — run ./alo-gateway backup (and schedule it)');
-  notes.push('Single-instance JSON store: suitable for one gateway host. For multi-instance HA, migrate to PostgreSQL + Redis (see docs/operations/BACKUP_AND_RESTORE.md).');
+  notes.push('Single-instance JSON store: suitable for one gateway host. For multi-instance HA, a shared database is required (see docs/operations/BACKUP_AND_RESTORE.md).');
   for (const n of notes) warn(n);
   if (blockers.length) {
     head('NOT PRODUCTION READY — blockers:');
     for (const b of blockers) fail(b);
     return 1;
   }
-  head('PRODUCTION READY (configuration gates passed; provider credentials and live upstreams still require per-provider TESTING — see PROVIDER_GUIDE.md)');
+  head('PRODUCTION READY (configuration gates passed; provider credentials and live upstreams still require per-provider verification — see docs/PROVIDER_GUIDE.md)');
   return 0;
 }
 
@@ -469,18 +463,18 @@ async function cmdSetup() {
   head('ALO AI Gateway setup — phase 1/9: environment inspection');
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   info(`Node ${process.version}; platform ${process.platform}/${process.arch}; root ${ROOT}`);
-  if (nodeMajor < 18) { fail('Node >= 18 required.'); return 1; }
+  if (nodeMajor < 22) { fail('Node >= 22 required (see .nvmrc).'); return 1; }
   ok('Node version acceptable');
 
   head('phase 2/9: repository preparation (deps, typecheck, tests, build)');
   if (run('npm', ['ci']) !== 0) { fail('npm ci failed — see output above.'); return 1; }
   ok('Dependencies installed from lockfile');
-  if (run('npx', ['tsc', '--noEmit']) !== 0) { fail('Typecheck failed.'); return 1; }
-  ok('TypeScript strict check passed');
+  if (run('npm', ['run', 'lint']) !== 0) { fail('Typecheck failed.'); return 1; }
+  ok('TypeScript checks passed (standard + strict)');
   if (run('npm', ['test']) !== 0) { fail('Test suite failed. Setup aborted before deployment.'); return 1; }
   ok('Test suite passed');
   if (run('npm', ['run', 'build']) !== 0) { fail('Build failed.'); return 1; }
-  ok('Build produced dist/server.js + SPA');
+  ok('Build produced dist/server.cjs + SPA');
 
   head('phase 3/9: configuration (idempotent; existing values never overwritten)');
   const updates = {};
@@ -489,13 +483,13 @@ async function cmdSetup() {
     updates[name] = value;
     info(`${name}: generated (${why}; value not printed)`);
   };
-  setIfMissing('PROVIDER_CREDENTIAL_ENCRYPTION_KEY', crypto.randomBytes(32).toString('hex'), 'persistent 256-bit key');
-  setIfMissing('ALO_ADMIN_PASSCODE', crypto.randomBytes(18).toString('base64url'), 'initial admin bootstrap passcode — retrieve from .env on the host');
+  setIfMissing('ALO_GATEWAY_SECRET', hexSecret(32), 'persistent 256-bit credential encryption key');
+  setIfMissing('ALO_ADMIN_TOKEN', hexSecret(32), 'admin control-plane token — retrieve from .env on the host');
   setIfMissing('PORT', '3000', 'default gateway port');
   if (Object.keys(updates).length) {
     const prefix = fs.existsSync(ENV_FILE) ? '' : '# ALO AI Gateway — generated by ./alo-gateway setup\n';
     const lines = Object.entries(updates).map(([k, v]) => `${k}=${v}`);
-    fs.appendFileSync(ENV_FILE, `${prefix}${lines.join('\n')}\n`);
+    fs.appendFileSync(ENV_FILE, `${prefix}${lines.join('\n')}\n`, { mode: 0o600 });
     reloadEnv();
     ok(`Wrote ${Object.keys(updates).length} new setting(s) to .env`);
   } else {
@@ -504,7 +498,7 @@ async function cmdSetup() {
   info('Secrets live only in .env (git-ignored). Never commit or print them.');
 
   head('phase 4/9: infrastructure (data dir, compose sanity)');
-  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
   ok(`Data dir ready: ${dataDir()}`);
   const compose = path.join(ROOT, 'docker-compose.yml');
   if (fs.existsSync(compose)) {
@@ -512,61 +506,48 @@ async function cmdSetup() {
     if (d.status === 0) ok('docker-compose.yml validates (docker compose config)');
     else warn('docker-compose.yml present but docker validation unavailable/failed — local process mode will be used');
   } else {
-    info('No docker-compose.yml — local process mode (single-instance JSON store).');
+    info('No docker-compose.yml — local process mode.');
   }
 
   head('phase 5/9: deployment (start + health)');
   const started = await cmdStart();
   if (started !== 0) { fail('Gateway failed to start — inspect ./alo-gateway logs.'); return 1; }
 
-  head('phase 6/9: provider discovery (verified presets + local engines)');
-  try {
-    const token = await adminToken();
-    const { data } = await httpJson('/admin/providers/presets', { token });
-    const presets = Array.isArray(data) ? data : (data?.presets ?? []);
-    info(`${presets.length} verified provider presets available in the admin UI.`);
-    const checks = [
-      ['Ollama (default)', 'http://127.0.0.1:11434/api/tags'],
-      ['vLLM (default)', 'http://127.0.0.1:8000/v1/models'],
-      ['LM Studio (default)', 'http://127.0.0.1:1234/v1/models'],
-    ];
-    for (const [label, url] of checks) {
-      try {
-        const c = new AbortController();
-        const t = setTimeout(() => c.abort(), 2500);
-        const r = await fetch(url, { signal: c.signal });
-        clearTimeout(t);
-        info(`${label}: reachable (HTTP ${r.status}) at ${url} — add it in /admin/ai/providers if not present`);
-      } catch { info(`${label}: not reachable at ${url} (optional — gateway works without local engines)`); }
-    }
-  } catch (err) {
-    warn(`Provider catalog check skipped: ${err.message}`);
+  head('phase 6/9: local engine discovery (optional)');
+  info('Provider presets and credentials are managed in the admin console (encrypted at rest).');
+  const checks = [
+    ['Ollama (default)', 'http://127.0.0.1:11434/api/tags'],
+    ['vLLM (default)', 'http://127.0.0.1:8000/v1/models'],
+    ['LM Studio (default)', 'http://127.0.0.1:1234/v1/models'],
+  ];
+  for (const [label, url] of checks) {
+    try {
+      const c = new AbortController();
+      const t = setTimeout(() => c.abort(), 2500);
+      const r = await fetch(url, { signal: c.signal });
+      clearTimeout(t);
+      info(`${label}: reachable (HTTP ${r.status}) at ${url} — add it in the admin console if not present`);
+    } catch { info(`${label}: not reachable at ${url} (optional — gateway works without local engines)`); }
   }
-  info('No credentials are fabricated. Connect providers in the admin UI (OAuth/API key/local) — see PROVIDER_GUIDE.md.');
+  info('No credentials are fabricated. Connect providers in the admin console — see docs/PROVIDER_GUIDE.md.');
 
   head('phase 7/9: security verification');
   await cmdSecurityAudit();
 
-  head('phase 8/9: final verification (health + routing policy)');
-  try {
-    const token = await adminToken();
-    const { data } = await httpJson('/admin/routing', { token });
-    const policy = data?.routingPolicy ?? data;
-    if (policy?.allowPaidFallback === false) ok('Free-first invariant: paid fallback OFF');
-    else warn('Paid fallback state could not be confirmed OFF — check Admin → Routing');
-  } catch (err) { warn(`Routing verification skipped: ${err.message}`); }
+  head('phase 8/9: final verification (production gate)');
+  const gate = await cmdProductionCheck();
+  if (gate !== 0) warn('Production gate has blockers — setup is complete for local use, but do not expose this host until they are resolved.');
 
   head('phase 9/9: final report');
   info(`Gateway URL (local): ${baseUrl()}`);
-  info(`Admin UI:            ${baseUrl()}/admin`);
-  info(`Health:              ${baseUrl()}/health`);
+  info(`Health:              ${baseUrl()}/healthz`);
   info(`Logs:                ./alo-gateway logs`);
   info(`Backup:              ./alo-gateway backup`);
   info('');
   info('Next manual steps (cannot be automated safely):');
-  info('  1. Put the gateway behind HTTPS (reverse proxy / TLS) and set APP_URL + ALO_CORS_ORIGINS.');
-  info('  2. In the admin UI: connect providers, then run discovery (Providers → Finish connect).');
-  info('  3. Create client API keys for Claude Code / OpenAI-compatible apps (Admin → API Keys).');
+  info('  1. Put the gateway behind HTTPS (reverse proxy / TLS) and set APP_URL + CORS_ALLOWED_ORIGINS + TRUST_PROXY.');
+  info('  2. In the admin console: connect providers and verify them (./alo-gateway providers verify).');
+  info('  3. Create client API keys for OpenAI-compatible apps (admin console → API keys).');
   info('  4. Run ./alo-gateway production-check and resolve every blocker.');
   ok('Setup complete (idempotent — safe to re-run).');
   return 0;
@@ -598,7 +579,7 @@ async function main() {
       break;
     case 'models': if (sub === 'refresh') return cmdModelsRefresh(); break;
     default:
-      console.log(`ALO AI Gateway CLI\n\nUsage:\n  ./alo-gateway setup                         Idempotent setup (9 phases)\n  ./alo-gateway start|stop|restart|status   Process lifecycle\n  ./alo-gateway update                        git pull + deps + build + restart\n  ./alo-gateway doctor                        Environment diagnostics\n  ./alo-gateway backup | restore <dir>        Verified backup/restore\n  ./alo-gateway test [paths...]               Run tests\n  ./alo-gateway logs [-f] [--tail N]          Tail logs\n  ./alo-gateway providers discover|verify     Provider health + model discovery\n  ./alo-gateway models refresh                Rediscover models on enabled providers\n  ./alo-gateway security audit                Unauthenticated-exposure probes\n  ./alo-gateway production-check              Production readiness gate\n`);
+      console.log(`ALO AI Gateway CLI\n\nUsage:\n  ./alo-gateway setup                         Idempotent setup (9 phases)\n  ./alo-gateway start|stop|restart|status   Process lifecycle\n  ./alo-gateway update                        git pull + deps + build + restart\n  ./alo-gateway doctor                        Environment diagnostics\n  ./alo-gateway backup | restore <dir>        Verified backup/restore\n  ./alo-gateway test [paths...]               Run tests\n  ./alo-gateway logs [-f] [--tail N]          Tail logs\n  ./alo-gateway providers verify|discover     Verify provider accounts (+ model discovery)\n  ./alo-gateway models refresh                Alias of providers discover\n  ./alo-gateway security audit                Unauthenticated-exposure probes\n  ./alo-gateway production-check              Production readiness gate\n`);
       return command ? 1 : 0;
   }
   console.error(`Unknown or incomplete command: ${[command, sub].filter(Boolean).join(' ')}`);
