@@ -83,12 +83,12 @@ export function RoutingView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Routing & Policy Gate
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Free-first routing governance paired with calibrated yes/no, alias choice, and complexity rubric scoring via Gemini Decision 2.
           </p>
         </div>
@@ -96,7 +96,7 @@ export function RoutingView({
           type="button"
           onClick={handleSavePolicy}
           disabled={saving}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 rounded-lg hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary rounded-lg hover:bg-secondary transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           {isAdmin ? <Save className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
           {saving ? 'Saving...' : 'Save Policy'}
@@ -104,19 +104,19 @@ export function RoutingView({
       </div>
 
       {saveMsg && (
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 px-4 py-3 text-xs text-slate-800 dark:text-slate-200">
+        <div className="rounded-lg border border-line bg-surface-subtle/80 px-4 py-3 text-xs text-foreground ">
           {saveMsg}
         </div>
       )}
 
       {/* Live Gemini Decision 2 Intelligent Router & Rubric Scorer */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
+        <div className="px-5 py-4 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm font-semibold text-foreground ">
               Decisions API Request Classifier & Policy Gate
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-muted ">
               Model: <span className="font-mono">gemini-decision-2</span> · Zero generated output tokens · Calibrated noul / choice / score checks
             </p>
           </div>
@@ -124,7 +124,7 @@ export function RoutingView({
 
         <form onSubmit={handleClassify} className="p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-xs font-medium text-foreground mb-1.5">
               Incoming Request Prompt to Evaluate
             </label>
             <textarea
@@ -132,17 +132,17 @@ export function RoutingView({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="Paste any user query or Claude Code task to score routing tier, tool necessity, reasoning depth, and policy risk..."
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
+              className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-focus/30 focus:border-brand/30"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-xs text-foreground cursor-pointer">
               <input
                 type="checkbox"
                 checked={hasTools}
                 onChange={(e) => setHasTools(e.target.checked)}
-                className="rounded border-slate-300 dark:border-slate-700 text-teal-600 focus:ring-teal-600"
+                className="rounded border-line-strong text-brand focus:ring-focus"
               />
               Caller supplied tool definitions
             </label>
@@ -150,7 +150,7 @@ export function RoutingView({
             <button
               type="submit"
               disabled={classifying}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-600 hover:bg-teal-500 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary hover:bg-primary rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               <Send className="h-3.5 w-3.5" />
               {classifying ? 'Scoring...' : 'Evaluate Routing Decision'}
@@ -158,21 +158,21 @@ export function RoutingView({
           </div>
 
           {decisionError && (
-            <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+            <div className="rounded-lg border border-error/40 bg-error-soft px-4 py-3 text-xs text-error ">
               {decisionError}
             </div>
           )}
 
           {decisionResult && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
+            <div className="pt-4 border-t border-line space-y-5">
               <div className="flex flex-wrap items-baseline justify-between gap-3">
                 <div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Recommended Route Alias</p>
-                  <p className="text-xl font-semibold font-mono text-teal-700 dark:text-teal-400">
+                  <p className="text-xs text-muted ">Recommended Route Alias</p>
+                  <p className="text-xl font-semibold font-mono text-brand ">
                     {decisionResult.recommendedAlias}
                   </p>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                <p className="text-xs text-muted font-mono tabular-nums">
                   Confidence {(decisionResult.aliasConfidence * 100).toFixed(1)}% · {decisionResult.totalInputTokens} in / {decisionResult.totalOutputTokens} out tokens · {decisionResult.latencyMs} ms
                 </p>
               </div>
@@ -180,20 +180,20 @@ export function RoutingView({
               {/* Choice Probabilities */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-2.5">
-                  <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Alias Probabilities (choice)</p>
+                  <p className="text-xs font-medium text-foreground ">Alias Probabilities (choice)</p>
                   {Object.entries(decisionResult.aliasProbabilities)
                     .sort(([, a], [, b]) => b - a)
                     .map(([alias, prob]) => (
                       <div key={alias} className="space-y-1">
                         <div className="flex justify-between text-xs">
-                          <span className="font-mono text-slate-800 dark:text-slate-200">{alias}</span>
-                          <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          <span className="font-mono text-foreground ">{alias}</span>
+                          <span className="font-mono tabular-nums text-muted ">
                             {(prob * 100).toFixed(1)}%
                           </span>
                         </div>
-                        <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-1.5 rounded-full bg-surface-subtle overflow-hidden">
                           <div
-                            className="h-full bg-teal-600 rounded-full transition-all"
+                            className="h-full bg-primary rounded-full transition-all"
                             style={{ width: `${Math.max(1, prob * 100)}%` }}
                           />
                         </div>
@@ -203,8 +203,8 @@ export function RoutingView({
 
                 {/* Calibrated Yes/No Policy Gates */}
                 <div className="space-y-2.5">
-                  <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Policy & Capability Gates (noul)</p>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  <p className="text-xs font-medium text-foreground ">Policy & Capability Gates (noul)</p>
+                  <div className="divide-y divide-line text-xs">
                     {[
                       { label: 'Requires tool calling', data: decisionResult.needsTools },
                       { label: 'Warrants high reasoning', data: decisionResult.needsHighReasoning },
@@ -212,14 +212,14 @@ export function RoutingView({
                       { label: 'Quota-evasion / policy risk', data: decisionResult.isPolicyRisk, warn: true },
                     ].map((row) => (
                       <div key={row.label} className="flex items-center justify-between py-2">
-                        <span className="text-slate-700 dark:text-slate-300">{row.label}</span>
+                        <span className="text-foreground ">{row.label}</span>
                         <span
                           className={`font-mono tabular-nums font-medium ${
                             row.warn && row.data.decision
-                              ? 'text-red-600 dark:text-red-400'
+                              ? 'text-error '
                               : row.data.decision
-                                ? 'text-teal-700 dark:text-teal-400'
-                                : 'text-slate-500 dark:text-slate-400'
+                                ? 'text-brand '
+                                : 'text-muted '
                           }`}
                         >
                           {row.data.decision ? 'YES' : 'NO'} · P={(row.data.probability * 100).toFixed(1)}%
@@ -231,16 +231,16 @@ export function RoutingView({
               </div>
 
               {/* Complexity Rubric Score */}
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+              <div className="pt-3 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
                 <div>
-                  <span className="text-slate-500 dark:text-slate-400">Complexity Rubric (score): </span>
-                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                  <span className="text-muted ">Complexity Rubric (score): </span>
+                  <span className="font-mono font-semibold text-foreground tabular-nums">
                     {decisionResult.complexity.score.toFixed(2)} / {decisionResult.complexity.maxLevel}
                   </span>
-                  <span className="text-slate-400 mx-1.5">·</span>
-                  <span className="text-slate-700 dark:text-slate-300">{decisionResult.complexity.topLabel}</span>
+                  <span className="text-muted mx-1.5">·</span>
+                  <span className="text-foreground ">{decisionResult.complexity.topLabel}</span>
                 </div>
-                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <span className="font-mono tabular-nums text-muted ">
                   Cluster confidence: {(decisionResult.complexity.confidence * 100).toFixed(1)}%
                 </span>
               </div>
@@ -251,15 +251,15 @@ export function RoutingView({
 
       {/* Policy Settings Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Core Routing Policy</h2>
+        <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-foreground ">Core Routing Policy</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Mode</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Mode</label>
               <select
                 value={draft.mode}
                 onChange={(e) => setDraft({ ...draft, mode: e.target.value as RoutingPolicy['mode'] })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
               >
                 <option value="free_first">Free-first (default)</option>
                 <option value="local_first">Local-first</option>
@@ -268,11 +268,11 @@ export function RoutingView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Default Alias</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Default Alias</label>
               <select
                 value={draft.defaultAlias}
                 onChange={(e) => setDraft({ ...draft, defaultAlias: e.target.value as RouteAlias })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono text-foreground "
               >
                 {aliases.map((a) => (
                   <option key={a} value={a}>{a}</option>
@@ -280,18 +280,18 @@ export function RoutingView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Max Retries</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Max Retries</label>
               <input
                 type="number"
                 min={0}
                 max={5}
                 value={draft.maxRetries}
                 onChange={(e) => setDraft({ ...draft, maxRetries: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Timeout (ms)</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Timeout (ms)</label>
               <input
                 type="number"
                 min={5000}
@@ -299,12 +299,12 @@ export function RoutingView({
                 step={1000}
                 value={draft.requestTimeoutMs}
                 onChange={(e) => setDraft({ ...draft, requestTimeoutMs: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 pt-2">
+          <div className="divide-y divide-line pt-2">
             {[
               { key: 'enableLocalModels' as const, label: 'Enable Local Engines (Ollama / vLLM)' },
               { key: 'enableFreeModels' as const, label: 'Enable Free-Tier Hosted Models' },
@@ -312,12 +312,12 @@ export function RoutingView({
               { key: 'allowPaidFallback' as const, label: 'Allow Silent Fallback to Paid Models' },
             ].map((item) => (
               <label key={item.key} className="flex items-center justify-between py-2.5 text-xs cursor-pointer">
-                <span className="text-slate-700 dark:text-slate-300">{item.label}</span>
+                <span className="text-foreground ">{item.label}</span>
                 <input
                   type="checkbox"
                   checked={draft[item.key]}
                   onChange={(e) => setDraft({ ...draft, [item.key]: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-teal-600 focus:ring-teal-600"
+                  className="h-4 w-4 rounded border-line-strong text-brand focus:ring-focus"
                 />
               </label>
             ))}
@@ -325,14 +325,14 @@ export function RoutingView({
         </div>
 
         {/* Alias Target Chains */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Alias Fallback Chains</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <h2 className="text-sm font-semibold text-foreground ">Alias Fallback Chains</h2>
+            <p className="text-xs text-muted ">
               Clients request an alias; the router filters by capability, circuit health, and paid-fallback locks.
             </p>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+          <div className="divide-y divide-line text-xs">
             {aliases.map((alias) => {
               const targetIds = draft.aliasBindings[alias] || [];
               const labels = targetIds.map(
@@ -340,8 +340,8 @@ export function RoutingView({
               );
               return (
                 <div key={alias} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{alias}</span>
-                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                  <span className="font-mono font-semibold text-foreground ">{alias}</span>
+                  <span className="font-mono text-[11px] text-foreground ">
                     {labels.length > 0 ? labels.join(' → ') : 'No local targets discovered'}
                   </span>
                 </div>

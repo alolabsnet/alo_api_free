@@ -421,33 +421,33 @@ export function AuthCenterView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Universal Auth Center
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Connect provider accounts via official OAuth 2.0 + PKCE, RFC 8628 device flow, encrypted API keys, explicit CLI exports, or local endpoints.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+        <div className="flex items-center gap-2 text-xs text-muted ">
+          <ShieldCheck className="h-4 w-4 text-brand shrink-0" />
           <span className="whitespace-nowrap">No password collection · No cookie scraping</span>
         </div>
       </div>
 
       {/* Callback URI summary bar */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+      <div className="rounded-xl border border-line bg-surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="min-w-0">
-          <span className="text-slate-500 dark:text-slate-400">Registered OAuth Callback URL: </span>
-          <span className="font-mono text-slate-900 dark:text-slate-100 break-all">{oauthRedirectUri}</span>
+          <span className="text-muted ">Registered OAuth Callback URL: </span>
+          <span className="font-mono text-foreground break-all">{oauthRedirectUri}</span>
         </div>
         <button
           type="button"
           onClick={() => copyText(oauthRedirectUri, 'uri')}
-          className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 text-foreground hover:text-foreground whitespace-nowrap shrink-0"
         >
-          {copiedUri ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          {copiedUri ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
           {copiedUri ? 'Copied' : 'Copy Callback URL'}
         </button>
       </div>
@@ -456,8 +456,8 @@ export function AuthCenterView({
         <div
           className={`rounded-xl border px-4 py-3 text-xs ${
             notice.type === 'ok'
-              ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-              : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300'
+              ? 'border-success/40 bg-success-soft text-success '
+              : 'border-error/40 bg-error-soft text-error '
           }`}
         >
           {notice.text}
@@ -465,7 +465,7 @@ export function AuthCenterView({
       )}
 
       {/* 5 Auth Category Tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+      <div className="flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line overflow-x-auto">
         {AUTH_TABS.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -479,8 +479,8 @@ export function AuthCenterView({
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-surface text-foreground shadow-xs'
+                  : 'text-foreground hover:text-foreground '
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -491,56 +491,56 @@ export function AuthCenterView({
       </div>
 
       {/* Category Panels */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+      <div className="rounded-xl border border-line bg-surface p-6">
         {activeTab === 'oauth' && (
           <div className="space-y-5">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Official OAuth 2.0 Authorization Code + PKCE (S256)
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Opens the provider's official sign-in page in a popup window. State and nonce cookies are validated single-use before encrypting tokens server-side.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Account label</span>
+                <span className="font-medium text-foreground ">Account label</span>
                 <input
                   value={oauthLabel}
                   onChange={(e) => setOauthLabel(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                   placeholder="Primary Account"
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Ownership scope</span>
+                <span className="font-medium text-foreground ">Ownership scope</span>
                 <select
                   value={oauthOwnership}
                   onChange={(e) => setOauthOwnership(e.target.value as CredentialOwnership)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   <option value="platform">Platform pool</option>
                   <option value="organization">Organization</option>
                   <option value="user">Personal (isolated)</option>
                 </select>
               </label>
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-5">
+              <label className="flex items-center gap-2 text-xs text-foreground pt-5">
                 <input
                   type="checkbox"
                   checked={oauthShared}
                   onChange={(e) => setOauthShared(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-600"
+                  className="rounded border-line-strong "
                 />
                 Allow sharing with authorized users
               </label>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-4">
+              <div className="rounded-lg border border-line p-4 flex items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100">Google OAuth</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-sm font-medium text-foreground ">Google OAuth</p>
+                  <p className="text-xs text-muted ">
                     {envStatus.googleOAuthConfigured
                       ? 'Configured · Ready to authorize'
                       : 'Not configured · Requires GOOGLE_OAUTH_CLIENT_ID & SECRET'}
@@ -550,16 +550,16 @@ export function AuthCenterView({
                   type="button"
                   disabled={busy || oauthPending}
                   onClick={() => startOAuth('google')}
-                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {oauthPending ? 'Waiting…' : 'Connect Google'}
                 </button>
               </div>
 
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-4">
+              <div className="rounded-lg border border-line p-4 flex items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100">GitHub OAuth</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-sm font-medium text-foreground ">GitHub OAuth</p>
+                  <p className="text-xs text-muted ">
                     {envStatus.githubOAuthConfigured
                       ? 'Configured · Ready to authorize'
                       : 'Not configured · Requires GITHUB_CLIENT_ID & SECRET'}
@@ -569,7 +569,7 @@ export function AuthCenterView({
                   type="button"
                   disabled={busy || oauthPending}
                   onClick={() => startOAuth('github')}
-                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {oauthPending ? 'Waiting…' : 'Connect GitHub'}
                 </button>
@@ -581,10 +581,10 @@ export function AuthCenterView({
         {activeTab === 'device_code' && (
           <div className="space-y-5">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Official Device Authorization Flow (RFC 8628 — GitHub)
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Start a short-lived device code, enter it on GitHub's official verification page, and the backend polls strictly within provider interval rules.
               </p>
             </div>
@@ -593,31 +593,31 @@ export function AuthCenterView({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <label className="space-y-1 text-xs">
-                    <span className="font-medium text-slate-700 dark:text-slate-300">Account label</span>
+                    <span className="font-medium text-foreground ">Account label</span>
                     <input
                       value={deviceLabel}
                       onChange={(e) => setDeviceLabel(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                     />
                   </label>
                   <label className="space-y-1 text-xs">
-                    <span className="font-medium text-slate-700 dark:text-slate-300">Ownership</span>
+                    <span className="font-medium text-foreground ">Ownership</span>
                     <select
                       value={deviceOwnership}
                       onChange={(e) => setDeviceOwnership(e.target.value as CredentialOwnership)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                     >
                       <option value="platform">Platform pool</option>
                       <option value="organization">Organization</option>
                       <option value="user">Personal</option>
                     </select>
                   </label>
-                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-5">
+                  <label className="flex items-center gap-2 text-xs text-foreground pt-5">
                     <input
                       type="checkbox"
                       checked={deviceShared}
                       onChange={(e) => setDeviceShared(e.target.checked)}
-                      className="rounded border-slate-300 dark:border-slate-600"
+                      className="rounded border-line-strong "
                     />
                     Shared across authorized users
                   </label>
@@ -626,24 +626,24 @@ export function AuthCenterView({
                   type="button"
                   disabled={busy}
                   onClick={startDeviceFlow}
-                  className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
                 >
                   Start GitHub Device Flow
                 </button>
               </div>
             ) : (
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-5 space-y-4">
+              <div className="rounded-lg border border-line bg-surface-subtle p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">User verification code</p>
+                    <p className="text-xs text-muted ">User verification code</p>
                     <div className="flex items-center gap-3 mt-1">
-                      <span className="text-2xl font-mono font-semibold tracking-widest text-slate-900 dark:text-slate-100 tabular-nums">
+                      <span className="text-2xl font-mono font-semibold tracking-widest text-foreground tabular-nums">
                         {deviceSession.userCode}
                       </span>
                       <button
                         type="button"
                         onClick={() => copyText(deviceSession.userCode, 'code')}
-                        className="inline-flex items-center gap-1 text-xs text-teal-700 dark:text-teal-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
                       >
                         {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                         {copiedCode ? 'Copied' : 'Copy'}
@@ -651,16 +651,16 @@ export function AuthCenterView({
                     </div>
                   </div>
                   <div className="text-right text-xs space-y-1">
-                    <p className="font-medium text-slate-900 dark:text-slate-100 capitalize">Status: {deviceStatus}</p>
-                    <p className="font-mono text-slate-500 tabular-nums">Expires in {formatCountdown(deviceCountdown)}</p>
+                    <p className="font-medium text-foreground capitalize">Status: {deviceStatus}</p>
+                    <p className="font-mono text-muted tabular-nums">Expires in {formatCountdown(deviceCountdown)}</p>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-line ">
                   <a
                     href={deviceSession.verificationUri}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-brand hover:underline"
                   >
                     Open {deviceSession.verificationUri}
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -668,7 +668,7 @@ export function AuthCenterView({
                   <button
                     type="button"
                     onClick={cancelDeviceFlow}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900/60 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-error border border-error/40 rounded-lg hover:bg-error-soft "
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     Cancel
@@ -682,20 +682,20 @@ export function AuthCenterView({
         {activeTab === 'api_key' && (
           <form onSubmit={submitApiKey} className="space-y-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Add Encrypted API-Key Credential to Pool
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Create keys directly on the official provider console, then store them here encrypted with AES-256-GCM for multi-account rotation.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Provider</span>
+                <span className="font-medium text-foreground ">Provider</span>
                 <select
                   value={keyProviderId}
                   onChange={(e) => setKeyProviderId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
@@ -703,17 +703,17 @@ export function AuthCenterView({
                 </select>
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Account label</span>
+                <span className="font-medium text-foreground ">Account label</span>
                 <input
                   required
                   value={keyLabel}
                   onChange={(e) => setKeyLabel(e.target.value)}
                   placeholder="OpenRouter Key #2"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">API key secret</span>
+                <span className="font-medium text-foreground ">API key secret</span>
                 <input
                   required
                   type="password"
@@ -721,15 +721,15 @@ export function AuthCenterView({
                   onChange={(e) => setKeyValue(e.target.value)}
                   placeholder="sk-..."
                   autoComplete="off"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Ownership</span>
+                <span className="font-medium text-foreground ">Ownership</span>
                 <select
                   value={keyOwnership}
                   onChange={(e) => setKeyOwnership(e.target.value as CredentialOwnership)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   <option value="platform">Platform pool</option>
                   <option value="organization">Organization</option>
@@ -737,42 +737,42 @@ export function AuthCenterView({
                 </select>
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Priority (1 = highest)</span>
+                <span className="font-medium text-foreground ">Priority (1 = highest)</span>
                 <input
                   type="number"
                   min={1}
                   max={100}
                   value={keyPriority}
                   onChange={(e) => setKeyPriority(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface tabular-nums text-foreground "
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Rotation weight (1–10)</span>
+                <span className="font-medium text-foreground ">Rotation weight (1–10)</span>
                 <input
                   type="number"
                   min={1}
                   max={10}
                   value={keyWeight}
                   onChange={(e) => setKeyWeight(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface tabular-nums text-foreground "
                 />
               </label>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <label className="flex items-center gap-2 text-xs text-foreground ">
                 <input
                   type="checkbox"
                   checked={keyShared}
                   onChange={(e) => setKeyShared(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-600"
+                  className="rounded border-line-strong "
                 />
                 Allow authorized users to route through this key
               </label>
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 Encrypt & Add Credential
               </button>
@@ -783,31 +783,31 @@ export function AuthCenterView({
         {activeTab === 'cli_import' && (
           <form onSubmit={submitCliImport} className="space-y-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Explicit Official CLI Credential Import
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Paste an explicitly exported JSON credential from Gemini CLI or OpenCode. The gateway never scrapes browser cookies, keychains, or unrelated application files.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Format</span>
+                <span className="font-medium text-foreground ">Format</span>
                 <select
                   value={cliFormat}
                   onChange={(e) => setCliFormat(e.target.value as 'gemini_cli' | 'opencode')}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   <option value="gemini_cli">Gemini CLI JSON</option>
                   <option value="opencode">OpenCode auth.json entry</option>
                 </select>
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Target provider</span>
+                <span className="font-medium text-foreground ">Target provider</span>
                 <select
                   value={cliProviderId}
                   onChange={(e) => setCliProviderId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
@@ -815,18 +815,18 @@ export function AuthCenterView({
                 </select>
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Account label</span>
+                <span className="font-medium text-foreground ">Account label</span>
                 <input
                   required
                   value={cliLabel}
                   onChange={(e) => setCliLabel(e.target.value)}
                   placeholder="Imported Workstation CLI"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 />
               </label>
             </div>
             <label className="block space-y-1 text-xs">
-              <span className="font-medium text-slate-700 dark:text-slate-300">Credential JSON</span>
+              <span className="font-medium text-foreground ">Credential JSON</span>
               <textarea
                 required
                 rows={4}
@@ -837,7 +837,7 @@ export function AuthCenterView({
                     ? '{"access_token": "...", "refresh_token": "...", "account": "user@example.com"}'
                     : '{"access": "...", "refresh": "...", "accountId": "dev-cli"}'
                 }
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100"
+                className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono text-xs text-foreground "
               />
             </label>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -845,18 +845,18 @@ export function AuthCenterView({
                 <select
                   value={cliOwnership}
                   onChange={(e) => setCliOwnership(e.target.value as CredentialOwnership)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-foreground "
                 >
                   <option value="user">Personal</option>
                   <option value="organization">Organization</option>
                   <option value="platform">Platform</option>
                 </select>
-                <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <label className="flex items-center gap-2 text-foreground ">
                   <input
                     type="checkbox"
                     checked={cliShared}
                     onChange={(e) => setCliShared(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600"
+                    className="rounded border-line-strong "
                   />
                   Shared
                 </label>
@@ -864,7 +864,7 @@ export function AuthCenterView({
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 Validate & Import JSON
               </button>
@@ -875,16 +875,16 @@ export function AuthCenterView({
         {activeTab === 'no_auth_local' && (
           <form onSubmit={submitLocalServer} className="space-y-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Connect Local No-Auth Inference Engine
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Register an Ollama, vLLM, or LM Studio endpoint running on your local host or private LAN. No external API key is required.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Engine</span>
+                <span className="font-medium text-foreground ">Engine</span>
                 <select
                   value={localEngine}
                   onChange={(e) => {
@@ -901,7 +901,7 @@ export function AuthCenterView({
                       setLocalUrl('http://127.0.0.1:1234');
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 >
                   <option value="ollama">Ollama</option>
                   <option value="vllm">vLLM</option>
@@ -909,32 +909,32 @@ export function AuthCenterView({
                 </select>
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Display label</span>
+                <span className="font-medium text-foreground ">Display label</span>
                 <input
                   required
                   value={localLabel}
                   onChange={(e) => setLocalLabel(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Base URL</span>
+                <span className="font-medium text-foreground ">Base URL</span>
                 <input
                   required
                   value={localUrl}
                   onChange={(e) => setLocalUrl(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Priority</span>
+                <span className="font-medium text-foreground ">Priority</span>
                 <input
                   type="number"
                   min={1}
                   max={100}
                   value={localPriority}
                   onChange={(e) => setLocalPriority(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface tabular-nums text-foreground "
                 />
               </label>
             </div>
@@ -942,7 +942,7 @@ export function AuthCenterView({
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 Register Local Endpoint
               </button>
@@ -952,48 +952,48 @@ export function AuthCenterView({
       </div>
 
       {/* Provider Ecosystem Catalog */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Supported Provider Ecosystem</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
+        <div className="px-5 py-4 border-b border-line ">
+          <h2 className="text-sm font-semibold text-foreground ">Supported Provider Ecosystem</h2>
+          <p className="text-xs text-muted mt-0.5">
             Official authentication methods, free-tier eligibility notes, and compliance boundaries.
           </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-medium">
+              <tr className="border-b border-line text-muted font-medium">
                 <th className="px-5 py-3">Provider</th>
                 <th className="px-4 py-3">Auth Methods</th>
                 <th className="px-4 py-3">Free-Tier & Quota Policy</th>
                 <th className="px-5 py-3 text-right">Links</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-line ">
               {catalog.map((item) => (
-                <tr key={item.id} className="align-top hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                <tr key={item.id} className="align-top hover:bg-surface-subtle/60 ">
                   <td className="px-5 py-3.5">
-                    <p className="font-medium text-slate-900 dark:text-slate-100">{item.name}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{item.category}</p>
+                    <p className="font-medium text-foreground ">{item.name}</p>
+                    <p className="text-[11px] text-muted mt-0.5">{item.category}</p>
                   </td>
-                  <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                  <td className="px-4 py-3.5 text-foreground ">
                     {item.authMethods.map((m) => METHOD_LABEL[m]).join(' · ')}
                     {item.oauthProviderKey && (
-                      <p className="text-[11px] mt-1 text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] mt-1 text-muted ">
                         OAuth app: {item.oauthConfigured ? 'Configured' : 'Missing client credentials'}
                       </p>
                     )}
                   </td>
-                  <td className="px-4 py-3.5 text-slate-600 dark:text-slate-400 max-w-md">
+                  <td className="px-4 py-3.5 text-foreground max-w-md">
                     <p>{item.freeTierSummary}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-500 mt-1">{item.complianceNote}</p>
+                    <p className="text-[11px] text-muted mt-1">{item.complianceNote}</p>
                   </td>
                   <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-3">
                     <a
                       href={item.officialDocsUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-teal-700 dark:text-teal-400 hover:underline"
+                      className="text-brand hover:underline"
                     >
                       Docs
                     </a>
@@ -1001,7 +1001,7 @@ export function AuthCenterView({
                       href={item.registrationUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-slate-700 dark:text-slate-300 hover:underline"
+                      className="text-foreground hover:underline"
                     >
                       Register
                     </a>

@@ -56,14 +56,35 @@ test('CORS: preflight from an unknown origin gets no allow headers', async () =>
   assert.equal(resp.headers.get('access-control-allow-origin'), null);
 });
 
-test('security headers: CSP forbids framing and inline scripts; nosniff and frame denial present', async () => {
-  const resp = await fetch(`${baseUrl}/health`);
-  const csp = resp.headers.get('content-security-policy') || '';
-  assert.match(csp, /default-src 'self'/);
-  assert.match(csp, /frame-ancestors 'none'/);
-  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
-  assert.equal(resp.headers.get('x-content-type-options'), 'nosniff');
-  assert.equal(resp.headers.get('x-frame-options'), 'DENY');
+test('security headers: production CSP forbids framing and inline scripts; nosniff and frame denial present', async () => {
+  const original = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    const resp = await fetch(`${baseUrl}/health`);
+    const csp = resp.headers.get('content-security-policy') || '';
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+    assert.doesNotMatch(csp, /connect-src[^;]*ws:/);
+    assert.equal(resp.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(resp.headers.get('x-frame-options'), 'DENY');
+  } finally {
+    process.env.NODE_ENV = original;
+  }
+});
+
+test('development CSP relaxes only what Vite HMR needs (inline preamble and ws:)', async () => {
+  const original = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'development';
+    const resp = await fetch(`${baseUrl}/health`);
+    const csp = resp.headers.get('content-security-policy') || '';
+    assert.match(csp, /script-src 'self' 'unsafe-inline'/);
+    assert.match(csp, /connect-src 'self' ws: wss:/);
+    assert.match(csp, /frame-ancestors 'none'/);
+  } finally {
+    process.env.NODE_ENV = original;
+  }
 });
 
 test('HSTS is sent only in production mode', async () => {

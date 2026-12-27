@@ -32,20 +32,20 @@ const STRATEGIES: { value: RotationStrategy; label: string; desc: string }[] = [
 ];
 
 const QUOTA_COLOR: Record<QuotaState, string> = {
-  AVAILABLE: 'text-emerald-700 dark:text-emerald-400',
-  LOW_QUOTA: 'text-amber-700 dark:text-amber-400',
-  RATE_LIMITED: 'text-amber-700 dark:text-amber-400',
-  QUOTA_EXHAUSTED: 'text-red-700 dark:text-red-400',
-  TOKEN_EXPIRED: 'text-amber-700 dark:text-amber-400',
-  AUTH_REVOKED: 'text-red-700 dark:text-red-400',
-  PROVIDER_OFFLINE: 'text-red-700 dark:text-red-400',
-  UNKNOWN: 'text-slate-500 dark:text-slate-400',
+  AVAILABLE: 'text-success ',
+  LOW_QUOTA: 'text-warning ',
+  RATE_LIMITED: 'text-warning ',
+  QUOTA_EXHAUSTED: 'text-error ',
+  TOKEN_EXPIRED: 'text-warning ',
+  AUTH_REVOKED: 'text-error ',
+  PROVIDER_OFFLINE: 'text-error ',
+  UNKNOWN: 'text-muted ',
 };
 
 const OUTCOME_COLOR: Record<RotationDecisionTrace['outcome'], string> = {
-  SELECTED: 'text-emerald-700 dark:text-emerald-400',
-  SKIPPED: 'text-slate-500 dark:text-slate-400',
-  FAILED: 'text-red-700 dark:text-red-400',
+  SELECTED: 'text-success ',
+  SKIPPED: 'text-muted ',
+  FAILED: 'text-error ',
 };
 
 export function CredentialPoolView({
@@ -207,16 +207,16 @@ export function CredentialPoolView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Credential Pool & Rotation
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Multi-account credential ownership, 8-state quota engine, single-flight token refresh, and automatic routing trace diagnostics.
           </p>
         </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+        <div className="text-xs text-muted tabular-nums whitespace-nowrap">
           {credentials.length} connected · {availableCount} available · {degradedCount} flagged
         </div>
       </div>
@@ -225,8 +225,8 @@ export function CredentialPoolView({
         <div
           className={`rounded-xl border px-4 py-3 text-xs ${
             notice.type === 'ok'
-              ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-              : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300'
+              ? 'border-success/40 bg-success-soft text-success '
+              : 'border-error/40 bg-error-soft text-error '
           }`}
         >
           {notice.text}
@@ -234,27 +234,27 @@ export function CredentialPoolView({
       )}
 
       {/* Rotation Controls */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Automatic Rotation Policy</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <h2 className="text-sm font-semibold text-foreground ">Automatic Rotation Policy</h2>
+            <p className="text-xs text-muted ">
               Applies across authorized credentials while preserving caller API key scope and ownership isolation.
             </p>
           </div>
-          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] font-mono text-muted ">
             Strategy: {rotationSettings.strategy}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Selection algorithm</span>
+            <span className="font-medium text-foreground ">Selection algorithm</span>
             <select
               value={rotationSettings.strategy}
               onChange={(e) => updateRotation({ strategy: e.target.value as RotationStrategy })}
               disabled={busyId === 'rotation'}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
             >
               {STRATEGIES.map((s) => (
                 <option key={s.value} value={s.value}>{s.label}</option>
@@ -262,30 +262,30 @@ export function CredentialPoolView({
             </select>
           </label>
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Low-quota threshold (%)</span>
+            <span className="font-medium text-foreground ">Low-quota threshold (%)</span>
             <input
               type="number"
               min={1}
               max={50}
               value={rotationSettings.lowQuotaThresholdPct}
               onChange={(e) => updateRotation({ lowQuotaThresholdPct: Number(e.target.value) })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface tabular-nums text-foreground "
             />
           </label>
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Default cooldown (seconds)</span>
+            <span className="font-medium text-foreground ">Default cooldown (seconds)</span>
             <input
               type="number"
               min={5}
               max={600}
               value={rotationSettings.defaultCooldownSeconds}
               onChange={(e) => updateRotation({ defaultCooldownSeconds: Number(e.target.value) })}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface tabular-nums text-foreground "
             />
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-xs text-slate-700 dark:text-slate-300">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1 text-xs text-foreground ">
           {(
             [
               ['enabled', 'Rotation enabled'],
@@ -299,7 +299,7 @@ export function CredentialPoolView({
                 type="checkbox"
                 checked={rotationSettings[field]}
                 onChange={(e) => updateRotation({ [field]: e.target.checked })}
-                className="rounded border-slate-300 dark:border-slate-600"
+                className="rounded border-line-strong "
               />
               {label}
             </label>
@@ -308,19 +308,19 @@ export function CredentialPoolView({
       </div>
 
       {/* Connected Accounts Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Connected Accounts</h2>
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
+        <div className="px-5 py-4 border-b border-line ">
+          <h2 className="text-sm font-semibold text-foreground ">Connected Accounts</h2>
         </div>
         {credentials.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="p-8 text-center text-xs text-muted ">
             No credentials registered in the pool yet. Connect an OAuth account, device flow, API key, CLI import, or local endpoint from Universal Auth Center.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-medium">
+                <tr className="border-b border-line text-muted font-medium">
                   <th className="px-5 py-3">Account</th>
                   <th className="px-4 py-3">Auth · Ownership</th>
                   <th className="px-4 py-3">Quota State</th>
@@ -328,25 +328,25 @@ export function CredentialPoolView({
                   <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-line ">
                 {credentials.map((cred) => (
-                  <tr key={cred.id} className="align-top hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                  <tr key={cred.id} className="align-top hover:bg-surface-subtle/60 ">
                     <td className="px-5 py-3.5">
-                      <p className={`font-medium ${cred.enabled ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400 line-through'}`}>
+                      <p className={`font-medium ${cred.enabled ? 'text-foreground ' : 'text-muted line-through'}`}>
                         {cred.label}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
+                      <p className="text-[11px] text-muted font-mono mt-0.5">
                         {providerName(cred.providerId)} · {cred.accountHint}
                       </p>
                       {cred.tokenFingerprint && (
-                        <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                        <p className="text-[11px] text-muted font-mono mt-0.5">
                           Fingerprint {cred.tokenFingerprint}
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300">
+                    <td className="px-4 py-3.5 text-foreground ">
                       <p>{cred.authMethod} · {cred.ownership}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-muted mt-0.5">
                         {cred.sharedAcrossAuthorizedUsers ? 'Shared with authorized users' : 'Owner-isolated'}
                       </p>
                     </td>
@@ -354,18 +354,18 @@ export function CredentialPoolView({
                       <p className={`font-mono font-medium ${QUOTA_COLOR[cred.quota.state]}`}>
                         {cred.quota.state}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      <p className="text-[11px] text-muted tabular-nums mt-0.5">
                         Remaining: {cred.quota.remainingRequests ?? '—'} req / {cred.quota.remainingTokens ?? '—'} tok
                       </p>
                       {cred.lastError && (
-                        <p className="text-[11px] text-red-600 dark:text-red-400 mt-0.5 max-w-xs truncate" title={cred.lastError}>
+                        <p className="text-[11px] text-error mt-0.5 max-w-xs truncate" title={cred.lastError}>
                           {cred.lastError}
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 tabular-nums text-slate-600 dark:text-slate-300">
+                    <td className="px-4 py-3.5 tabular-nums text-foreground ">
                       <p>P{cred.priority} · W{cred.weight}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-muted mt-0.5">
                         {cred.totalRequests} req · {cred.totalErrors} err
                       </p>
                     </td>
@@ -375,7 +375,7 @@ export function CredentialPoolView({
                         disabled={busyId === cred.id}
                         onClick={() => validateCredential(cred)}
                         title="Validate credential & probe health"
-                        className="p-1.5 text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-40"
+                        className="p-1.5 text-muted hover:text-success disabled:opacity-40"
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
                       </button>
@@ -385,7 +385,7 @@ export function CredentialPoolView({
                           disabled={busyId === cred.id}
                           onClick={() => refreshCredential(cred)}
                           title="Refresh OAuth token"
-                          className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 disabled:opacity-40"
+                          className="p-1.5 text-muted hover:text-brand disabled:opacity-40"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
                         </button>
@@ -395,7 +395,7 @@ export function CredentialPoolView({
                         disabled={busyId === cred.id}
                         onClick={() => toggleCredential(cred)}
                         title={cred.enabled ? 'Disable credential' : 'Enable credential'}
-                        className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-40"
+                        className="p-1.5 text-muted hover:text-foreground disabled:opacity-40"
                       >
                         <Power className="h-3.5 w-3.5" />
                       </button>
@@ -404,7 +404,7 @@ export function CredentialPoolView({
                         disabled={busyId === cred.id}
                         onClick={() => deleteCredential(cred)}
                         title="Disconnect credential"
-                        className="p-1.5 text-slate-500 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-40"
+                        className="p-1.5 text-muted hover:text-error disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -418,22 +418,22 @@ export function CredentialPoolView({
       </div>
 
       {/* Rotation Diagnostics & Simulator */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-sm font-semibold text-foreground ">
             Rotation Simulator & Decision Trace
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-muted ">
             Run a dry-run pool selection to inspect why each credential was SELECTED or SKIPPED under the active policy.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Provider</span>
+            <span className="font-medium text-foreground ">Provider</span>
             <select
               value={simProviderId}
               onChange={(e) => setSimProviderId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
             >
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
@@ -441,26 +441,26 @@ export function CredentialPoolView({
             </select>
           </label>
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Model alias</span>
+            <span className="font-medium text-foreground ">Model alias</span>
             <input
               value={simModel}
               onChange={(e) => setSimModel(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
             />
           </label>
           <label className="space-y-1 text-xs">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Requesting owner</span>
+            <span className="font-medium text-foreground ">Requesting owner</span>
             <input
               value={simOwner}
               onChange={(e) => setSimOwner(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
             />
           </label>
           <button
             type="button"
             disabled={busyId === 'simulate'}
             onClick={runSimulation}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
             Simulate Selection
@@ -468,20 +468,20 @@ export function CredentialPoolView({
         </div>
 
         {simTrace && (
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2">
-            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Latest Simulation Trace</p>
+          <div className="border-t border-line pt-4 space-y-2">
+            <p className="text-xs font-medium text-foreground ">Latest Simulation Trace</p>
             {simTrace.length === 0 ? (
-              <p className="text-xs text-slate-500">No credentials registered for the selected provider.</p>
+              <p className="text-xs text-muted">No credentials registered for the selected provider.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="divide-y divide-line ">
                     {simTrace.map((row) => (
                       <tr key={`${row.credentialId}-${row.outcome}`}>
                         <td className={`py-2 pr-4 font-mono font-medium ${OUTCOME_COLOR[row.outcome]}`}>{row.outcome}</td>
-                        <td className="py-2 pr-4 font-medium text-slate-900 dark:text-slate-100">{row.label}</td>
+                        <td className="py-2 pr-4 font-medium text-foreground ">{row.label}</td>
                         <td className={`py-2 pr-4 font-mono ${QUOTA_COLOR[row.quotaState]}`}>{row.quotaState}</td>
-                        <td className="py-2 text-slate-600 dark:text-slate-400">{row.reason}</td>
+                        <td className="py-2 text-foreground ">{row.reason}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -492,15 +492,15 @@ export function CredentialPoolView({
         )}
 
         {rotationEvents.length > 0 && (
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2">
-            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Recent Rotation Events</p>
+          <div className="border-t border-line pt-4 space-y-2">
+            <p className="text-xs font-medium text-foreground ">Recent Rotation Events</p>
             <div className="space-y-1.5 max-h-56 overflow-y-auto text-xs font-mono">
               {rotationEvents.slice(0, 12).map((ev) => (
-                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-slate-100 dark:border-slate-800/60 text-slate-600 dark:text-slate-400">
+                <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-line text-foreground ">
                   <span>
                     {ev.requestId} · {ev.requestedModel} · {ev.strategy}
                   </span>
-                  <span className={ev.selectedCredentialId ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                  <span className={ev.selectedCredentialId ? 'text-success ' : 'text-warning '}>
                     {ev.selectedCredentialId ? `selected ${ev.selectedCredentialId}` : 'no eligible account'}
                   </span>
                 </div>

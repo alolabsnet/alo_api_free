@@ -44,6 +44,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Sandbox live previews are served from *.e2b.app; Vite rejects unknown hosts with 403.
+      allowedHosts: ['.e2b.app', 'localhost', '127.0.0.1'],
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
