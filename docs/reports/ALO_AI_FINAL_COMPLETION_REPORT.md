@@ -9,13 +9,13 @@ is kept for history.
 | Area | Change | Evidence | Status |
 |---|---|---|---|
 | GW-08 transcription | `POST /v1/audio/transcriptions` (multipart → `stt` model) | commit `15a59a2`; `tests/media.test.ts`, `tests/multipart.test.ts` | PARTIAL — mock-verified; live STT NOT TESTED |
-| PRV-ELEVENLABS | Dedicated adapter: TTS via `/v1/text-to-speech/{voice}`, `/v1/models` discovery (`can_do_text_to_speech`), health, host allowlist | `tests/specialty.test.ts` (17 tests in file) | PARTIAL — mock-verified; live NOT TESTED |
+| PRV-ELEVENLABS | Dedicated adapter: TTS via `/v1/text-to-speech/{voice}`, `/v1/models` discovery (`can_do_text_to_speech`), health, host allowlist | `tests/specialty.test.ts` (16 tests) | PARTIAL — mock-verified; live NOT TESTED |
 | PRV-TAVILY | `POST /v1/search` (kind `search`) with field whitelist; client credentials never accepted from body; cancels upstream on client disconnect (mutation-checked) | `tests/specialty.test.ts` | PARTIAL — mock-verified; live NOT TESTED |
 | PRV-9ROUTER | Self-hosted OpenAI-compatible preset (`localhost:20128/v1`) | Upstream public docs reviewed | PARTIAL — endpoint template; live NOT TESTED |
 | OBS-ALERT | Rules (10 categories), dedupe, cooldown, resolve, audited history, webhook channel, admin API, interval evaluator | `tests/alerts.test.ts` (21 tests) | PARTIAL — gateway downtime is external-probe only; live webhook NOT TESTED |
 | Security | Failed admin sign-ins audited (no password stored); 429 rejections and state-write failures now recorded | SECURITY_FINDINGS F-23..F-25 | FIXED |
 
-Test suite: **145/145** (`npx tsx --test tests/*.test.ts`). Typecheck: `npx tsc --noEmit` clean.
+Test suite: **166/166** (`npm test` = `tests/*.test.ts` + `tests/dom/*.test.tsx`). Typecheck: `npx tsc --noEmit` clean. `npm run check` exit 0 at commit `1baaf85`.
 Production build: `npm run build` green.
 
 ## Still open (not claimed complete)
@@ -44,7 +44,7 @@ leak/SSRF defects into a tested, production-shaped service, then extended
 with a complete platform layer (organizations, quota ledger, jobs,
 approvals, AgentOS, restricted Code Agent, integration registry), a
 capability-gated media API surface, and a fully wired Control Center.
-88 automated tests pass; strict TypeScript is clean; the production bundle
+166 automated tests pass (see Section 31 for the current state); strict TypeScript is clean; the production bundle
 boots and smokes green. Seven OSS integrations were inspected with evidence
 and integrated at correct boundaries; live runtime verification of the
 desktop/worker-class projects remains blocked on owner-side hardware,
@@ -73,7 +73,7 @@ service modules added/hardened this program. Full inventories:
 
 ## 5. Implemented features (verified)
 Inference (chat/streaming/messages/count_tokens), model discovery, usage;
-embeddings/images/video/speech capability pass-throughs (honest 503/501);
+embeddings/images/video/speech/transcription/search capability routes (honest 503 when no provider of the required kind is registered);
 provider/credential management (encrypted, OAuth+API-key+CLI import);
 routing with free/paid gates and capability kinds; quota ledger; durable
 jobs with scheduling; approvals; AgentOS with limits/cancel/delegate;
@@ -114,7 +114,7 @@ remain PARTIAL (RT-FAST/RT-REASON/RT-LAT).
 
 ## 10. Security findings and remediation
 22 findings (F-01…F-22): 14 fixed with tests, 5 accepted with documented
-residuals, 2 open (frontend DOM tests, Docker build), 2 positive. Gate B
+residuals, 2 open (frontend DOM tests PARTIAL, Docker build NOT TESTED), 2 positive. Gate B
 not declared PASSED while F-18/F-19 open. See `SECURITY_FINDINGS.md`,
 `THREAT_MODEL.md`, `REMEDIATION_REGISTER.md`, `ALO_AI_SECURITY_BASELINE.md`.
 
@@ -214,8 +214,9 @@ separate plan sketched in ARCHITECTURE_MAP + explicit approval.
 Single-instance JSON store + in-memory sessions/rate buckets; bounded
 log/ledger windows; no per-route/per-provider hard quota caps; no monthly
 quota window; no encryption-key rotation tooling; no LLM task planner;
-workspace npm-script execution by design (gated); transcription unimplemented
-(501); no alerting engine; no load-test evidence; frontend DOM tests absent.
+workspace npm-script execution by design (gated); transcription live STT NOT TESTED;
+alerting is PARTIAL (in-process rules, webhook NOT TESTED, gateway downtime external-only);
+no load-test evidence; frontend DOM tests cover only the login modal and alerts panel.
 
 ## 27. Blocked work
 Live provider verification (credentials); Pocket TTS worker (torch index
@@ -246,8 +247,7 @@ AgentOS core, Code Agent core, Control Center, docs/CI scaffolding.
 PARTIAL — providers (live), integrations ×5, RT-FAST/REASON/LAT, QUO
 per-route/monthly/cost/rotation/atomicity, AOS planner/memory/usage/
 recovery/health, COD plan/security-scan/PR, OBS-RES, CI/Docker build.
-MISSING — GW-08 transcription, PRV-9ROUTER/TAVILY presets, COD-BROWSER,
-OBS-ALERT, TST-FE harness. BLOCKED — INT-AFFINE (license), INT-SIGN
+MISSING — COD-BROWSER. (Previously missing, now PARTIAL: GW-08 transcription, PRV-9ROUTER/TAVILY presets, OBS-ALERT, TST-FE harness.) BLOCKED — INT-AFFINE (license), INT-SIGN
 (approval), INT-TTS/V2/Photo/Fluid/Freefall runtime verification.
 FAIL — none known. Gates: A passed · B not passed (F-18/F-19) · C passed
 (scoped) · D/E/F/G/H partial · I passed (single-instance scope) · J partial.
@@ -264,3 +264,12 @@ PROVIDER_CREDENTIAL_ENCRYPTION_KEY=$(node -e "console.log(require('crypto').rand
 ALO_ADMIN_PASSCODE=verify-me-12345 \
 node dist/server.js  # /health, /admin/platform/overview (401 anon), login flow
 ```
+
+## 31. Current state update (branch arena/fb922879-alo-api-free, commit 1baaf85)
+- Alerts: `AlertsPanel` added to Security Center (unauthorized, loading, error, empty, populated, and action-failure states). Refresh, Evaluate now, and sign-in call real endpoints. Rule editing is API-only (`PUT /admin/alerts/rules`).
+- Frontend tests: `tests/dom/ui.test.tsx` (13 tests, jsdom 31.3.0). Covers `AdminAuthModal` and `AlertsPanel` only. TST-FE is PARTIAL; F-18 stays open.
+- Dependency audit: the jsdom 26 install raised 3 high-severity advisories (parse5 GHSA-wp8c-jm64-5g84, a denial-of-service issue, via jsdom and @types/jsdom). Upgraded to jsdom 31.3.0 and @types/jsdom 30. `npm audit`: 0 vulnerabilities. jsdom 31 requires Node `^22.22.2` or newer.
+- Security headers: `Vary: Origin` is set on every response. `tests/webSecurity.test.ts` (8 tests) covers CORS exact-match, preflight, CSP, HSTS (production only), 413/400/404 JSON contracts.
+- Still NOT TESTED: Docker image build (F-19, no daemon), all live providers (ElevenLabs, Tavily, 9Router, STT), live alert webhook delivery. INT-AFFINE (license) and INT-SIGN (approval) remain BLOCKED.
+- Repository discrepancy: the directive names `aminulislamcontent-bit/alo-ai.git`; the repo origin is `alolabsnet/alo_api_free.git`. Recorded only; remotes unchanged.
+

@@ -328,6 +328,39 @@ paths:
       summary: Bounded observability aggregates over the request-log window
       security: [{ AdminBearer: [] }]
       responses: { '200': { description: "{ window, statusClasses, errorRate, streamed, avgLatencyMs, p95LatencyMs, tokens, quotaEntries, jobs, pendingApprovals }" } }
+  /admin/alerts:
+    get:
+      tags: [Admin]
+      summary: Alert rules, persisted history, current conditions, notification channels
+      description: Rules are read from persisted state. currentConditions are computed on request from bounded signal counters (process-local, single instance). Channel names are reported; webhook URLs and secrets are never returned.
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ rules, categories, events (latest 100), firing, currentConditions[], lastEvaluatedAt, channels[{name, configured}], evaluationIntervalSeconds, note }" }
+        '401': { description: Unauthorized }
+  /admin/alerts/rules:
+    put:
+      tags: [Admin]
+      summary: Partially update alert rules (strict schema; unknown categories or fields rejected)
+      description: Audited as alert_rules_updated. Error-rate threshold must be a ratio; latency and rate thresholds must be non-negative.
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, description: 'Map of category to partial rule { enabled, threshold, windowMinutes, severity }' }
+      responses:
+        '200': { description: "{ rules, changed[] }" }
+        '400': { description: Validation error }
+        '401': { description: Unauthorized }
+  /admin/alerts/evaluate:
+    post:
+      tags: [Admin]
+      summary: Run one alert evaluation now (opens, reminds, resolves; delivers to configured channels)
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ summary: { evaluatedAt, conditions, opened, reminded, resolved, deliveries, failedDeliveries, firing }, conditions[] }" }
+        '401': { description: Unauthorized }
+        '500': { description: Evaluation failed (error body, no secrets) }
   /admin/platform/organizations:
     get:
       tags: [Platform]
