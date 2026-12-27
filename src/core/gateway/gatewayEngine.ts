@@ -79,6 +79,7 @@ const DEFAULT_PROVIDER_URLS: Record<string, string> = {
   xai: "https://api.x.ai/v1/chat/completions",
   huggingface: "https://router.huggingface.co/v1/chat/completions",
   cerebras: "https://api.cerebras.ai/v1/chat/completions",
+  freemodel: "https://freemodel.in/v1/chat/completions",
   together: "https://api.together.xyz/v1/chat/completions",
   opencode: "https://opencode.ai/zen/v1/chat/completions",
   ollama: "http://127.0.0.1:11434/v1/chat/completions",

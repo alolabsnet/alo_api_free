@@ -69,9 +69,15 @@ export async function runTool(toolId: string, input: any, options?: { apiKey?: s
   }
 
   // Server-side execution: use the registry directly
-  // We use a dynamic import here to keep toolRegistry out of the client bundle
+  // We use a dynamic import here to keep toolRegistry out of the client bundle.
+  // @vite-ignore is load-bearing: without it Vite/Rollup still bundles the
+  // dynamic import into the browser graph, where the registry's Node-only
+  // transports (outboundTransport/sandboxRunner named builtin imports) fail
+  // the build. esbuild (server bundle) ignores the annotation and bundles
+  // toolRegistry normally; in the browser this branch is unreachable because
+  // of the `typeof window` guard above.
   try {
-    const { getToolRegistry } = await import("./toolRegistry.js");
+    const { getToolRegistry } = await import(/* @vite-ignore */ "./toolRegistry.js");
     const toolRegistry = await getToolRegistry();
     const tool = toolRegistry[toolId];
 

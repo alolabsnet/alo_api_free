@@ -6,6 +6,24 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        // Server-only modules must never enter the browser bundle. They are
+        // reached from browser-shared code only via guarded dynamic imports
+        // (runTool -> toolRegistry, resilience -> outboundTransport) that
+        // return early in the browser (`typeof window` checks), but Rollup
+        // still bundles them — and hard-fails on their named Node-builtin
+        // imports ("Readable" is not exported by "__vite-browser-external").
+        // Externalising prunes the whole server cluster from the client
+        // graph; the esbuild server bundle (dist/server.cjs) still inlines
+        // them, and the guarded dynamic imports never execute in a browser.
+        external: [
+          /(^|[\\/])toolRegistry(\.[a-z]+)?$/,
+          /(^|[\\/])(outboundTransport|safeFetch|sandboxRunner)(\.[a-z]+)?$/,
+          /core[\\/]search[\\/]/,
+        ],
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

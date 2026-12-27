@@ -177,3 +177,29 @@ wired) ratchets security-module line coverage; measured values in
 Build/lint/integration fail on three missing `src/data/*` modules absent
 from git (`.gitignore: data/`). Identical at baseline. Tracked as
 Limitations §1 and readiness condition 1.
+
+## Update — 2026-12-27 (post-merge follow-up, delivered in PR #4)
+
+Readiness condition 1 ("Restore the build") is complete:
+
+- `src/data/defaultSystemPrompts.ts`, `src/data/ubuntuFreeTools.ts` and
+  `src/data/gatewayEcosystem.ts` were reconstructed from their consumers'
+  contracts (no copies exist in git history). `.gitignore` now scopes the
+  rule to root `/data/` so `src/data/**` is tracked. Cross-references were
+  verified programmatically: every `binaryKey` matches a
+  `UBUNTU_TOOL_BINARIES` key in `server.ts`, and every `providerSlug`
+  matches a `DEFAULT_PROVIDER_URLS` entry in `gatewayEngine.ts`.
+- Restoring the modules exposed a second latent bug: the browser build
+  bundled server-only code (`outboundTransport`, `toolRegistry`, search
+  stack) via guarded dynamic imports in `runTool.ts` and `resilience.ts`;
+  Rollup hard-fails on their named Node-builtin imports, and Vite 6 does
+  not prune `/* @vite-ignore */` dynamic imports at build time. Fixed by
+  environment-branching `resilience.fetchWithRetry` (browser: global
+  fetch; server: dynamic import of the pinned `outboundFetch`), Rollup
+  `external` entries for the server-only cluster in `vite.config.ts`,
+  and a documented `BROWSER_RELATIVE_FETCH_FILES` allowlist entry for
+  `resilience.ts` in the architecture guard.
+- Verification (2026-12-27): `npm run lint` exit 0; `npm run build`
+  exit 0 (`dist/server.cjs` produced); `check:architecture` 0 violations
+  (57 files); unit 201/201 (46 suites); coverage gate pass (ratchets
+  unchanged); integration 79/79 (22 suites) — the first successful run.

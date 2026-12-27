@@ -67,3 +67,13 @@ loss, **not** claims of full coverage.
 - No existing test was disabled or skipped to achieve green; the one suite
   rewritten (`failover.test.ts`) replaced global-fetch stubbing with a real
   transport-level mock, which is strictly stronger evidence.
+
+## Update — 2026-12-27 (PR #4 follow-up)
+
+The pre-existing failures recorded above (`lint` exit 2 / `build` exit 1
+from the missing `src/data/*` modules) are resolved: the three modules
+were reconstructed from their consumers' contracts, `.gitignore` was
+scoped to root `/data/`, and a latent browser-bundling bug was fixed
+(see the update in `SECURITY_REMEDIATION_REPORT.md`). Current results:
+lint exit 0, build exit 0, architecture 0 violations, unit 201/201,
+coverage gate pass, integration 79/79 (first successful run).

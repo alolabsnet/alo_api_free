@@ -1,11 +1,13 @@
 import { SearchManager } from "../search/SearchManager";
 import { Scraper } from "../search/Scraper";
 import { TavilyProvider } from "../search/providers/TavilyProvider";
+import { FirecrawlProvider } from "../search/providers/FirecrawlProvider";
 import { ExaProvider } from "../search/providers/ExaProvider";
 import { GoogleProvider } from "../search/providers/GoogleProvider";
 import { SerpAPIProvider } from "../search/providers/SerpAPIProvider";
 import { DuckDuckGoProvider } from "../search/providers/DuckDuckGoProvider";
 import { outboundFetch } from "../security/outboundTransport";
+import { redactSecretsInText } from "../security/redact";
 
 export type Tool = {
   id: string;
@@ -18,6 +20,7 @@ export async function getToolRegistry(): Promise<Record<string, Tool>> {
 
   const searchManager = SearchManager.getInstance();
   searchManager.registerProvider(new TavilyProvider());
+  searchManager.registerProvider(new FirecrawlProvider());
   searchManager.registerProvider(new ExaProvider());
   searchManager.registerProvider(new GoogleProvider());
   searchManager.registerProvider(new SerpAPIProvider());
@@ -224,6 +227,79 @@ export async function getToolRegistry(): Promise<Record<string, Tool>> {
         const result = await runSandboxedCode({ code: input.code || "", language: input.language });
         if (result.denied) return { output: "", errors: result.errors };
         return { output: result.logs, errors: result.success ? "" : result.errors };
+      }
+    },
+
+    music_generate_tool: {
+      id: "music_generate_tool",
+      description:
+        "Generates music via an operator-hosted Suno sidecar (github.com/gcui-art/suno-api). Requires ALO_SUNO_API_BASE_URL to be set on the server (e.g. http://127.0.0.1:3000); fails closed when unconfigured.",
+      run: async (input: { prompt?: string; instrumental?: boolean; model?: string; timeoutMs?: number }) => {
+        const prompt = (input?.prompt || "").trim();
+        if (!prompt) throw new Error("A music prompt is required for music_generate_tool.");
+
+        // Operator-configured sidecar base URL (server env only — never tool
+        // input). Loopback sidecars are the expected deployment, hence
+        // allowPrivate; ssrf.ts still blocks metadata-class targets.
+        const baseUrl = (process.env.ALO_SUNO_API_BASE_URL || "").trim().replace(/\/+$/, "");
+        if (!baseUrl) {
+          throw new Error(
+            "Music generation is not configured: set ALO_SUNO_API_BASE_URL on the server to a Suno sidecar (gcui-art/suno-api), e.g. http://127.0.0.1:3000."
+          );
+        }
+
+        const deadlineMs = Math.min(Math.max(Number(input?.timeoutMs) || 180_000, 5_000), 600_000);
+        const deadline = Date.now() + deadlineMs;
+
+        const genRes = await outboundFetch(`${baseUrl}/api/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            make_instrumental: input?.instrumental === true,
+            ...(input?.model ? { model: input.model } : {}),
+            wait_audio: false
+          }),
+          allowPrivate: true,
+          timeoutMs: 60_000
+        });
+        if (!genRes.ok) {
+          const body = redactSecretsInText((await genRes.text()).slice(0, 200));
+          throw new Error(`Suno sidecar /api/generate failed with HTTP ${genRes.status}: ${body}`);
+        }
+        const generated = await genRes.json().catch(() => null);
+        const ids: string[] = (Array.isArray(generated) ? generated : [])
+          .map((t: any) => t?.id)
+          .filter((id: any) => typeof id === "string" && id.length > 0);
+        if (ids.length === 0) {
+          throw new Error("Suno sidecar /api/generate returned no track ids.");
+        }
+
+        // Poll /api/get until audio is ready or the deadline passes.
+        let tracks: Array<{ id: string; title?: string; audioUrl?: string; status?: string }> = ids.map((id) => ({ id }));
+        for (;;) {
+          const pollRes = await outboundFetch(`${baseUrl}/api/get?ids=${encodeURIComponent(ids.join(","))}`, {
+            allowPrivate: true,
+            timeoutMs: 15_000
+          });
+          if (pollRes.ok) {
+            const rows = await pollRes.json().catch(() => null);
+            if (Array.isArray(rows)) {
+              tracks = rows.map((r: any) => ({
+                id: r.id,
+                title: r.title,
+                audioUrl: r.audio_url || r.audioUrl,
+                status: r.status
+              }));
+              if (tracks.every((t) => t.audioUrl || t.status === "error")) break;
+            }
+          }
+          if (Date.now() >= deadline) {
+            return { status: "timeout", tracks, baseUrl, note: `Audio not ready within ${deadlineMs}ms; track ids: ${ids.join(", ")}` };
+          }
+          await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, Math.max(0, deadline - Date.now()))));
+        }
+        return { status: "ready", tracks, baseUrl };
       }
     }
   };
