@@ -25,6 +25,7 @@ let apiKeySecret = '';
 let upstream: http.Server;
 let upstreamBase = '';
 const authSeen: string[] = [];
+let slowAbortedAt: number | null = null;
 
 const CAPS_FULL = { toolCalling: true, vision: true, streaming: true, reasoning: false, structuredOutput: true };
 const CAPS_TEXT = { toolCalling: true, vision: false, streaming: true, reasoning: false, structuredOutput: true };
@@ -99,6 +100,22 @@ before(async () => {
         return;
       }
       if (req.url === '/chat/completions') {
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        if (auth === 'Bearer token-B' && rawBody.includes('slow')) {
+          const started = Date.now();
+          req.on('close', () => { slowAbortedAt = Date.now() - started; });
+          setTimeout(() => {
+            if (!res.writableEnded) {
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({
+                id: 'x', object: 'chat.completion', created: 1700000000, model: 'm',
+                choices: [{ index: 0, message: { role: 'assistant', content: 'late' }, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+              }));
+            }
+          }, 4000);
+          return;
+        }
         if (auth === 'Bearer token-A') {
           res.statusCode = 401;
           res.setHeader('Content-Type', 'application/json');
@@ -216,4 +233,21 @@ test('finish-connect health-checks and registers discovered models', async () =>
   assert.ok(body.discoveredCount >= 1);
   const state = loadState();
   assert.ok(state.models.some((m) => m.id === 'prov_rot_test:discovered-model-1' || m.providerModelId === 'discovered-model-1'));
+});
+
+test('client disconnect aborts the upstream request (no burned tokens)', async () => {
+  slowAbortedAt = null;
+  const ac = new AbortController();
+  const pending = fetch(`${baseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKeySecret}` },
+    body: JSON.stringify({ model: 'rot:text-model', messages: [{ role: 'user', content: 'slow please' }] }),
+    signal: ac.signal,
+  }).catch(() => null);
+  await new Promise((r) => setTimeout(r, 400));
+  ac.abort();
+  await pending;
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.ok(slowAbortedAt !== null, 'upstream should observe the connection closing after client disconnect');
+  assert.ok(slowAbortedAt < 3500, `upstream aborted too late (${slowAbortedAt}ms; full delay is 4000ms)`);
 });

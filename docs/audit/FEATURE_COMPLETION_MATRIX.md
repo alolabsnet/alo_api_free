@@ -283,3 +283,20 @@ contract tests + empty/loading/lock states rendered from real fetches.
 ## Gates (§23) — honest roll-up
 
 A PASSED · B Security: verified except F-18/F-19 open (not PASSED) · C Gateway: PASSED for implemented surface (transcription excluded, GW-08) · D Providers/Routing: PARTIAL (live providers NOT TESTED) · E AgentOS: PARTIAL (AOS-MEM/USAGE/RECOVER/HEALTH/TTOK/CONC partials) · F Coding Agent: PARTIAL (plan/PR/browser/security-scan gaps) · G Integrations: PARTIAL (2 BLOCKED, rest runtime-unverified) · H Control Center: PARTIAL (frontend tests absent) · I Reliability: PASSED within single-instance scope (limits documented) · J Release: PARTIAL (Docker unverified; deploy APPROVAL REQUIRED).
+
+## Addendum — Master Directive (2026-12-27, commits 7e85c3d, 27f0e4b, ddb9ed8)
+
+| ID | Item | Status | Evidence |
+|---|---|---|---|
+| GW-ROT | Pool token reaches executors; intra-provider rotation on 401/403/429/quota | IMPLEMENTED | rotationAndVision.test.ts (real local upstream: token-A 401 → token-B serves same request) |
+| GW-ROT2 | Router accepts pool-managed providers | IMPLEMENTED | router credential check + rotation test |
+| GW-DISC | Client-disconnect aborts upstream | IMPLEMENTED (bugfix: res.on('close')) | disconnect test in rotationAndVision.test.ts |
+| GW-ALIAS | `alo-vision` vision-only alias | IMPLEMENTED | alias union + router gate + test |
+| GW-KEYROT | Encryption-key rotation endpoint | IMPLEMENTED | /admin/security/rotate-encryption-key + test (old key no longer decrypts) |
+| GW-FINISH | finish-connect (health+discover+register) + UI | IMPLEMENTED | endpoint + ProvidersView button + test |
+| GW-P0 | P0 endpoint auth + public-catalog leak stripping | IMPLEMENTED | p0Security.test.ts (100→101 tests) |
+| OPS-CLI | `./alo-gateway` setup/start/stop/backup/restore/doctor/audit/production-check | IMPLEMENTED (validated live ×2) | setup phases 1-9 executed; backup/restore checksum-verified |
+| DB-PG | PostgreSQL/Redis | DOCUMENTED DECISION (not implemented) | Single-instance JSON store; triggers + path in IMPLEMENTATION_PLAN §DB |
+| PV-LIVE | Live provider inference verification | NOT TESTED (needs operator credentials) | Mocked-upstream HTTP tests only; see ALO_AI_GATEWAY_PROVIDER_VERIFICATION.md |
+
+Suite now: 101/101 tests, strict tsc clean, production build green.
