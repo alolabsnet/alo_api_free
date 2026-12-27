@@ -5,7 +5,11 @@ export type RouteAlias =
   | 'alo-free-coding'
   | 'alo-local'
   | 'alo-fast'
-  | 'alo-reasoning';
+  | 'alo-reasoning'
+  | 'alo-image'
+  | 'alo-video'
+  | 'alo-audio'
+  | 'alo-vision';
 
 export type ModelClassification =
   | 'free_hosted'
@@ -16,6 +20,7 @@ export type ModelClassification =
   | 'unverified';
 
 export interface ProviderSummary {
+  accessClass?: string;
   id: string;
   name: string;
   type: 'gemini' | 'openrouter' | 'ollama' | 'vllm' | 'anthropic' | 'openai';
@@ -62,6 +67,7 @@ export interface ProviderPresetItem {
   keysUrl: string;
   docsUrl: string;
   envVarHint?: string;
+  accessClass?: string;
   alreadyAdded: boolean;
   providerId: string | null;
   configured: boolean;
@@ -418,6 +424,8 @@ export interface EcosystemProfile {
 }
 
 export interface GatewayOverviewPayload {
+  access?: 'public' | 'admin';
+  isAdmin?: boolean;
   gatewayUrl: string;
   metrics: AggregateMetrics;
   providers: ProviderSummary[];
@@ -444,6 +452,7 @@ export interface GatewayOverviewPayload {
     canonicalRepoMounted: boolean;
     githubOAuthConfigured?: boolean;
     googleOAuthConfigured?: boolean;
+    detailedEnvStatusAvailable?: boolean;
   };
 }
 
@@ -488,6 +497,7 @@ export interface ThinkingAnalysisResult {
 
 export type NavSection =
   | 'overview'
+  | 'platform'
   | 'providers'
   | 'auth'
   | 'pool'
@@ -498,4 +508,15 @@ export type NavSection =
   | 'playground'
   | 'logs'
   | 'docs'
+  | 'gateway'
+  | 'streaming'
+  | 'approvals'
+  | 'voice'
+  | 'video'
+  | 'image'
+  | 'knowledge'
+  | 'signing'
+  | 'security'
+  | 'systemhealth'
+  | 'configuration'
   | 'user';

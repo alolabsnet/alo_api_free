@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { AuthCategory, ProviderType } from './types.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_STATES = 1000;
@@ -279,7 +280,8 @@ export async function exchangeOAuthCode(
     const clientId = process.env['GITHUB_CLIENT_ID']?.trim() || '';
     const clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim() || '';
     const tokenEndpoint = 'https://github.com/login/oauth/access_token';
-    const resp = await fetch(tokenEndpoint, {
+    const resp = await fetchWithTimeout(tokenEndpoint, {
+      timeoutMs: 15_000,
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -307,7 +309,8 @@ export async function exchangeOAuthCode(
 
     let accountHint = 'github-account';
     try {
-      const uResp = await fetch('https://api.github.com/user', {
+      const uResp = await fetchWithTimeout('https://api.github.com/user', {
+        timeoutMs: 10_000,
         headers: {
           Authorization: `Bearer ${data.access_token}`,
           Accept: 'application/vnd.github+json',
@@ -336,7 +339,8 @@ export async function exchangeOAuthCode(
   const clientId = process.env['GOOGLE_OAUTH_CLIENT_ID']?.trim() || '';
   const clientSecret = process.env['GOOGLE_OAUTH_CLIENT_SECRET']?.trim() || '';
   const tokenEndpoint = 'https://oauth2.googleapis.com/token';
-  const resp = await fetch(tokenEndpoint, {
+  const resp = await fetchWithTimeout(tokenEndpoint, {
+      timeoutMs: 15_000,
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -362,7 +366,8 @@ export async function exchangeOAuthCode(
 
   let accountHint = 'google-account';
   try {
-    const uResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    const uResp = await fetchWithTimeout('https://www.googleapis.com/oauth2/v3/userinfo', {
+      timeoutMs: 10_000,
       headers: { Authorization: `Bearer ${data.access_token}` },
     });
     if (uResp.ok) {
@@ -402,7 +407,8 @@ export async function startGithubDeviceAuthorization(options: {
     throw new Error('GITHUB_CLIENT_ID is not configured in Settings > Secrets. Required for official GitHub Device Flow.');
   }
 
-  const resp = await fetch('https://github.com/login/device/code', {
+  const resp = await fetchWithTimeout('https://github.com/login/device/code', {
+    timeoutMs: 15_000,
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -489,7 +495,8 @@ export async function pollDeviceAuthorization(sessionId: string): Promise<{
   session.lastPollAt = Date.now();
 
   const clientId = process.env['GITHUB_CLIENT_ID']?.trim() || '';
-  const resp = await fetch('https://github.com/login/oauth/access_token', {
+  const resp = await fetchWithTimeout('https://github.com/login/oauth/access_token', {
+    timeoutMs: 15_000,
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -536,7 +543,8 @@ export async function pollDeviceAuthorization(sessionId: string): Promise<{
 
   let accountHint = 'github-device';
   try {
-    const uResp = await fetch('https://api.github.com/user', {
+    const uResp = await fetchWithTimeout('https://api.github.com/user', {
+        timeoutMs: 10_000,
       headers: {
         Authorization: `Bearer ${data.access_token}`,
         Accept: 'application/vnd.github+json',

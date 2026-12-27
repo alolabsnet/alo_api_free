@@ -19,7 +19,11 @@ export type RouteAlias =
   | 'alo-free-coding'
   | 'alo-local'
   | 'alo-fast'
-  | 'alo-reasoning';
+  | 'alo-reasoning'
+  | 'alo-image'
+  | 'alo-video'
+  | 'alo-audio'
+  | 'alo-vision';
 
 export type DiagnosticCategory =
   | 'none'
@@ -37,6 +41,7 @@ export type DiagnosticCategory =
   | 'network_or_tls';
 
 export interface ProviderRecord {
+  accessClass?: ProviderAccessClass;
   id: string;
   name: string;
   type: ProviderType;
@@ -81,6 +86,7 @@ export interface ModelCapabilities {
 }
 
 export interface ModelRecord {
+  kind?: ProviderCapabilityKind;
   id: string; // internal gateway id e.g. gemini:gemini-helium
   providerId: string;
   providerModelId: string;
@@ -389,7 +395,198 @@ export interface EcosystemSubmission {
   reviewedAt: string | null;
 }
 
+
+export type ProviderAccessClass =
+  | 'FREE_NO_AUTH'
+  | 'FREE_OAUTH'
+  | 'FREE_API_KEY'
+  | 'PAID_API'
+  | 'LOCAL'
+  | 'TRIAL_OR_LIMITED'
+  | 'UNVERIFIED'
+  | 'UNAVAILABLE';
+
+export type ProviderCapabilityKind =
+  | 'chat'
+  | 'embeddings'
+  | 'image-generation'
+  | 'image-editing'
+  | 'tts'
+  | 'stt'
+  | 'video-generation'
+  | 'video-understanding'
+  | 'computer-use'
+  | 'dictation';
+
+export type VerificationStatus =
+  | 'not_implemented'
+  | 'inspected'
+  | 'implemented'
+  | 'tested'
+  | 'integration_verified'
+  | 'production_verified'
+  | 'approval_required'
+  | 'blocked'
+  | 'partially_implemented';
+
+export interface OrganizationRecord {
+  id: string;
+  name: string;
+  slug: string;
+  ownerEmail: string;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceRecord {
+  id: string;
+  organizationId: string | null;
+  name: string;
+  kind: 'gateway' | 'code' | 'media' | 'knowledge' | 'signing';
+  createdAt: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  organizationId: string | null;
+  workspaceId: string | null;
+  name: string;
+  description: string;
+  status: 'active' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuotaLedgerEntry {
+  id: string;
+  apiKeyId: string;
+  kind: 'grant' | 'consume' | 'adjustment' | 'refund';
+  deltaTokens: number;
+  reason: string;
+  refType: string;
+  refId: string;
+  actor: string;
+  createdAt: string;
+}
+
+export interface PlatformJob {
+  id: string;
+  kind: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  payload: Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  actor: string;
+  attempts: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  scheduledAt: string | null;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  actionType: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedBy: string;
+  decidedBy: string | null;
+  decisionNote: string;
+  linkedRunId: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface ToolRecord {
+  id: string;
+  name: string;
+  kind: 'builtin' | 'mcp' | 'http';
+  endpoint: string;
+  requiresApproval: boolean;
+  enabled: boolean;
+  description: string;
+  createdAt: string;
+}
+
+export interface AgentRecord {
+  id: string;
+  name: string;
+  modelAlias: string;
+  toolIds: string[];
+  requiresApproval: boolean;
+  status: 'active' | 'disabled';
+  maxRuntimeMs?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  name: string;
+  repo: string;
+  surface: string;
+  boundary: string;
+  license: string;
+  verificationStatus: VerificationStatus;
+  endpoint: string;
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastCheckStatus: string;
+  notes: string;
+  updatedAt: string;
+}
+
+export interface CodeWorkspaceRecord {
+  id: string;
+  name: string;
+  path: string;
+  projectId: string | null;
+  status: 'active' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+  lastVerifyAt: string | null;
+  lastVerifyPassed: boolean | null;
+}
+
+export interface AgentRunStepRecord {
+  tool: string;
+  args: Record<string, unknown>;
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export interface AgentRunRecord {
+  id: string;
+  agentId: string | null;
+  task: string;
+  status: 'queued' | 'awaiting_approval' | 'running' | 'succeeded' | 'failed' | 'rejected'
+  | 'cancelled';
+  steps: AgentRunStepRecord[];
+  approvalId: string | null;
+  actor: string;
+  createdAt: string;
+  updatedAt: string;
+  cancelRequested?: boolean;
+  maxRuntimeMs: number;
+  error: string | null;
+}
+
 export interface GatewayDatabaseState {
+  organizations: OrganizationRecord[];
+  workspaces: WorkspaceRecord[];
+  projects: ProjectRecord[];
+  quotaLedger: QuotaLedgerEntry[];
+  platformJobs: PlatformJob[];
+  approvals: ApprovalRecord[];
+  tools: ToolRecord[];
+  agents: AgentRecord[];
+  integrations: IntegrationRecord[];
+  codeWorkspaces: CodeWorkspaceRecord[];
+  agentRuns: AgentRunRecord[];
+
   version: number;
   providers: ProviderRecord[];
   providerCredentials: EncryptedCredentialRecord[];

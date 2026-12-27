@@ -8,6 +8,7 @@ import type {
 } from './types.ts';
 import { decryptCredential, estimateTokenCount, sanitizeLogMessage } from './security.ts';
 import { executeGeminiRequest, executeGeminiStream, probeGeminiHealth } from './gemini.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 
 export interface NormalizedProviderError {
   status: number;
@@ -104,6 +105,15 @@ export function normalizeProviderError(
       quotaExhausted: true,
     };
   }
+  if (/timed out|timeout/i.test(rawMessage)) {
+    return {
+      status: 504,
+      category: provider.isLocal ? 'local_inference' : 'provider_availability',
+      message: rawMessage,
+      retryable: true,
+      quotaExhausted: false,
+    };
+  }
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|abort/i.test(rawMessage)) {
     return {
       status: 503,
@@ -171,8 +181,6 @@ export async function checkProviderHealth(
   }
 
   const started = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
   try {
     let url = '';
     const headers: Record<string, string> = {};
@@ -194,7 +202,12 @@ export async function checkProviderHealth(
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     }
 
-    const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+    const resp = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers,
+      timeoutMs: 8000,
+      allowPrivateHosts: provider.isLocal,
+    });
     const latencyMs = Date.now() - started;
     if (!resp.ok) {
       return {
@@ -217,8 +230,6 @@ export async function checkProviderHealth(
       latencyMs: Date.now() - started,
       httpStatus: 503,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -372,14 +383,16 @@ export async function discoverModelsFromProvider(
     return { discovered: candidates, message: `Refreshed ${candidates.length} Gemini catalog entries (pending live validation).` };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
   try {
     if (provider.type === 'openrouter') {
       const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const resp = await fetch(`${cleanBase}/models`, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(`${cleanBase}/models`, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`OpenRouter /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         data?: Array<{
@@ -445,8 +458,10 @@ export async function discoverModelsFromProvider(
     }
 
     if (provider.type === 'ollama') {
-      const cleanBase = normalizeCleanBase(provider.baseUrl);
-      const resp = await fetch(`${cleanBase}/api/tags`, { signal: controller.signal });
+      const resp = await fetchWithTimeout(`${provider.baseUrl}/api/tags`, {
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`Ollama /api/tags returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         models?: Array<{ name: string; size?: number; details?: { parameter_size?: string; family?: string } }>;
@@ -488,8 +503,11 @@ export async function discoverModelsFromProvider(
       const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const vllmModelsUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`;
-      const resp = await fetch(vllmModelsUrl, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`vLLM /v1/models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as { data?: Array<{ id: string; max_model_len?: number }> };
       const now = new Date().toISOString();
@@ -535,7 +553,11 @@ export async function discoverModelsFromProvider(
         provider.type === 'anthropic' && !cleanBase.endsWith('/v1')
           ? `${cleanBase}/v1/models`
           : `${cleanBase}/models`;
-      const resp = await fetch(modelsUrl, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(modelsUrl, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`${provider.name} /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         data?: Array<{ id?: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;
@@ -594,9 +616,162 @@ export async function discoverModelsFromProvider(
       };
     }
 
-    return { discovered: [], message: `Unsupported provider adapter type: ${String(provider.type)}.` };
-  } finally {
-    clearTimeout(timer);
+    return { discovered: [], message: `Discovery not yet implemented for provider type ${provider.type}.` };
+  } catch (err) {
+    const msg = sanitizeLogMessage((err as Error).message || 'Provider discovery failed.');
+    throw new Error(msg);
+  }
+}
+
+export async function executeOpenAICompatibleRequest(
+  provider: ProviderRecord,
+  model: ModelRecord,
+  req: UnifiedInferenceRequest,
+  apiKey: string | null,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<UnifiedInferenceResponse> {
+  try {
+    const cleanBase = normalizeCleanBase(provider.baseUrl);
+    const endpoint =
+      (provider.type === 'ollama' || provider.type === 'vllm') && !cleanBase.endsWith('/v1')
+        ? `${cleanBase}/v1/chat/completions`
+        : `${cleanBase}/chat/completions`;
+
+    const messages: Array<Record<string, unknown>> = [];
+    if (req.systemInstruction) {
+      messages.push({ role: 'system', content: req.systemInstruction });
+    }
+    for (const msg of req.messages) {
+      if (msg.role === 'tool') {
+        const tr = msg.parts.find((p) => p.type === 'tool_result');
+        messages.push({
+          role: 'tool',
+          tool_call_id: tr?.toolUseId || 'call_unknown',
+          content: tr?.toolResultContent || '',
+        });
+      } else {
+        const textContent = msg.parts
+          .filter((p) => p.type === 'text' && p.text)
+          .map((p) => p.text)
+          .join('\n');
+        const toolUses = msg.parts.filter((p) => p.type === 'tool_use');
+        if (toolUses.length > 0 && msg.role === 'assistant') {
+          messages.push({
+            role: 'assistant',
+            content: textContent || null,
+            tool_calls: toolUses.map((tu) => ({
+              id: tu.toolUseId || `call_${Date.now()}`,
+              type: 'function',
+              function: {
+                name: tu.toolName || 'tool',
+                arguments: JSON.stringify(tu.toolInput || {}),
+              },
+            })),
+          });
+        } else {
+          messages.push({ role: msg.role, content: textContent });
+        }
+      }
+    }
+
+    const body: Record<string, unknown> = {
+      model: model.providerModelId,
+      messages,
+      stream: false,
+    };
+    if (req.maxTokens) body.max_tokens = req.maxTokens;
+    if (req.tools && req.tools.length > 0) {
+      body.tools = req.tools.map((t) => ({
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }));
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+
+    const resp = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      timeoutMs,
+      allowPrivateHosts: provider.isLocal,
+      signal,
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${provider.name} HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 300))}`);
+      (err as Error & { status?: number }).status = resp.status;
+      throw err;
+    }
+
+    const data = (await resp.json()) as {
+      id?: string;
+      choices?: Array<{
+        message?: {
+          content?: string;
+          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+        };
+        finish_reason?: string;
+      }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+
+    const choice = data.choices?.[0];
+    const text = choice?.message?.content || '';
+    const toolCalls = (choice?.message?.tool_calls || []).map((tc, i) => {
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        parsedArgs = JSON.parse(tc.function?.arguments || '{}');
+      } catch {
+        parsedArgs = {};
+      }
+      return {
+        id: tc.id || `call_${i + 1}`,
+        name: tc.function?.name || 'tool',
+        arguments: parsedArgs,
+      };
+    });
+
+    const hasUsage = typeof data.usage?.prompt_tokens === 'number';
+    const inputTokens = data.usage?.prompt_tokens ?? req.estimatedInputTokens;
+    const outputTokens = data.usage?.completion_tokens ?? estimateTokenCount(text);
+
+    const estimatedCostUsd =
+      model.pricing?.inputPerMillionUsd != null && model.pricing?.outputPerMillionUsd != null
+        ? (inputTokens / 1_000_000) * model.pricing.inputPerMillionUsd +
+          (outputTokens / 1_000_000) * model.pricing.outputPerMillionUsd
+        : 0;
+
+    return {
+      id: data.id || `msg_${Date.now()}`,
+      modelId: model.id,
+      providerId: provider.id,
+      providerModelId: model.providerModelId,
+      classification: model.classification,
+      isLocal: provider.isLocal,
+      text,
+      thoughts: [],
+      toolCalls,
+      stopReason: toolCalls.length > 0 ? 'tool_use' : 'end_turn',
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens: data.usage?.total_tokens ?? inputTokens + outputTokens,
+        source: hasUsage ? 'provider_reported' : 'estimated',
+      },
+      estimatedCostUsd,
+    };
+  } catch (err) {
+    // fetchWithTimeout already enforces the deadline; rethrow unwrapped so
+    // normalizeProviderError can classify timeouts/aborts accurately.
+    throw err;
   }
 }
 
@@ -676,7 +851,7 @@ export async function executeAnthropicRequest(
     };
     if (apiKey) headers['x-api-key'] = apiKey;
 
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(buildAnthropicMessagesPayload(model, req, false)),
@@ -765,7 +940,7 @@ export async function* executeAnthropicStream(
     };
     if (apiKey) headers['x-api-key'] = apiKey;
 
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(buildAnthropicMessagesPayload(model, req, true)),
@@ -837,163 +1012,16 @@ export async function* executeAnthropicStream(
   }
 }
 
-export async function executeOpenAICompatibleRequest(
-  provider: ProviderRecord,
-  model: ModelRecord,
-  req: UnifiedInferenceRequest,
-  apiKey: string | null,
-  timeoutMs: number
-): Promise<UnifiedInferenceResponse> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const cleanBase = normalizeCleanBase(provider.baseUrl);
-    const endpoint =
-      (provider.type === 'ollama' || provider.type === 'vllm') && !cleanBase.endsWith('/v1')
-        ? `${cleanBase}/v1/chat/completions`
-        : `${cleanBase}/chat/completions`;
-
-    const messages: Array<Record<string, unknown>> = [];
-    if (req.systemInstruction) {
-      messages.push({ role: 'system', content: req.systemInstruction });
-    }
-    for (const msg of req.messages) {
-      if (msg.role === 'tool') {
-        const tr = msg.parts.find((p) => p.type === 'tool_result');
-        messages.push({
-          role: 'tool',
-          tool_call_id: tr?.toolUseId || 'call_unknown',
-          content: tr?.toolResultContent || '',
-        });
-      } else {
-        const textContent = msg.parts
-          .filter((p) => p.type === 'text' && p.text)
-          .map((p) => p.text)
-          .join('\n');
-        const toolUses = msg.parts.filter((p) => p.type === 'tool_use');
-        if (toolUses.length > 0 && msg.role === 'assistant') {
-          messages.push({
-            role: 'assistant',
-            content: textContent || null,
-            tool_calls: toolUses.map((tu) => ({
-              id: tu.toolUseId || `call_${Date.now()}`,
-              type: 'function',
-              function: {
-                name: tu.toolName || 'tool',
-                arguments: JSON.stringify(tu.toolInput || {}),
-              },
-            })),
-          });
-        } else {
-          messages.push({ role: msg.role, content: textContent });
-        }
-      }
-    }
-
-    const body: Record<string, unknown> = {
-      model: model.providerModelId,
-      messages,
-      stream: false,
-    };
-    if (req.maxTokens) body.max_tokens = req.maxTokens;
-    if (req.tools && req.tools.length > 0) {
-      body.tools = req.tools.map((t) => ({
-        type: 'function',
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.inputSchema,
-        },
-      }));
-    }
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      const err = new Error(`${provider.name} HTTP ${resp.status}: ${sanitizeLogMessage(errText.slice(0, 300))}`);
-      (err as Error & { status?: number }).status = resp.status;
-      throw err;
-    }
-
-    const data = (await resp.json()) as {
-      id?: string;
-      choices?: Array<{
-        message?: {
-          content?: string;
-          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
-        };
-        finish_reason?: string;
-      }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-    };
-
-    const choice = data.choices?.[0];
-    const text = choice?.message?.content || '';
-    const toolCalls = (choice?.message?.tool_calls || []).map((tc, i) => {
-      let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = JSON.parse(tc.function?.arguments || '{}');
-      } catch {
-        parsedArgs = {};
-      }
-      return {
-        id: tc.id || `call_${i + 1}`,
-        name: tc.function?.name || 'tool',
-        arguments: parsedArgs,
-      };
-    });
-
-    const hasUsage = typeof data.usage?.prompt_tokens === 'number';
-    const inputTokens = data.usage?.prompt_tokens ?? req.estimatedInputTokens;
-    const outputTokens = data.usage?.completion_tokens ?? estimateTokenCount(text);
-
-    const estimatedCostUsd =
-      model.pricing.inputPerMillionUsd != null && model.pricing.outputPerMillionUsd != null
-        ? (inputTokens / 1_000_000) * model.pricing.inputPerMillionUsd +
-          (outputTokens / 1_000_000) * model.pricing.outputPerMillionUsd
-        : 0;
-
-    return {
-      id: data.id || `msg_${Date.now()}`,
-      modelId: model.id,
-      providerId: provider.id,
-      providerModelId: model.providerModelId,
-      classification: model.classification,
-      isLocal: provider.isLocal,
-      text,
-      thoughts: [],
-      toolCalls,
-      stopReason: toolCalls.length > 0 ? 'tool_use' : 'end_turn',
-      usage: {
-        inputTokens,
-        outputTokens,
-        totalTokens: data.usage?.total_tokens ?? inputTokens + outputTokens,
-        source: hasUsage ? 'provider_reported' : 'estimated',
-      },
-      estimatedCostUsd,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function executeProviderModelRequest(
   state: GatewayDatabaseState,
   provider: ProviderRecord,
   model: ModelRecord,
   req: UnifiedInferenceRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal,
+  apiKeyOverride?: string | null
 ): Promise<UnifiedInferenceResponse> {
-  const apiKey = resolveProviderApiKey(state, provider);
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : resolveProviderApiKey(state, provider);
   if (provider.requiresApiKey && !apiKey) {
     const err = new Error(`No API credential configured for ${provider.name}.`);
     (err as Error & { status?: number }).status = 401;
@@ -1001,12 +1029,12 @@ export async function executeProviderModelRequest(
   }
 
   if (provider.type === 'gemini') {
-    return executeGeminiRequest(model.providerModelId, req, apiKey || undefined);
+    return executeGeminiRequest(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
   }
   if (provider.type === 'anthropic') {
     return executeAnthropicRequest(provider, model, req, apiKey, timeoutMs);
   }
-  return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs);
+  return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs, signal);
 }
 
 export async function* executeProviderModelStream(
@@ -1014,7 +1042,9 @@ export async function* executeProviderModelStream(
   provider: ProviderRecord,
   model: ModelRecord,
   req: UnifiedInferenceRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal,
+  apiKeyOverride?: string | null
 ): AsyncGenerator<
   | { type: 'thought'; text: string }
   | { type: 'text'; text: string }
@@ -1023,7 +1053,7 @@ export async function* executeProviderModelStream(
   void,
   unknown
 > {
-  const apiKey = resolveProviderApiKey(state, provider);
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : resolveProviderApiKey(state, provider);
   if (provider.requiresApiKey && !apiKey) {
     const err = new Error(`No API credential configured for ${provider.name}.`);
     (err as Error & { status?: number }).status = 401;
@@ -1031,7 +1061,7 @@ export async function* executeProviderModelStream(
   }
 
   if (provider.type === 'gemini') {
-    yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined);
+    yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
     return;
   }
   if (provider.type === 'anthropic') {
@@ -1039,9 +1069,10 @@ export async function* executeProviderModelStream(
     return;
   }
 
-  // Fallback non-Gemini OpenAI-compatible SSE stream
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Fallback non-Gemini OpenAI-compatible SSE stream.
+  // Overall deadline covers the whole stream; fetchWithTimeout covers the
+  // initial response. Caller disconnect (signal) cancels the upstream read.
+  const startedAt = Date.now();
   try {
     const cleanBase = provider.baseUrl.replace(/\/+$/, '');
     const endpoint =
@@ -1062,11 +1093,13 @@ export async function* executeProviderModelStream(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({ model: model.providerModelId, messages, stream: true }),
-      signal: controller.signal,
+      timeoutMs,
+      allowPrivateHosts: provider.isLocal,
+      signal,
     });
 
     if (!resp.ok || !resp.body) {
@@ -1082,6 +1115,14 @@ export async function* executeProviderModelStream(
     let totalText = '';
 
     while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => undefined);
+        throw signal.reason instanceof Error ? signal.reason : new Error('Stream aborted by client.');
+      }
+      if (Date.now() - startedAt > timeoutMs) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`${provider.name} stream timed out after ${timeoutMs}ms.`);
+      }
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -1118,7 +1159,7 @@ export async function* executeProviderModelStream(
         source: 'estimated',
       },
     };
-  } finally {
-    clearTimeout(timer);
+  } catch (err) {
+    throw err;
   }
 }

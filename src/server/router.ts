@@ -18,6 +18,10 @@ const ROUTE_ALIASES: Set<string> = new Set([
   'alo-local',
   'alo-fast',
   'alo-reasoning',
+  'alo-image',
+  'alo-video',
+  'alo-audio',
+  'alo-vision',
 ]);
 
 export interface RoutingCandidate {
@@ -154,10 +158,34 @@ export function selectRoutingCandidates(
 ): RoutingSelectionResult {
   const policy = state.routingPolicy;
   const rawReqModel = (req.requestedModel || policy.defaultAlias).trim();
-  const isAlias = ROUTE_ALIASES.has(rawReqModel);
-  const resolvedAlias = isAlias ? (rawReqModel as RouteAlias) : null;
+  // alo/* namespace: alo/<name> maps to the alo-<name> alias when one exists
+  // (e.g. alo/auto -> alo-auto, alo/image -> alo-image). Unknown suffixes fall
+  // through to direct model lookup and fail with a model_discovery rejection.
+  let aliasRequest = rawReqModel;
+  if (rawReqModel.startsWith('alo/')) {
+    const mapped = `alo-${rawReqModel.slice(4).trim().toLowerCase()}`;
+    if (ROUTE_ALIASES.has(mapped)) aliasRequest = mapped;
+  }
+  const isAlias = ROUTE_ALIASES.has(aliasRequest);
+  const resolvedAlias = isAlias ? (aliasRequest as RouteAlias) : null;
 
   const rejectedReasons: { modelId: string; reason: string }[] = [];
+
+  // Capability aliases are served by their capability endpoints, never by
+  // chat completions. Reject explicitly so clients get an actionable error
+  // instead of a silently misrouted chat request.
+  if (resolvedAlias === 'alo-image' || resolvedAlias === 'alo-video' || resolvedAlias === 'alo-audio') {
+    const capabilityEndpoint: Record<string, string> = {
+      'alo-image': '/v1/images/generations',
+      'alo-video': '/v1/video/generations',
+      'alo-audio': '/v1/audio/speech',
+    };
+    rejectedReasons.push({
+      modelId: resolvedAlias,
+      reason: `Alias "${resolvedAlias}" is a capability route served by ${capabilityEndpoint[resolvedAlias]}, not by chat completions. Register a model with the matching capability kind, then call the capability endpoint.`,
+    });
+    return { candidates: [], resolvedAlias, rejectedReasons, diagnosticCategory: 'capability_filtering' };
+  }
   const allowPaid =
     policy.enablePaidModels && policy.allowPaidFallback && (!apiKey || apiKey.allowPaidModels);
 
@@ -195,6 +223,16 @@ export function selectRoutingCandidates(
   const eligible: RoutingCandidate[] = [];
   for (const model of pool) {
     const isDirectExact = !resolvedAlias && (model.id === rawReqModel || model.providerModelId === rawReqModel);
+
+    // Capability-kind guard: non-chat models (tts, stt, image, video, ...)
+    // are never silently selected for chat inference.
+    if (model.kind && model.kind !== 'chat') {
+      rejectedReasons.push({
+        modelId: model.id,
+        reason: `Model kind "${model.kind}" is not eligible for chat routing.`,
+      });
+      continue;
+    }
 
     if (!model.enabled || model.classification === 'disabled') {
       rejectedReasons.push({ modelId: model.id, reason: 'Model is disabled by administrator.' });
@@ -248,6 +286,12 @@ export function selectRoutingCandidates(
       }
     }
 
+    // alo-vision requires image-input capability; never silently downgrade.
+    if (resolvedAlias === 'alo-vision' && !model.capabilities.vision) {
+      rejectedReasons.push({ modelId: model.id, reason: 'alo-vision requires image-input (vision) capability.' });
+      continue;
+    }
+
     const compat = isModelCompatibleWithRequest(model, req);
     if (!compat.compatible) {
       rejectedReasons.push({ modelId: model.id, reason: compat.reason || 'Incompatible capabilities.' });
@@ -260,7 +304,14 @@ export function selectRoutingCandidates(
       continue;
     }
 
-    if (provider.requiresApiKey && !resolveProviderApiKey(state, provider)) {
+    // Pool-managed providers are credentialed through the credential pool;
+    // resolveProviderApiKey only sees stored/env keys, so accept an enabled
+    // pool entry as satisfying the credential requirement (fine-grained
+    // eligibility — revoked/cooling/quota — is enforced at selection time).
+    const hasPoolCredential = state.credentialPool.some(
+      (c) => c.providerId === provider.id && c.enabled
+    );
+    if (provider.requiresApiKey && !resolveProviderApiKey(state, provider) && !hasPoolCredential) {
       rejectedReasons.push({ modelId: model.id, reason: `Provider ${provider.name} is missing credentials.` });
       continue;
     }

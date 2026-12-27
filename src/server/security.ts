@@ -1,41 +1,78 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
+import { lookup } from 'node:dns/promises';
 import type { ProviderType } from './types.ts';
 
 // Encryption key derived from environment or ephemeral CSPRNG per server boot
 let ephemeralEncryptionKey: Buffer | null = null;
 let ephemeralKeyWarningLogged = false;
 
+export function isProduction(): boolean {
+  return process.env.NODE_ENV === 'production';
+}
+
+/** True when a usable PROVIDER_CREDENTIAL_ENCRYPTION_KEY is configured. */
+export function hasConfiguredEncryptionKey(): boolean {
+  const configured = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
+  return Boolean(configured && configured.length >= 16);
+}
+
+/**
+ * Fail-fast startup guard for production: without a stable encryption key,
+ * every stored provider/OAuth credential becomes undecryptable after the
+ * first restart. Refuse to boot rather than silently degrading.
+ */
+export function assertEncryptionKeyConfiguredForProduction(): void {
+  if (!isProduction()) return;
+  if (!hasConfiguredEncryptionKey()) {
+    throw new Error(
+      'PROVIDER_CREDENTIAL_ENCRYPTION_KEY is required in production (NODE_ENV=production). ' +
+        'Set a long random secret (>=16 chars, 64-char hex recommended) so encrypted credentials survive restarts.'
+    );
+  }
+}
+
+export function parseEncryptionKey(value: string): Buffer {
+  const v = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(v)) return Buffer.from(v, 'hex');
+  return crypto.createHash('sha256').update(v).digest();
+}
+
 function getEncryptionKey(): Buffer {
   const configured = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
   if (configured && configured.length >= 16) {
     // Support 64-char hex or arbitrary passphrase via SHA-256
-    if (/^[0-9a-fA-F]{64}$/.test(configured)) {
-      return Buffer.from(configured, 'hex');
-    }
-    return crypto.createHash('sha256').update(configured).digest();
+    return parseEncryptionKey(configured);
+  }
+  if (isProduction()) {
+    // Never fall back to an ephemeral key in production: credentials
+    // encrypted now would be unreadable after the next restart.
+    throw new Error(
+      'PROVIDER_CREDENTIAL_ENCRYPTION_KEY is not set or too short. Refusing to encrypt/decrypt credentials with an ephemeral key in production.'
+    );
   }
   if (!ephemeralEncryptionKey) {
     ephemeralEncryptionKey = crypto.randomBytes(32);
     if (!ephemeralKeyWarningLogged) {
       ephemeralKeyWarningLogged = true;
       console.warn(
-        '[ALO Security] PROVIDER_CREDENTIAL_ENCRYPTION_KEY is not set. Using ephemeral in-memory AES-256-GCM key for this process lifetime.'
+        '[ALO Security] PROVIDER_CREDENTIAL_ENCRYPTION_KEY is not set. Using ephemeral in-memory AES-256-GCM key for this process lifetime. ' +
+          'Stored credentials will NOT survive a restart. Set the key before storing any credential.'
       );
     }
   }
   return ephemeralEncryptionKey;
 }
 
-export function encryptCredential(plaintext: string): {
+export function encryptCredential(plaintext: string, key?: Buffer): {
   ciphertext: string;
   iv: string;
   authTag: string;
   keyFingerprint: string;
 } {
-  const key = getEncryptionKey();
+  const encryptionKey = key ?? getEncryptionKey();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
   const keyFingerprint = crypto.createHash('sha256').update(plaintext).digest('hex').slice(0, 12);
@@ -51,12 +88,12 @@ export function decryptCredential(record: {
   ciphertext: string;
   iv: string;
   authTag: string;
-}): string | null {
+}, key?: Buffer): string | null {
   try {
-    const key = getEncryptionKey();
+    const decryptionKey = key ?? getEncryptionKey();
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
-      key,
+      decryptionKey,
       Buffer.from(record.iv, 'base64')
     );
     decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
@@ -102,8 +139,26 @@ export function hashPassword(password: string, existingSalt?: string): { hash: s
 }
 
 export function verifyPassword(password: string, storedHash: string, salt: string): boolean {
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return timingSafeEqualHex(derived, storedHash);
+  try {
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return timingSafeEqualHex(derived, storedHash);
+  } catch {
+    return false;
+  }
+}
+
+// Fixed dummy salt/hash so login endpoints can burn the same scrypt time
+// whether or not the account exists (removes the user-enumeration timing oracle).
+const DUMMY_SALT = '00000000000000000000000000000000';
+const DUMMY_HASH = crypto.scryptSync('dummy-password-for-timing-parity', DUMMY_SALT, 64).toString('hex');
+
+export function performDummyPasswordVerify(password: string): void {
+  try {
+    const derived = crypto.scryptSync(password || 'x', DUMMY_SALT, 64).toString('hex');
+    timingSafeEqualHex(derived, DUMMY_HASH);
+  } catch {
+    // timing parity only; result intentionally discarded
+  }
 }
 
 // In-memory admin session store (Bearer tokens only; never stored in localStorage)
@@ -195,7 +250,8 @@ export function sanitizeLogMessage(message: string): string {
     .replace(/sk-alo-ai-[A-Za-z0-9_-]{8,}/g, 'sk-alo-ai-[REDACTED]')
     .replace(/sk-[A-Za-z0-9_-]{16,}/g, 'sk-[REDACTED]')
     .replace(/AIza[A-Za-z0-9_-]{20,}/g, 'AIza[REDACTED]')
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/((?:x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|password)\s*[:=]\s*)[^\s"',}]+/gi, '$1[REDACTED]');
 }
 
 // SSRF Protection for provider base URLs
@@ -205,20 +261,35 @@ const BLOCKED_METADATA_HOSTS = new Set([
   'metadata.goog',
 ]);
 
-function isPrivateOrLoopbackIp(host: string): boolean {
-  const lower = host.toLowerCase();
-  if (lower === 'localhost' || lower === '::1' || lower === '0.0.0.0') return true;
-  if (net.isIPv4(lower)) {
-    const parts = lower.split('.').map(Number);
-    if (parts[0] === 127) return true;
-    if (parts[0] === 10) return true;
-    if (parts[0] === 169 && parts[1] === 254) return true;
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-    if (parts[0] === 192 && parts[1] === 168) return true;
-    if (parts[0] === 0) return true;
+export function isPrivateOrLoopbackIp(host: string): boolean {
+  const lower = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (lower === 'localhost' || lower.endsWith('.localhost') || lower === '::1' || lower === '::' || lower === '0.0.0.0') return true;
+  // IPv4-mapped IPv6, e.g. ::ffff:127.0.0.1
+  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  const ipv4 = mapped ? mapped[1] : lower;
+  if (net.isIPv4(ipv4)) {
+    const parts = ipv4.split('.').map(Number);
+    if (parts[0] === 127) return true; // loopback 127.0.0.0/8
+    if (parts[0] === 10) return true; // private 10.0.0.0/8
+    if (parts[0] === 169 && parts[1] === 254) return true; // link-local + cloud metadata
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true; // private 172.16.0.0/12
+    if (parts[0] === 192 && parts[1] === 168) return true; // private 192.168.0.0/16
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true; // CGNAT 100.64.0.0/10
+    if (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) return true; // benchmarking 198.18.0.0/15
+    if (parts[0] === 0) return true; // "this network" 0.0.0.0/8
+    return false;
   }
   if (net.isIPv6(lower)) {
-    if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) return true;
+    if (
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe8') ||
+      lower.startsWith('fe9') ||
+      lower.startsWith('fea') ||
+      lower.startsWith('feb')
+    ) {
+      return true; // unique-local fc00::/7 and link-local fe80::/10
+    }
   }
   return false;
 }
@@ -275,6 +346,10 @@ export function validateProviderBaseUrl(
     return { valid: false, reason: 'Invalid URL format.' };
   }
 
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'URLs with embedded credentials are not allowed.' };
+  }
+
   if (BLOCKED_METADATA_HOSTS.has(parsed.hostname.toLowerCase())) {
     return { valid: false, reason: 'Cloud metadata addresses are blocked for security.' };
   }
@@ -313,6 +388,59 @@ export function validateProviderBaseUrl(
   return { valid: true, normalizedUrl: parsed.toString().replace(/\/+$/, '') };
 }
 
+export type DnsLookupFn = (hostname: string) => Promise<string[]>;
+
+const defaultDnsLookup: DnsLookupFn = async (hostname) => {
+  const records = await lookup(hostname, { all: true, verbatim: true });
+  return records.map((r) => r.address);
+};
+
+/**
+ * Async companion to validateProviderBaseUrl that also resolves DNS and
+ * rejects hostnames pointing at private/loopback/link-local addresses
+ * (DNS-rebinding / rebinding-via-custom-host defense). Local engines and
+ * literal-IP hosts are exempt from the resolution step. A DNS lookup
+ * failure is treated as "connection will fail later", not as SSRF-safe:
+ * callers that treat `valid:false` as fatal should surface the reason.
+ */
+export async function validateProviderBaseUrlResolved(
+  rawUrl: string,
+  providerType: ProviderType,
+  options?: { isLocal?: boolean; allowCustomHost?: boolean; dnsLookup?: DnsLookupFn }
+): Promise<{ valid: boolean; normalizedUrl?: string; reason?: string }> {
+  const base = validateProviderBaseUrl(rawUrl, providerType, options);
+  if (!base.valid || !base.normalizedUrl) return base;
+
+  const isLocalEngine = providerType === 'ollama' || providerType === 'vllm' || Boolean(options?.isLocal);
+  if (isLocalEngine) return base;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(base.normalizedUrl);
+  } catch {
+    return base;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (net.isIP(host)) return base; // literal IPs were already range-checked synchronously
+
+  const resolve = options?.dnsLookup ?? defaultDnsLookup;
+  try {
+    const addresses = await resolve(host);
+    for (const addr of addresses) {
+      if (isPrivateOrLoopbackIp(addr)) {
+        return {
+          valid: false,
+          reason: `Host "${host}" resolves to a private or loopback address (${addr}).`,
+        };
+      }
+    }
+  } catch {
+    // DNS errors are not security decisions; the subsequent connection
+    // attempt will fail with a network error. Keep the sync verdict.
+  }
+  return base;
+}
+
 export function extractAuthKeyFromHeaders(headers: Record<string, string | string[] | undefined>): {
   rawKey: string | null;
   scheme: 'bearer' | 'x-api-key' | 'none';
@@ -340,6 +468,15 @@ export function estimateTokenCount(text: string): number {
 
 // Per-key sliding window RPM limiter (in-memory operational limiter)
 const rpmBuckets = new Map<string, number[]>();
+const RPM_BUCKET_CAP = 10_000;
+
+function sweepExpiredRateBuckets(now: number): void {
+  for (const [key, stamps] of rpmBuckets.entries()) {
+    if (stamps.length === 0 || stamps[stamps.length - 1] <= now - 60_000) {
+      rpmBuckets.delete(key);
+    }
+  }
+}
 
 export function checkRateLimit(keyId: string, limitRpm: number): {
   allowed: boolean;
@@ -348,8 +485,11 @@ export function checkRateLimit(keyId: string, limitRpm: number): {
 } {
   const now = Date.now();
   const windowStart = now - 60_000;
+  // Bound memory under IP-churn abuse: sweep fully-expired buckets at the cap.
+  if (rpmBuckets.size >= RPM_BUCKET_CAP) sweepExpiredRateBuckets(now);
   const timestamps = (rpmBuckets.get(keyId) || []).filter((ts) => ts > windowStart);
-  if (timestamps.length >= limitRpm) {
+  const effectiveLimit = Math.max(1, Math.floor(limitRpm) || 1);
+  if (timestamps.length >= effectiveLimit) {
     const oldest = timestamps[0] || now;
     const resetSeconds = Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000));
     rpmBuckets.set(keyId, timestamps);
@@ -357,5 +497,10 @@ export function checkRateLimit(keyId: string, limitRpm: number): {
   }
   timestamps.push(now);
   rpmBuckets.set(keyId, timestamps);
-  return { allowed: true, remaining: Math.max(0, limitRpm - timestamps.length), resetSeconds: 60 };
+  return { allowed: true, remaining: Math.max(0, effectiveLimit - timestamps.length), resetSeconds: 60 };
+}
+
+/** Test/ops helper: number of live rate-limit buckets. */
+export function rateLimitBucketCount(): number {
+  return rpmBuckets.size;
 }

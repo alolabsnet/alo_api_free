@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   X,
   Server,
+  PlugZap,
 } from 'lucide-react';
 import type {
   ProviderSummary,
@@ -67,6 +68,7 @@ export function ProvidersView({
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
+  const [finishingId, setFinishingId] = useState<string | null>(null);
   const [updatingKeyId, setUpdatingKeyId] = useState<string | null>(null);
   const [inlineKeyValue, setInlineKeyValue] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -234,6 +236,36 @@ export function ProvidersView({
       setFeedback({ type: 'err', text: (err as Error).message });
     } finally {
       setDiscoveringId(null);
+    }
+  }
+
+  async function runFinishConnect(provider: ProviderSummary) {
+    if (!isAdmin) {
+      onRequireAdmin();
+      return;
+    }
+    setFinishingId(provider.id);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{
+        healthStatus: string | null;
+        discoveredCount: number;
+        registeredCount: number;
+        message: string;
+      }>(`/admin/providers/${provider.id}/finish-connect`, {
+        method: 'POST',
+        requireAdmin: true,
+        body: JSON.stringify({ healthCheck: true, discover: true }),
+      });
+      setFeedback({
+        type: res.healthStatus === 'healthy' || res.healthStatus === 'unknown' ? 'ok' : 'err',
+        text: `${provider.name}: health=${res.healthStatus ?? 'skipped'}, discovered ${res.discoveredCount} model(s), registered ${res.registeredCount} new. ${res.message || ''}`,
+      });
+      await onUpdated();
+    } catch (err) {
+      setFeedback({ type: 'err', text: (err as Error).message });
+    } finally {
+      setFinishingId(null);
     }
   }
 
@@ -655,6 +687,16 @@ export function ProvidersView({
                       className="px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                     >
                       {p.enabled ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={finishingId === p.id}
+                      onClick={() => runFinishConnect(p)}
+                      title="Health-check, discover models and register them in one step"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 transition-colors disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <PlugZap className="h-3 w-3" />
+                      {finishingId === p.id ? 'Connecting...' : 'Finish connect'}
                     </button>
                     <button
                       type="button"

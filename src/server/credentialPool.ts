@@ -9,6 +9,7 @@ import type {
   RotationStrategy,
 } from './types.ts';
 import { encryptCredential, decryptCredential, sanitizeLogMessage } from './security.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 
 // Single-flight refresh lock preventing concurrent workers from refreshing the same credential
 const refreshLocks = new Map<string, Promise<{ refreshed: boolean; state: QuotaState; message: string }>>();
@@ -16,8 +17,8 @@ const refreshLocks = new Map<string, Promise<{ refreshed: boolean; state: QuotaS
 // Round-robin cursor per provider/pool
 const roundRobinCursors = new Map<string, number>();
 
-export function encryptToBlob(plaintext: string): EncryptedBlob {
-  const enc = encryptCredential(plaintext);
+export function encryptToBlob(plaintext: string, key?: Buffer): EncryptedBlob {
+  const enc = encryptCredential(plaintext, key);
   return {
     ciphertext: enc.ciphertext,
     iv: enc.iv,
@@ -26,13 +27,13 @@ export function encryptToBlob(plaintext: string): EncryptedBlob {
   };
 }
 
-export function decryptFromBlob(blob: EncryptedBlob | null): string | null {
+export function decryptFromBlob(blob: EncryptedBlob | null, key?: Buffer): string | null {
   if (!blob) return null;
   return decryptCredential({
     ciphertext: blob.ciphertext,
     iv: blob.iv,
     authTag: blob.authTag,
-  });
+  }, key);
 }
 
 export function sanitizeCredentialForView(c: CredentialPoolEntry) {
@@ -119,7 +120,8 @@ export async function refreshCredentialWithLock(
         clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim() || '';
       }
 
-      const resp = await fetch(cred.tokenEndpoint, {
+      const resp = await fetchWithTimeout(cred.tokenEndpoint, {
+        timeoutMs: 15_000,
         method: 'POST',
         headers: {
           Accept: 'application/json',
