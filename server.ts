@@ -133,6 +133,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   const reqId = `req_${crypto.randomUUID().slice(0, 12)}`;
   res.locals.requestId = reqId;
   res.setHeader('X-ALO-Request-Id', reqId);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
