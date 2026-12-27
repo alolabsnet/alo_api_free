@@ -27,7 +27,9 @@ import {
 } from "../../types";
 import { findProviderSpec, getProviderRegistry } from "./providerRegistry";
 import { classifyUpstreamOutcome, computeTrustScore, evaluateAccountHealth } from "./rotationPolicy";
-import { accountGuardFlags, getReservedAccountTokens, peekAccountRateLimit } from "./accountGuard";
+import { accountGuardFlags } from "./accountGuard";
+import { peekAccountRateLimitShared, peekReservedTokensShared } from "./accountGuardShared";
+import { acquireFileLock } from "../storage/fileLock";
 
 export const CANONICAL_ALO_BASE_URL = "https://api.alolabs.net/v1";
 
@@ -699,8 +701,18 @@ export function mutateGatewayStore<T>(mutator: (store: GatewayStoreFile) => T | 
     });
   }
 
-  const run = writeChain.then(() =>
-    txStorage.run({ store: loadGatewayStore(), dirty: false }, async () => {
+  const run = writeChain.then(async () => {
+    // Cross-process serialization: another gateway process sharing this data
+    // directory must not read the pre-commit store and overwrite this commit.
+    // The in-process chain is still what orders concurrent requests here; the
+    // file lock extends the same guarantee across processes.
+    const crossProcess = await acquireFileLock("gateway-store", {
+      ttlMs: 30_000,
+      timeoutMs: 20_000,
+      purpose: "gateway store transaction"
+    });
+    try {
+      return await txStorage.run({ store: loadGatewayStore(), dirty: false }, async () => {
       const tx = txStorage.getStore()!;
       const result = await mutator(tx.store);
       // Mutators mutate the store object in place; the call itself is the intent
@@ -718,8 +730,11 @@ export function mutateGatewayStore<T>(mutator: (store: GatewayStoreFile) => T | 
         refreshBackupAfterCommit(target);
       }
       return result;
-    })
-  );
+      });
+    } finally {
+      await crossProcess.release();
+    }
+  });
   writeChain = run.catch(() => undefined);
   return run;
 }
@@ -807,8 +822,8 @@ export function getPublicGatewaySnapshot(): GatewayStateSnapshot {
       cooldownUntil: rest.cooldownUntil && rest.cooldownUntil > now ? rest.cooldownUntil : undefined,
       // Derived, read-only guard telemetry for the Control Center. Both are
       // process-local observations, never persisted or exposed to /v1 callers.
-      rpmUsedLastMinute: guards.rpmGuard ? peekAccountRateLimit(rest.id, rest.rpmLimit, now).used : undefined,
-      reservedTokensToday: guards.quotaReservation ? getReservedAccountTokens(rest.id, now) : undefined,
+      rpmUsedLastMinute: guards.rpmGuard ? peekAccountRateLimitShared(rest.id, rest.rpmLimit, now).used : undefined,
+      reservedTokensToday: guards.quotaReservation ? peekReservedTokensShared(rest.id, now) : undefined,
       trustScore: computeTrustScore(
         { ...rest, healthStatus, needsReauth: Boolean(rest.needsReauth || expired) },
         now
@@ -1032,7 +1047,7 @@ export function diagnoseAccountShortfall(provider: string): {
   if (
     accounts.some(
       (a) =>
-        a.dailyTokenQuota > 0 && a.usedTokensToday + getReservedAccountTokens(a.id, now) >= a.dailyTokenQuota
+        a.dailyTokenQuota > 0 && a.usedTokensToday + peekReservedTokensShared(a.id, now) >= a.dailyTokenQuota
     )
   ) {
     return {
@@ -1043,7 +1058,7 @@ export function diagnoseAccountShortfall(provider: string): {
   }
   if (
     accountGuardFlags().rpmGuard &&
-    accounts.some((a) => !peekAccountRateLimit(a.id, a.rpmLimit, now).allowed)
+    accounts.some((a) => !peekAccountRateLimitShared(a.id, a.rpmLimit, now).allowed)
   ) {
     return {
       reasonCode: "rate_limited",
@@ -1664,12 +1679,12 @@ export function getCandidateAccountsForProvider(
     // boundary. Without the reservation term, a concurrent burst could admit
     // every request against the same remaining quota.
     if (guards.quotaReservation && a.dailyTokenQuota > 0) {
-      const reserved = getReservedAccountTokens(a.id, now);
+      const reserved = peekReservedTokensShared(a.id, now);
       if (a.usedTokensToday + reserved >= a.dailyTokenQuota) return false;
     }
     // An account whose per-minute window is full is skipped before attempting
     // it, so a free-tier credential is never hammered into an upstream 429.
-    if (guards.rpmGuard && !peekAccountRateLimit(a.id, a.rpmLimit, now).allowed) return false;
+    if (guards.rpmGuard && !peekAccountRateLimitShared(a.id, a.rpmLimit, now).allowed) return false;
     return true;
   });
 
@@ -1704,7 +1719,7 @@ export function getCandidateAccountsForProvider(
       if (a.dailyTokenQuota <= 0) return { bucket: 1, ratio: 0 };
       const remaining = Math.max(
         0,
-        a.dailyTokenQuota - a.usedTokensToday - getReservedAccountTokens(a.id, now)
+        a.dailyTokenQuota - a.usedTokensToday - peekReservedTokensShared(a.id, now)
       );
       const ratio = remaining / a.dailyTokenQuota;
       return { bucket: ratio > 0.15 ? 0 : 2, ratio };

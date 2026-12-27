@@ -31,7 +31,8 @@ import {
   updateAccountVerification
 } from "./gatewayStore";
 import { classifyUpstreamOutcome } from "./rotationPolicy";
-import { accountGuardFlags, consumeAccountRateLimit, reserveAccountTokens } from "./accountGuard";
+import { accountGuardFlags } from "./accountGuard";
+import { consumeAccountRateLimitShared, reserveAccountTokensShared } from "./accountGuardShared";
 
 export interface GatewayExecutionRequest {
   model: string;
@@ -1057,7 +1058,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
       //    overspend a known daily quota.
       const reservation =
         guards.quotaReservation && guarded && account
-          ? reserveAccountTokens({
+          ? await reserveAccountTokensShared({
               accountId: account.id,
               estimatedTokens: compressed.tokensAfter + Math.max(1, req.maxTokens ?? 4096),
               dailyTokenQuota: account.dailyTokenQuota,
@@ -1086,9 +1087,9 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
 
       // 2) Consume one RPM slot immediately before dispatching.
       if (guards.rpmGuard && guarded && account) {
-        const rpm = consumeAccountRateLimit(account.id, account.rpmLimit);
+        const rpm = await consumeAccountRateLimitShared(account.id, account.rpmLimit);
         if (!rpm.allowed) {
-          reservation?.release();
+          await reservation?.release();
           trace.push({
             provider: target.provider,
             model: target.model,
@@ -1121,7 +1122,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
         });
       } catch (err) {
         // Release before propagating: no outcome will be recorded for a throw.
-        reservation?.release();
+        await reservation?.release();
         throw err;
       }
 
@@ -1255,7 +1256,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
         // Released only after this attempt's outcome was committed (or after the
         // attempt was abandoned), so completed usage and in-flight estimates are
         // never both invisible to a concurrent reservation check.
-        reservation?.release();
+        await reservation?.release();
       }
     }
   }

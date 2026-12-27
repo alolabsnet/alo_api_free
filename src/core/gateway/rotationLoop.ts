@@ -20,6 +20,7 @@ import type { HealthAction, RotationReasonCode, RotationEventRecord } from "../.
 import { loadGatewayStore } from "./gatewayStore";
 import { getLastHealthSweepReport, runHealthSweep, type HealthSweepReport } from "./healthAgent";
 import { redactSecretsInText } from "../security/redact";
+import { tryAcquireLease } from "../storage/fileLock";
 
 const MIN_INTERVAL_MS = 15_000;
 const MAX_INTERVAL_MS = 6 * 60 * 60_000;
@@ -67,6 +68,9 @@ export interface RotationLoopStatus {
   nextTickAt?: string;
   tickCount: number;
   failureCount: number;
+  /** Scheduled ticks this process skipped because another process held the lease. */
+  skippedDuplicateTicks: number;
+  lastLeaseSkippedAt?: string;
   inFlight: boolean;
   lastError?: string;
   lastTick?: RotationTickRecord;
@@ -100,6 +104,8 @@ interface LoopState {
   nextTickAt?: string;
   tickCount: number;
   failureCount: number;
+  skippedDuplicateTicks: number;
+  lastLeaseSkippedAt?: string;
   lastError?: string;
   lastTick?: RotationTickRecord;
   history: RotationTickRecord[];
@@ -111,6 +117,7 @@ const state: LoopState = {
   config: null,
   tickCount: 0,
   failureCount: 0,
+  skippedDuplicateTicks: 0,
   history: []
 };
 
@@ -163,7 +170,7 @@ function scheduleNext(delayMs: number): void {
   state.nextTickAt = new Date(Date.now() + delay).toISOString();
   state.timer = setTimeout(() => {
     state.timer = undefined;
-    void runRotationTickNow({ source: "scheduled_sweep" }).finally(() => {
+    void runScheduledTickWithLease().finally(() => {
       if (state.running) scheduleNext(currentConfig().intervalMs);
     });
   }, delay);
@@ -174,6 +181,42 @@ function scheduleNext(delayMs: number): void {
 function pushHistory(record: RotationTickRecord): void {
   state.history.unshift(record);
   if (state.history.length > MAX_HISTORY) state.history = state.history.slice(0, MAX_HISTORY);
+}
+
+/**
+ * One scheduled tick, fenced by a cross-process lease.
+ *
+ * Two gateway processes sharing a data directory both schedule timers. Without
+ * fencing they would probe the same endpoints twice and write duplicate sweep
+ * summaries. The lease makes exactly one process run the sweep per interval; a
+ * process that dies leaves an expiring lease, so the next interval is picked up
+ * by a survivor. Manual ticks are NOT leased: an operator asking for a sweep must
+ * get one, and single-flight still prevents overlap inside a process.
+ */
+export async function runScheduledTickWithLease(): Promise<RotationTickResult | { accepted: false; ok: false; reason: "already_running" }> {
+  const config = currentConfig();
+  const lease = tryAcquireLease(
+    "rotation-loop-tick",
+    Math.max(15_000, config.intervalMs),
+    `rotation tick owner pid=${process.pid}`
+  );
+  if (!lease) {
+    state.skippedDuplicateTicks += 1;
+    state.lastLeaseSkippedAt = new Date().toISOString();
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        evt: "rotation.tick_skipped_duplicate",
+        skippedDuplicateTicks: state.skippedDuplicateTicks
+      })
+    );
+    return { accepted: false, ok: false, reason: "already_running" };
+  }
+  try {
+    return await runRotationTickNow({ source: "scheduled_sweep" });
+  } finally {
+    await lease.release();
+  }
 }
 
 async function performTick(
@@ -361,6 +404,8 @@ export function getRotationLoopStatus(): RotationLoopStatus {
     nextTickAt: state.nextTickAt,
     tickCount: state.tickCount,
     failureCount: state.failureCount,
+    skippedDuplicateTicks: state.skippedDuplicateTicks,
+    lastLeaseSkippedAt: state.lastLeaseSkippedAt,
     inFlight: Boolean(state.inFlight),
     lastError: state.lastError,
     lastTick: state.lastTick,
@@ -398,6 +443,8 @@ export function resetRotationLoopForTests(): void {
   state.nextTickAt = undefined;
   state.tickCount = 0;
   state.failureCount = 0;
+  state.skippedDuplicateTicks = 0;
+  state.lastLeaseSkippedAt = undefined;
   state.lastError = undefined;
   state.lastTick = undefined;
   state.history = [];

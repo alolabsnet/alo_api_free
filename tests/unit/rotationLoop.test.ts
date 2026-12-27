@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { useTempGatewayDataDir } from "../helpers/env";
+import { peekReservedTokensShared } from "../../src/core/gateway/accountGuardShared";
 
 type Engine = typeof import("../../src/core/gateway/gatewayEngine");
 type Store = typeof import("../../src/core/gateway/gatewayStore");
@@ -139,11 +140,14 @@ function findAccount(id: string) {
 describe("rotation loop — quota reservations under concurrency", () => {
   it("never lets concurrent requests overspend a known account quota", async () => {
     useIsolatedDataDir("concurrent");
-    mode = "ok";
+    // A slow upstream keeps all ten attempts in flight together, so the burst
+    // really exercises reservation admission instead of serialising on latency.
+    mode = "slow";
     const account = await makeAccount({ label: "concurrent-quota", quota: 500, rpm: 100 });
     const keyId = await makeKey("rotation-concurrent");
 
     const results = await Promise.all(Array.from({ length: 10 }, () => chat(keyId, 100)));
+    mode = "ok";
     const stored = findAccount(account.id);
 
     assert.ok(stored.usedTokensToday <= 500, `account overspent: ${stored.usedTokensToday} > 500`);
@@ -523,6 +527,67 @@ describe("rotation loop — scheduler", () => {
   });
 });
 
+describe("rotation loop — scheduled tick lease", () => {
+  it("lets exactly one of two simultaneous scheduled ticks sweep", async () => {
+    useIsolatedDataDir("lease");
+    const previous = process.env.ALO_ROTATION_MAX_ENDPOINTS;
+    process.env.ALO_ROTATION_MAX_ENDPOINTS = "0";
+    try {
+      loop.resetRotationLoopForTests();
+      loop.startRotationLoop({
+        force: true,
+        config: { intervalMs: 120_000, initialDelayMs: 120_000 }
+      });
+      const [first, second] = await Promise.all([
+        loop.runScheduledTickWithLease(),
+        loop.runScheduledTickWithLease()
+      ]);
+      const results = [first, second];
+      assert.equal(results.filter((result) => result.accepted).length, 1);
+      const skipped = results.find((result) => !result.accepted) as { reason?: string };
+      assert.equal(skipped.reason, "already_running");
+      const status = loop.getRotationLoopStatus();
+      assert.equal(status.skippedDuplicateTicks, 1);
+      assert.ok(status.lastLeaseSkippedAt);
+
+      // The lease is released after the tick, so the next interval can sweep.
+      const next = await loop.runScheduledTickWithLease();
+      assert.equal(next.accepted, true);
+      loop.stopRotationLoop();
+    } finally {
+      if (previous === undefined) delete process.env.ALO_ROTATION_MAX_ENDPOINTS;
+      else process.env.ALO_ROTATION_MAX_ENDPOINTS = previous;
+    }
+  });
+
+  it("runs a startup sweep immediately when the operator asks for one", async () => {
+    useIsolatedDataDir("startup-immediate");
+    const previous = process.env.ALO_ROTATION_MAX_ENDPOINTS;
+    process.env.ALO_ROTATION_MAX_ENDPOINTS = "0";
+    try {
+      loop.resetRotationLoopForTests();
+      const started = loop.startRotationLoop({
+        force: true,
+        runImmediately: true,
+        config: { intervalMs: 60_000, initialDelayMs: 60_000 }
+      });
+      assert.equal(started.started, true);
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline && loop.getRotationLoopStatus().tickCount === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const status = loop.getRotationLoopStatus();
+      assert.ok(status.tickCount >= 1, "runImmediately performed a sweep before the first interval");
+      assert.equal(status.running, true);
+      assert.ok(status.nextTickAt, "the regular schedule continues after the startup sweep");
+      loop.stopRotationLoop();
+    } finally {
+      if (previous === undefined) delete process.env.ALO_ROTATION_MAX_ENDPOINTS;
+      else process.env.ALO_ROTATION_MAX_ENDPOINTS = previous;
+    }
+  });
+});
+
 describe("rotation loop — forced manual tick", () => {
   it("runs a tick while the scheduler is stopped when forced", async () => {
     useIsolatedDataDir("forced");
@@ -558,14 +623,14 @@ describe("rotation loop — reservation lifecycle during a live attempt", () => 
       const pending = chat(keyId, 100);
       await new Promise((resolve) => setTimeout(resolve, 60));
       assert.ok(
-        guard.getReservedAccountTokens(account.id) > 0,
+        peekReservedTokensShared(account.id) > 0,
         "in-flight attempt must hold a quota reservation"
       );
       assert.equal(findAccount(account.id).usedTokensToday, 0, "nothing is committed before the call ends");
 
       const result = await pending;
       assert.equal(result.success, true, result.error);
-      assert.equal(guard.getReservedAccountTokens(account.id), 0, "reservation released after commit");
+      assert.equal(peekReservedTokensShared(account.id), 0, "reservation released after commit");
       assert.equal(findAccount(account.id).usedTokensToday, 18, "provider-reported usage committed");
     } finally {
       mode = "ok";

@@ -108,6 +108,12 @@ export function peekAccountRateLimit(
   };
 }
 
+/** Raw count of timestamps in this process's window (diagnostics/combined views). */
+export function getLocalRateWindowUsed(accountId: string, now = Date.now()): number {
+  if (!accountId) return 0;
+  return pruneWindow(rateWindows.get(accountId) || [], now).length;
+}
+
 /**
  * Consumes one request slot when capacity exists. Call this immediately before
  * dispatching, never at candidate-listing time (peek is for that).
