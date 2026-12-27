@@ -1,0 +1,99 @@
+[
+  {
+    "package": "css-what",
+    "advisories": ["GHSA-4x64-245j-54h4", "GHSA-2xp8-p559-r942", "GHSA-9j36-46c5-8qff"],
+    "severity": "moderate",
+    "exposure": "Server-side HTML selector parsing in src/core/search/Scraper.ts and src/core/search/providers/DuckDuckGoProvider.ts. Patched css-what@8.1.0 is ESM-only (no CJS export); forcing it via overrides breaks the CJS cheerio@1.2.0 / css-select@5 chain. Attack requires crafted selectors/HTML reaching the scraper; impact is parser DoS or selector-scope escape inside the scraper.",
+    "mitigation": "Scraped payloads are fetched via SSRF-hardened safeFetch with size caps and timeouts; scraper output is returned as plain text, not executed as CSS; search routes are gated by requireAdminOrSession. Clear on next cheerio release supporting css-what >= 8.1.0.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-12"
+  },
+  {
+    "package": "domutils",
+    "advisories": [
+      "GHSA-42h4-gpjh-8xhf",
+      "GHSA-qx47-vpjg-465w",
+      "GHSA-f3vc-4w2g-4762",
+      "GHSA-5pwf-qwq7-cwxj",
+      "GHSA-pvqx-4ghw-x6gp",
+      "GHSA-67qx-9g9r-35qr"
+    ],
+    "severity": "high",
+    "exposure": "Transitive dependency of cheerio@1.2.0 (latest published release) used in src/core/search/Scraper.ts and src/core/search/providers/DuckDuckGoProvider.ts. Patched domutils@4.1.2 is ESM-only (no CJS export) and incompatible with CJS htmlparser2/css-select/cheerio-select. Attack requires feeding deeply nested or crafted HTML/feeds to the scraper; impact is CPU/stack-overflow DoS (getFeed() is not called anywhere in this repo).",
+    "mitigation": "Outbound fetches use safeFetch with maxBytes size cap and request timeouts; search routes require admin/session auth; getFeed() is unused; npm audit's suggested fix downgrades cheerio to 0.22.0 and is rejected. Clear on next cheerio release compatible with domutils >= 4.0.3 or when migrating HTML parsing away from cheerio.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-24"
+  },
+  {
+    "package": "parse5",
+    "advisories": ["GHSA-wp8c-jm64-5g84"],
+    "severity": "high",
+    "exposure": "Transitive dependency of cheerio@1.2.0 (via parse5-htmlparser2-tree-adapter and parse5-parser-stream) used in src/core/search/Scraper.ts and src/core/search/providers/DuckDuckGoProvider.ts. Patched parse5@8.1.1 is ESM-only (no CJS export); forcing it via overrides breaks the CJS cheerio@1.2.0 chain. Attack requires crafted low-surrogate sequences in fetched HTML; impact is parser DoS.",
+    "mitigation": "Outbound fetches use safeFetch with maxBytes cap and timeout; search routes require admin/session auth. Clear on next cheerio release supporting parse5 >= 8.1.1.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-24"
+  },
+  {
+    "package": "cheerio",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Direct aggregator for css-what, domutils, and parse5 advisories above. cheerio@1.2.0 is the latest published version on npm; npm audit's only suggested fix is downgrading to 0.22.0.",
+    "mitigation": "Same as css-what, domutils, and parse5 entries above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-12"
+  },
+  {
+    "package": "cheerio-select",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Transitive aggregator for css-what, css-select, and domutils advisories under cheerio@1.2.0.",
+    "mitigation": "Same as css-what and domutils entries above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-12"
+  },
+  {
+    "package": "css-select",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Transitive aggregator for css-what and domutils advisories under cheerio@1.2.0.",
+    "mitigation": "Same as css-what and domutils entries above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-12"
+  },
+  {
+    "package": "htmlparser2",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Transitive aggregator for domutils advisories under cheerio@1.2.0.",
+    "mitigation": "Same as domutils entry above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-24"
+  },
+  {
+    "package": "parse5-htmlparser2-tree-adapter",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Transitive aggregator for parse5 advisory GHSA-wp8c-jm64-5g84 under cheerio@1.2.0.",
+    "mitigation": "Same as parse5 entry above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-24"
+  },
+  {
+    "package": "parse5-parser-stream",
+    "advisories": [],
+    "severity": "high",
+    "exposure": "Transitive aggregator for parse5 advisory GHSA-wp8c-jm64-5g84 under cheerio@1.2.0.",
+    "mitigation": "Same as parse5 entry above.",
+    "owner": "repo owner (ALO Labs)",
+    "expires": "2027-03-24",
+    "raised": "2026-12-24"
+  }
+]
