@@ -32,14 +32,17 @@ export function assertEncryptionKeyConfiguredForProduction(): void {
   }
 }
 
+export function parseEncryptionKey(value: string): Buffer {
+  const v = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(v)) return Buffer.from(v, 'hex');
+  return crypto.createHash('sha256').update(v).digest();
+}
+
 function getEncryptionKey(): Buffer {
   const configured = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
   if (configured && configured.length >= 16) {
     // Support 64-char hex or arbitrary passphrase via SHA-256
-    if (/^[0-9a-fA-F]{64}$/.test(configured)) {
-      return Buffer.from(configured, 'hex');
-    }
-    return crypto.createHash('sha256').update(configured).digest();
+    return parseEncryptionKey(configured);
   }
   if (isProduction()) {
     // Never fall back to an ephemeral key in production: credentials
@@ -61,15 +64,15 @@ function getEncryptionKey(): Buffer {
   return ephemeralEncryptionKey;
 }
 
-export function encryptCredential(plaintext: string): {
+export function encryptCredential(plaintext: string, key?: Buffer): {
   ciphertext: string;
   iv: string;
   authTag: string;
   keyFingerprint: string;
 } {
-  const key = getEncryptionKey();
+  const encryptionKey = key ?? getEncryptionKey();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
   const keyFingerprint = crypto.createHash('sha256').update(plaintext).digest('hex').slice(0, 12);
@@ -85,12 +88,12 @@ export function decryptCredential(record: {
   ciphertext: string;
   iv: string;
   authTag: string;
-}): string | null {
+}, key?: Buffer): string | null {
   try {
-    const key = getEncryptionKey();
+    const decryptionKey = key ?? getEncryptionKey();
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
-      key,
+      decryptionKey,
       Buffer.from(record.iv, 'base64')
     );
     decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));

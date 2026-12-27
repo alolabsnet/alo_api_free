@@ -357,6 +357,7 @@ function buildSeedState(): GatewayDatabaseState {
       'alo-image': [],
       'alo-video': [],
       'alo-audio': [],
+      'alo-vision': [],
     },
     updatedAt: ts,
   };
@@ -561,7 +562,7 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
     parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
   }
   if (parsed.routingPolicy?.aliasBindings) {
-    for (const mediaAlias of ['alo-image', 'alo-video', 'alo-audio'] as const) {
+    for (const mediaAlias of ['alo-image', 'alo-video', 'alo-audio', 'alo-vision'] as const) {
       if (!Array.isArray(parsed.routingPolicy.aliasBindings[mediaAlias])) {
         parsed.routingPolicy.aliasBindings[mediaAlias] = [];
       }

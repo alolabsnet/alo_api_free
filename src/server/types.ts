@@ -22,7 +22,8 @@ export type RouteAlias =
   | 'alo-reasoning'
   | 'alo-image'
   | 'alo-video'
-  | 'alo-audio';
+  | 'alo-audio'
+  | 'alo-vision';
 
 export type DiagnosticCategory =
   | 'none'
@@ -40,6 +41,7 @@ export type DiagnosticCategory =
   | 'network_or_tls';
 
 export interface ProviderRecord {
+  accessClass?: ProviderAccessClass;
   id: string;
   name: string;
   type: ProviderType;
@@ -393,6 +395,16 @@ export interface EcosystemSubmission {
   reviewedAt: string | null;
 }
 
+
+export type ProviderAccessClass =
+  | 'FREE_NO_AUTH'
+  | 'FREE_OAUTH'
+  | 'FREE_API_KEY'
+  | 'PAID_API'
+  | 'LOCAL'
+  | 'TRIAL_OR_LIMITED'
+  | 'UNVERIFIED'
+  | 'UNAVAILABLE';
 
 export type ProviderCapabilityKind =
   | 'chat'

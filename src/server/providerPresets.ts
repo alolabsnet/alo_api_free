@@ -1,4 +1,4 @@
-import type { ProviderType } from './types.ts';
+import type { ProviderAccessClass, ProviderType } from './types.ts';
 
 export type ProviderPresetCategory =
   | 'Free-Tier Cloud'
@@ -21,6 +21,7 @@ export interface ProviderPreset {
   keysUrl: string;
   docsUrl: string;
   envVarHint?: string;
+  accessClass?: ProviderAccessClass;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -207,6 +208,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     presetId: 'pollinations',
+    accessClass: 'FREE_NO_AUTH',
     name: 'Pollinations.ai',
     adapterType: 'openai',
     category: 'Free-Tier Cloud',
@@ -746,3 +748,16 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     envVarHint: 'OPENCODE_API_KEY',
   },
 ];
+
+/**
+ * Effective access classification for a preset (Directive §3E). Explicit
+ * preset data wins; otherwise derive conservatively from tier/locality.
+ * Unknown shapes stay conservative FREE_API_KEY — never FREE_NO_AUTH by
+ * inference, because no-auth access must be documented by the provider.
+ */
+export function presetAccessClass(preset: ProviderPreset): ProviderAccessClass {
+  if (preset.accessClass) return preset.accessClass;
+  if (preset.isLocal || preset.tier === 'local') return 'LOCAL';
+  if (preset.tier === 'paid') return 'PAID_API';
+  return 'FREE_API_KEY';
+}

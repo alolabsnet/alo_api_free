@@ -45,7 +45,7 @@ import {
   normalizeProviderError,
   resolveProviderApiKey,
 } from './src/server/providers.ts';
-import { PROVIDER_PRESETS } from './src/server/providerPresets.ts';
+import { PROVIDER_PRESETS, presetAccessClass } from './src/server/providerPresets.ts';
 import {
   selectRoutingCandidates,
   acquireConcurrency,
@@ -86,6 +86,7 @@ import {
 } from './src/server/oauthHelpers.ts';
 import {
   encryptToBlob,
+  decryptFromBlob,
   sanitizeCredentialForView,
   refreshCredentialWithLock,
   selectCredentialFromPool,
@@ -637,11 +638,15 @@ async function executeUnifiedInference(
       abortController.abort(new Error('Client disconnected.'));
     }
   };
-  req.on('close', onClientClose);
+  // NOTE: listen on res, not req — IncomingMessage emits 'close' as soon as
+  // the request body stream ends (Readable emitClose), which would abort
+  // every fully-read POST before the upstream call even starts. A res
+  // 'close' with the response not yet ended means the client is gone.
+  res.on('close', onClientClose);
   res.on('error', () => undefined);
   res.once('finish', () => {
     responseFinished = true;
-    req.removeListener('close', onClientClose);
+    res.removeListener('close', onClientClose);
   });
   const clientDisconnected = () => abortController.signal.aborted;
 
@@ -708,7 +713,7 @@ async function executeUnifiedInference(
 
     // Consult Universal Credential Pool if credentials exist for this provider and rotation is enabled
     const hasPoolEntries = state.credentialPool.some((c) => c.providerId === provider.id);
-    const activePoolCred =
+    let activePoolCred =
       hasPoolEntries && state.rotationSettings.enabled
         ? selectCredentialFromPool({
             state,
@@ -736,6 +741,30 @@ async function executeUnifiedInference(
       }
     };
 
+    // Resolve the pool-selected credential into the exact secret sent
+    // upstream (refreshing first when it is about to expire). Without this,
+    // rotation would only affect quota bookkeeping, not the actual token.
+    let activePoolToken: string | undefined;
+    if (activePoolCred) {
+      if (isTokenExpiringSoon(activePoolCred) && activePoolCred.hasRefreshToken) {
+        await refreshCredentialWithLock(state, activePoolCred, saveState).catch(() => undefined);
+      }
+      const decryptedToken = decryptFromBlob(activePoolCred.encryptedAccessToken);
+      if (!decryptedToken) {
+        markCredentialOutcome(activePoolCred, 401, 'Stored credential could not be decrypted (encryption key changed?). Reauthorization required.', state.rotationSettings.defaultCooldownSeconds);
+        releasePool();
+        releaseConcurrency(provider.id);
+        fallbackAttempts.push({
+          providerId: provider.id,
+          modelId: model.id,
+          reason: `Credential "${activePoolCred.label}" could not be decrypted; reauthorization required.`,
+          status: 401,
+        });
+        continue;
+      }
+      activePoolToken = decryptedToken;
+    }
+
     let streamedBytesStarted = false;
     try {
       if (unified.stream) {
@@ -745,7 +774,8 @@ async function executeUnifiedInference(
           model,
           unified,
           state.routingPolicy.requestTimeoutMs,
-          abortController.signal
+          abortController.signal,
+          activePoolToken
         );
         const msgId = `msg_${crypto.randomUUID().slice(0, 12)}`;
         let totalOutputTokens = 0;
@@ -845,7 +875,8 @@ async function executeUnifiedInference(
             model,
             unified,
             state.routingPolicy.requestTimeoutMs,
-            abortController.signal
+            abortController.signal,
+            activePoolToken
           );
           recordProviderSuccess(state, provider.id, model.id);
           if (activePoolCred) {
@@ -893,7 +924,45 @@ async function executeUnifiedInference(
           lastErr = err;
           if (clientDisconnected()) throw err;
           const normalized = normalizeProviderError(err, provider);
-          if (!normalized.retryable || attempt === maxRetries) {
+          let rotated = false;
+          if (activePoolCred && attempt < maxRetries) {
+            // Rotate on credential-attributable failures (401/403/429/quota)
+            // even when same-credential retry is not retryable: marking the
+            // outcome first cools down / revokes the failed credential so
+            // re-selection picks the next eligible one for this provider.
+            const credAttributable =
+              normalized.status === 401 || normalized.status === 403 || normalized.status === 429 ||
+              /quota|rate.?limit|exhaust|invalid api key|unauthori[sz]ed|authentication/i.test(normalized.message);
+            if (credAttributable || normalized.retryable) {
+              const previousCred = activePoolCred;
+              markCredentialOutcome(previousCred, normalized.status, normalized.message, state.rotationSettings.defaultCooldownSeconds);
+              releasePool();
+              const nextCred = selectCredentialFromPool({
+                state,
+                providerId: provider.id,
+                requestingOwnerId: keyRecord?.ownerEmail || null,
+                requestedModel: model.id,
+                requestId,
+              }).selected;
+              if (nextCred && nextCred.id !== previousCred.id) {
+                const nextToken = decryptFromBlob(nextCred.encryptedAccessToken);
+                if (nextToken && reserveCredentialQuota(nextCred, unified.estimatedInputTokens)) {
+                  activePoolCred = nextCred;
+                  activePoolToken = nextToken;
+                  poolQuotaReleased = false;
+                  rotated = true;
+                }
+              }
+              if (!rotated) {
+                // No alternate credential: restore this one's quota reservation
+                // so bookkeeping stays consistent for a same-credential retry.
+                if (reserveCredentialQuota(previousCred, unified.estimatedInputTokens)) {
+                  poolQuotaReleased = false;
+                }
+              }
+            }
+          }
+          if (!rotated && (!normalized.retryable || attempt === maxRetries)) {
             throw err;
           }
           await sleepMs(computeBackoffMs(attempt));
@@ -1727,6 +1796,7 @@ app.post('/admin/providers', requireAdmin, asyncHandler(async (req, res) => {
     priority: parsed.data.priority,
     isLocal,
     requiresApiKey,
+    accessClass: preset ? presetAccessClass(preset) : undefined,
     hasEnvKey: false,
     hasStoredCredential: false,
     healthStatus: !requiresApiKey || hasKeyInput ? 'unknown' : 'unconfigured',

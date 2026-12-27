@@ -21,6 +21,7 @@ const ROUTE_ALIASES: Set<string> = new Set([
   'alo-image',
   'alo-video',
   'alo-audio',
+  'alo-vision',
 ]);
 
 export interface RoutingCandidate {
@@ -285,6 +286,12 @@ export function selectRoutingCandidates(
       }
     }
 
+    // alo-vision requires image-input capability; never silently downgrade.
+    if (resolvedAlias === 'alo-vision' && !model.capabilities.vision) {
+      rejectedReasons.push({ modelId: model.id, reason: 'alo-vision requires image-input (vision) capability.' });
+      continue;
+    }
+
     const compat = isModelCompatibleWithRequest(model, req);
     if (!compat.compatible) {
       rejectedReasons.push({ modelId: model.id, reason: compat.reason || 'Incompatible capabilities.' });
@@ -297,7 +304,14 @@ export function selectRoutingCandidates(
       continue;
     }
 
-    if (provider.requiresApiKey && !resolveProviderApiKey(state, provider)) {
+    // Pool-managed providers are credentialed through the credential pool;
+    // resolveProviderApiKey only sees stored/env keys, so accept an enabled
+    // pool entry as satisfying the credential requirement (fine-grained
+    // eligibility — revoked/cooling/quota — is enforced at selection time).
+    const hasPoolCredential = state.credentialPool.some(
+      (c) => c.providerId === provider.id && c.enabled
+    );
+    if (provider.requiresApiKey && !resolveProviderApiKey(state, provider) && !hasPoolCredential) {
       rejectedReasons.push({ modelId: model.id, reason: `Provider ${provider.name} is missing credentials.` });
       continue;
     }

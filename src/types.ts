@@ -8,7 +8,8 @@ export type RouteAlias =
   | 'alo-reasoning'
   | 'alo-image'
   | 'alo-video'
-  | 'alo-audio';
+  | 'alo-audio'
+  | 'alo-vision';
 
 export type ModelClassification =
   | 'free_hosted'
@@ -19,6 +20,7 @@ export type ModelClassification =
   | 'unverified';
 
 export interface ProviderSummary {
+  accessClass?: string;
   id: string;
   name: string;
   type: 'gemini' | 'openrouter' | 'ollama' | 'vllm' | 'anthropic' | 'openai';
@@ -65,6 +67,7 @@ export interface ProviderPresetItem {
   keysUrl: string;
   docsUrl: string;
   envVarHint?: string;
+  accessClass?: string;
   alreadyAdded: boolean;
   providerId: string | null;
   configured: boolean;

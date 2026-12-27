@@ -744,7 +744,7 @@ export async function executeOpenAICompatibleRequest(
     const outputTokens = data.usage?.completion_tokens ?? estimateTokenCount(text);
 
     const estimatedCostUsd =
-      model.pricing.inputPerMillionUsd != null && model.pricing.outputPerMillionUsd != null
+      model.pricing?.inputPerMillionUsd != null && model.pricing?.outputPerMillionUsd != null
         ? (inputTokens / 1_000_000) * model.pricing.inputPerMillionUsd +
           (outputTokens / 1_000_000) * model.pricing.outputPerMillionUsd
         : 0;
@@ -1018,9 +1018,10 @@ export async function executeProviderModelRequest(
   model: ModelRecord,
   req: UnifiedInferenceRequest,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  apiKeyOverride?: string | null
 ): Promise<UnifiedInferenceResponse> {
-  const apiKey = resolveProviderApiKey(state, provider);
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : resolveProviderApiKey(state, provider);
   if (provider.requiresApiKey && !apiKey) {
     const err = new Error(`No API credential configured for ${provider.name}.`);
     (err as Error & { status?: number }).status = 401;
@@ -1042,7 +1043,8 @@ export async function* executeProviderModelStream(
   model: ModelRecord,
   req: UnifiedInferenceRequest,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  apiKeyOverride?: string | null
 ): AsyncGenerator<
   | { type: 'thought'; text: string }
   | { type: 'text'; text: string }
@@ -1051,7 +1053,7 @@ export async function* executeProviderModelStream(
   void,
   unknown
 > {
-  const apiKey = resolveProviderApiKey(state, provider);
+  const apiKey = apiKeyOverride !== undefined ? apiKeyOverride : resolveProviderApiKey(state, provider);
   if (provider.requiresApiKey && !apiKey) {
     const err = new Error(`No API credential configured for ${provider.name}.`);
     (err as Error & { status?: number }).status = 401;

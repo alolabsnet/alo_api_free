@@ -12,6 +12,9 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { appendAudit, loadState, saveState } from './store.ts';
 import { computeQuotaBalances, probeHttpEndpoint } from './platform.ts';
+import { decryptCredential, encryptCredential, parseEncryptionKey } from './security.ts';
+import { decryptFromBlob, encryptToBlob } from './credentialPool.ts';
+import { checkProviderHealth, discoverModelsFromProvider } from './providers.ts';
 import { cancelAgentRun, createAgentRun, decideApproval } from './agentOs.ts';
 import { enqueueJob, kickJobProcessing, JOB_KINDS } from './jobs.ts';
 import {
@@ -552,6 +555,103 @@ export function registerPlatformRoutes(app: Express, requireAdmin: AdminMiddlewa
     appendAudit(state, actorOf(res), 'integration_updated', record.id, `${record.name} endpoint/enabled updated (verification status unchanged: ${record.verificationStatus})`);
     saveState(state);
     res.json({ integration: record });
+  }));
+
+  // ---- Encryption-key rotation + provider finish-connect (§7/§12) ----
+  app.post('/admin/security/rotate-encryption-key', guard, asyncHandler(async (req, res) => {
+    const parsed = z.object({ newEncryptionKey: z.string().min(16).max(512) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid newEncryptionKey.', issues: parsed.error.issues }); return; }
+    const newKey = parseEncryptionKey(parsed.data.newEncryptionKey);
+    const state = loadState();
+    // Work on clones: live state is swapped only after every secret decrypts
+    // with the current key, so an abort changes nothing.
+    const nextProviderCreds = state.providerCredentials.map((c) => ({ ...c }));
+    let rotatedCredentials = 0;
+    for (const rec of nextProviderCreds) {
+      const plaintext = decryptCredential(rec);
+      if (plaintext === null) {
+        res.status(409).json({ error: `A stored provider credential for ${rec.providerId} could not be decrypted with the current key. Rotation aborted; nothing was changed.` });
+        return;
+      }
+      const enc = encryptCredential(plaintext, newKey);
+      rec.ciphertext = enc.ciphertext;
+      rec.iv = enc.iv;
+      rec.authTag = enc.authTag;
+      rec.keyFingerprint = enc.keyFingerprint;
+      rec.updatedAt = new Date().toISOString();
+      rotatedCredentials += 1;
+    }
+    const nextPool = state.credentialPool.map((c) => ({ ...c, quota: { ...c.quota } }));
+    let rotatedPoolTokens = 0;
+    for (const cred of nextPool) {
+      for (const field of ['encryptedAccessToken', 'encryptedRefreshToken'] as const) {
+        const blob = cred[field];
+        if (!blob) continue;
+        const plaintext = decryptFromBlob(blob);
+        if (plaintext === null) {
+          res.status(409).json({ error: `A credential-pool token for "${cred.label}" could not be decrypted with the current key. Rotation aborted; nothing was changed.` });
+          return;
+        }
+        cred[field] = encryptToBlob(plaintext, newKey);
+        rotatedPoolTokens += 1;
+      }
+    }
+    state.providerCredentials = nextProviderCreds;
+    state.credentialPool = nextPool;
+    appendAudit(state, actorOf(res), 'encryption_key_rotated', 'security', `Re-encrypted ${rotatedCredentials} provider credentials and ${rotatedPoolTokens} pool tokens.`);
+    saveState(state);
+    // Take effect immediately in this process; the operator must persist the
+    // same value in the deployment environment for future restarts.
+    process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY = parsed.data.newEncryptionKey;
+    res.json({
+      rotatedCredentials,
+      rotatedPoolTokens,
+      warning: 'Encryption key rotated. Persist the new PROVIDER_CREDENTIAL_ENCRYPTION_KEY in your deployment environment immediately — after a restart the gateway reads the env value, and the old key no longer decrypts stored credentials.',
+    });
+  }));
+
+  app.post('/admin/providers/:id/finish-connect', guard, asyncHandler(async (req, res) => {
+    const id = idParam(req, res); if (!id) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const runHealth = body.healthCheck !== false;
+    const runDiscover = body.discover !== false;
+    const state = loadState();
+    const provider = state.providers.find((p) => p.id === id);
+    if (!provider) { res.status(404).json({ error: 'Provider not found.' }); return; }
+    let healthStatus: string | null = null;
+    if (runHealth) {
+      try { await checkProviderHealth(state, provider); } catch { /* status captured from provider record below */ }
+      healthStatus = provider.healthStatus;
+    }
+    let discoveredCount = 0;
+    let registeredCount = 0;
+    let message = '';
+    if (runDiscover) {
+      try {
+        const result = await discoverModelsFromProvider(state, provider);
+        const now = new Date().toISOString();
+        for (const cand of result.discovered) {
+          const existing = state.models.find((m) => m.id === cand.id);
+          if (!existing) {
+            state.models.push({ ...cand, createdAt: now, updatedAt: now });
+            registeredCount += 1;
+          } else {
+            existing.contextWindow = cand.contextWindow;
+            existing.pricing = cand.pricing;
+            existing.capabilities = cand.capabilities;
+            existing.lastHealthCheckAt = now;
+            existing.updatedAt = now;
+          }
+        }
+        discoveredCount = result.discovered.length;
+        message = result.message;
+      } catch (err) {
+        message = err instanceof Error ? err.message : 'Discovery failed.';
+      }
+    }
+    appendAudit(state, actorOf(res), 'provider_finish_connect', provider.id, `${provider.name}: health=${healthStatus ?? 'skipped'} discovered=${discoveredCount} registered=${registeredCount}`);
+    saveState(state);
+    res.json({ providerId: provider.id, healthStatus, discoveredCount, registeredCount, message });
   }));
 
   // ---- Code Agent workspaces ----
