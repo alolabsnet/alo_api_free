@@ -91,12 +91,12 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             API Keys
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Single unified <span className="font-mono text-xs">sk-alo-ai-...</span> key system compatible with Bearer and Anthropic <span className="font-mono text-xs">x-api-key</span> headers. Hashed with SHA-256 at rest.
           </p>
         </div>
@@ -109,7 +109,7 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
             }
             setShowCreate((v) => !v);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 rounded-lg hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary rounded-lg hover:bg-secondary transition-colors whitespace-nowrap shrink-0"
         >
           {isAdmin ? <Plus className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
           {showCreate ? 'Cancel' : 'Create API Key'}
@@ -117,29 +117,29 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+        <div className="rounded-lg border border-error/40 bg-error-soft px-4 py-3 text-xs text-error ">
           {error}
         </div>
       )}
 
       {revealedSecret && (
-        <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-5 space-y-3">
+        <div className="rounded-xl border border-success/40 bg-success-soft p-5 space-y-3">
           <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+            <h2 className="text-sm font-semibold text-success ">
               API Key Created — Copy Now
             </h2>
-            <p className="text-xs text-emerald-800 dark:text-emerald-300">
+            <p className="text-xs text-success ">
               This full secret is displayed exactly once. Only its SHA-256 hash is stored on the server.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-            <code className="flex-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-950 px-3 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100 break-all">
+            <code className="flex-1 rounded-lg border border-success/40 bg-surface px-3 py-2.5 text-xs font-mono text-foreground break-all">
               {revealedSecret}
             </code>
             <button
               type="button"
               onClick={copySecret}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium bg-success hover:bg-success text-on-primary rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? 'Copied' : 'Copy Key'}
@@ -151,33 +151,33 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
       {showCreate && (
         <form
           onSubmit={handleCreate}
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+          className="rounded-xl border border-line bg-surface p-5 space-y-4"
         >
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Issue New ALO Gateway Key</h2>
+          <h2 className="text-sm font-semibold text-foreground ">Issue New ALO Gateway Key</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Key Name</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Key Name</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Claude Code Workstation"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Owner / Label</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Owner / Label</label>
               <input
                 type="text"
                 value={ownerLabel}
                 onChange={(e) => setOwnerLabel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Expires In (days)</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Expires In (days)</label>
               <input
                 type="number"
                 min={1}
@@ -185,22 +185,22 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
                 value={expiresInDays}
                 onChange={(e) => setExpiresInDays(e.target.value)}
                 placeholder="Leave blank for no expiry"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Rate Limit (RPM)</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Rate Limit (RPM)</label>
               <input
                 type="number"
                 min={1}
                 max={1000}
                 value={rateLimitRpm}
                 onChange={(e) => setRateLimitRpm(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Daily Token Cap</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Daily Token Cap</label>
               <input
                 type="number"
                 min={1000}
@@ -208,15 +208,15 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
                 step={1000}
                 value={dailyTokenLimit}
                 onChange={(e) => setDailyTokenLimit(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
-            <label className="flex items-center gap-2 pt-5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label className="flex items-center gap-2 pt-5 text-xs text-foreground cursor-pointer">
               <input
                 type="checkbox"
                 checked={allowPaidModels}
                 onChange={(e) => setAllowPaidModels(e.target.checked)}
-                className="rounded border-slate-300 dark:border-slate-700 text-teal-600"
+                className="rounded border-line-strong text-brand"
               />
               Permit explicit paid models on this key
             </label>
@@ -224,7 +224,7 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
           <div className="flex justify-end">
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium text-white bg-teal-600 hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-xs font-medium text-on-primary bg-primary hover:bg-primary rounded-lg transition-colors whitespace-nowrap"
             >
               Generate Secret Key
             </button>
@@ -232,10 +232,10 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
         </form>
       )}
 
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900">
+            <thead className="border-b border-line text-muted bg-surface-subtle/60 ">
               <tr>
                 <th className="px-5 py-2.5 font-medium">Key / Owner</th>
                 <th className="px-4 py-2.5 font-medium">Prefix</th>
@@ -245,42 +245,42 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
                 <th className="px-5 py-2.5 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <tbody className="divide-y divide-line ">
               {apiKeys.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={6} className="px-5 py-10 text-center text-muted ">
                     No API keys issued yet. Create one to test <span className="font-mono">/v1/messages</span> or <span className="font-mono">/v1/chat/completions</span>.
                   </td>
                 </tr>
               ) : (
                 apiKeys.map((k) => (
-                  <tr key={k.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                  <tr key={k.id} className="hover:bg-surface-subtle/70 transition-colors">
                     <td className="px-5 py-3.5">
-                      <div className="font-medium text-slate-900 dark:text-slate-100">{k.name}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="font-medium text-foreground ">{k.name}</div>
+                      <div className="text-[11px] text-muted ">
                         {k.ownerLabel} · Paid: {k.allowPaidModels ? 'Allowed' : 'Blocked'}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                    <td className="px-4 py-3.5 font-mono text-foreground whitespace-nowrap">
                       {k.prefix}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <span
                         className={`font-medium capitalize ${
                           k.status === 'active'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-red-700 dark:text-red-400'
+                            ? 'text-success '
+                            : 'text-error '
                         }`}
                       >
                         {k.status}
                       </span>
-                      <span className="text-slate-400 mx-1.5">·</span>
-                      <span className="text-slate-500 dark:text-slate-400">{formatRelativeTime(k.lastUsedAt)}</span>
+                      <span className="text-muted mx-1.5">·</span>
+                      <span className="text-muted ">{formatRelativeTime(k.lastUsedAt)}</span>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-foreground whitespace-nowrap">
                       {k.rateLimitRpm} rpm · {(k.dailyTokenLimit / 1000).toFixed(0)}k/d
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-foreground whitespace-nowrap">
                       {k.totalRequests} req · {k.totalTokens.toLocaleString()} tok
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
@@ -288,7 +288,7 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
                         <button
                           type="button"
                           onClick={() => toggleRevoke(k)}
-                          className="p-1.5 text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                          className="p-1.5 text-muted hover:text-warning rounded-md hover:bg-surface-subtle transition-colors"
                           title={k.status === 'active' ? 'Revoke key' : 'Reactivate key'}
                         >
                           {k.status === 'active' ? <Ban className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
@@ -296,7 +296,7 @@ export function KeysView({ apiKeys, isAdmin, onRequireAdmin, onUpdated }: KeysVi
                         <button
                           type="button"
                           onClick={() => handleDelete(k)}
-                          className="p-1.5 text-slate-500 hover:text-red-600 dark:hover:text-red-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                          className="p-1.5 text-muted hover:text-error rounded-md hover:bg-surface-subtle transition-colors"
                           title="Delete key"
                         >
                           <Trash2 className="h-3.5 w-3.5" />

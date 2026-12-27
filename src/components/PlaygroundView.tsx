@@ -180,26 +180,26 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
   return (
     <div className="space-y-6">
       {!isAdmin && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-200 flex flex-wrap items-center gap-3">
+        <div className="rounded-xl border border-warning/40 bg-warning-soft p-4 text-sm text-warning flex flex-wrap items-center gap-3">
           <span>Playground, Decisions, and Thinking calls spend server provider quota, so they require an admin session.</span>
           {onRequireAdmin && (
-            <button type="button" onClick={onRequireAdmin} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-500">
+            <button type="button" onClick={onRequireAdmin} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-warning text-on-primary hover:bg-warning">
               Unlock Admin Access
             </button>
           )}
         </div>
       )}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Protocol Playground & High Thinking
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Verify live Anthropic Messages, OpenAI Chat Completions, and deep architectural reasoning with Gemini 4 Carbon (<span className="font-mono text-xs">thinking_level: high</span>).
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line self-start">
           {(
             [
               ['anthropic', '/v1/messages'],
@@ -223,8 +223,8 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
               }}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 mode === key
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-surface text-foreground shadow-xs'
+                  : 'text-foreground hover:text-foreground '
               }`}
             >
               {label}
@@ -235,18 +235,18 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
 
       <form
         onSubmit={handleRun}
-        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+        className="rounded-xl border border-line bg-surface p-5 space-y-4"
       >
         {mode !== 'thinking' ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-foreground mb-1">
                 Model or Alias
               </label>
               <select
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono text-foreground "
               >
                 <optgroup label="Routing Aliases">
                   {aliases.map((a) => (
@@ -265,28 +265,28 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
               </select>
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-foreground mb-1">
                 System Instruction
               </label>
               <input
                 type="text"
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
               />
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <div className="text-xs text-slate-600 dark:text-slate-400">
-              Engine: <span className="font-mono text-slate-900 dark:text-slate-100">gemini-4-carbon</span> · Thinking Level: <span className="font-mono text-slate-900 dark:text-slate-100">high</span> · Output token cap: <span className="font-mono text-slate-900 dark:text-slate-100">unset</span>
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-line ">
+            <div className="text-xs text-foreground ">
+              Engine: <span className="font-mono text-foreground ">gemini-4-carbon</span> · Thinking Level: <span className="font-mono text-foreground ">high</span> · Output token cap: <span className="font-mono text-foreground ">unset</span>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-xs text-foreground cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeSnapshot}
                 onChange={(e) => setIncludeSnapshot(e.target.checked)}
-                className="rounded border-slate-300 dark:border-slate-700 text-teal-600"
+                className="rounded border-line-strong text-brand"
               />
               Attach live gateway snapshot (non-sensitive)
             </label>
@@ -294,31 +294,31 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
         )}
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+          <label className="block text-xs font-medium text-foreground mb-1">
             {mode === 'thinking' ? 'Complex Diagnostic or Architectural Query' : 'User Message'}
           </label>
           <textarea
             rows={4}
             value={userPrompt}
             onChange={(e) => setUserPrompt(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
+            className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-focus/30"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4">
             {mode !== 'thinking' && (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-foreground cursor-pointer">
                 <input
                   type="checkbox"
                   checked={streamEnabled}
                   onChange={(e) => setStreamEnabled(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-700 text-teal-600"
+                  className="rounded border-line-strong text-brand"
                 />
                 Stream SSE
               </label>
             )}
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <span className="text-xs text-muted font-mono tabular-nums">
               {ttfbMs != null
                 ? `TTFB: ${ttfbMs} ms · Total: ${latencyMs ?? '...'} ms · Chunks: ${chunkCount}${requestId ? ` · ${requestId}` : ''}`
                 : latencyMs != null
@@ -329,7 +329,7 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
           <button
             type="submit"
             disabled={running}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-500 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary hover:bg-secondary rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
           >
             <Send className="h-3.5 w-3.5" />
             {running ? (streamEnabled && mode !== 'thinking' ? 'Streaming...' : 'Running...') : mode === 'thinking' ? 'Run High Thinking' : streamEnabled ? 'Send Stream' : 'Send Request'}
@@ -338,15 +338,15 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
       </form>
 
       {error && (
-        <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 p-4 text-xs text-red-700 dark:text-red-300 font-mono whitespace-pre-wrap">
+        <div className="rounded-xl border border-error/40 bg-error-soft p-4 text-xs text-error font-mono whitespace-pre-wrap">
           {error}
         </div>
       )}
 
       {thinkingResult && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+        <div className="rounded-xl border border-line bg-surface overflow-hidden">
+          <div className="px-5 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2 text-xs text-foreground ">
+            <span className="font-mono font-medium text-foreground ">
               {thinkingResult.model} · thinking_level={thinkingResult.thinkingLevel}
             </span>
             <span className="font-mono tabular-nums">
@@ -355,51 +355,51 @@ export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAd
           </div>
 
           {thinkingResult.thoughts.length > 0 && (
-            <div className="border-b border-slate-200 dark:border-slate-800">
+            <div className="border-b border-line ">
               <button
                 type="button"
                 onClick={() => setShowThoughts((v) => !v)}
-                className="w-full px-5 py-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                className="w-full px-5 py-2.5 flex items-center gap-2 text-xs font-medium text-foreground hover:bg-surface-subtle "
               >
                 {showThoughts ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 Reasoning Thought Summary ({thinkingResult.thoughts.length} step{thinkingResult.thoughts.length === 1 ? '' : 's'})
               </button>
               {showThoughts && (
-                <div className="px-5 pb-4 text-xs text-slate-600 dark:text-slate-400 whitespace-pre-wrap leading-relaxed font-mono bg-slate-50/70 dark:bg-slate-950/50">
+                <div className="px-5 pb-4 text-xs text-foreground whitespace-pre-wrap leading-relaxed font-mono bg-surface-subtle/70 ">
                   {thinkingResult.thoughts.join('\n\n')}
                 </div>
               )}
             </div>
           )}
 
-          <div className="p-5 text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+          <div className="p-5 text-sm text-foreground whitespace-pre-wrap leading-relaxed">
             {thinkingResult.text}
           </div>
         </div>
       )}
 
       {streamedText && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+        <div className="rounded-xl border border-line bg-surface overflow-hidden">
+          <div className="px-5 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2 text-xs text-foreground ">
             <span className="font-medium">Live Streamed Output ({selectedModel})</span>
-            <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-muted ">
               {ttfbMs != null ? `TTFB ${ttfbMs} ms` : ''}{latencyMs != null ? ` · Total ${latencyMs} ms` : ''}{chunkCount > 0 ? ` · ${chunkCount} chunks` : ''}
             </span>
           </div>
-          <div className="p-5 text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+          <div className="p-5 text-sm text-foreground whitespace-pre-wrap leading-relaxed">
             {streamedText}
           </div>
         </div>
       )}
 
       {rawResponse && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300">
+        <div className="rounded-xl border border-line bg-surface overflow-hidden">
+          <div className="px-5 py-3 border-b border-line text-xs font-medium text-foreground ">
             {streamEnabled && streamedText
               ? 'Raw SSE Frame Sample'
               : `Normalized ${mode === 'anthropic' ? 'Anthropic Messages API' : 'OpenAI Chat Completions'} Response`}
           </div>
-          <pre className="p-5 text-xs font-mono text-slate-800 dark:text-slate-200 overflow-x-auto leading-relaxed">
+          <pre className="p-5 text-xs font-mono text-foreground overflow-x-auto leading-relaxed">
             {rawResponse}
           </pre>
         </div>

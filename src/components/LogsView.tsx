@@ -102,23 +102,23 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Logs & Diagnostics
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Sanitized operational telemetry — raw API keys, provider credentials, and prompt contents are never logged by default.
           </p>
         </div>
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line self-start">
           <button
             type="button"
             onClick={() => setTab('requests')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               tab === 'requests'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-surface text-foreground shadow-xs'
+                : 'text-foreground '
             }`}
           >
             Request Logs ({logs.length})
@@ -128,8 +128,8 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
             onClick={() => setTab('audit')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               tab === 'audit'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-surface text-foreground shadow-xs'
+                : 'text-foreground '
             }`}
           >
             Admin Audit ({auditEvents.length})
@@ -139,8 +139,8 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
             onClick={() => setTab('backups')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               tab === 'backups'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-surface text-foreground shadow-xs'
+                : 'text-foreground '
             }`}
           >
             Backups & Rollback
@@ -150,45 +150,45 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
 
       {/* Latency & Diagnostic Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Latency Percentiles</h2>
+        <div className="lg:col-span-5 rounded-xl border border-line bg-surface p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-foreground ">Latency Percentiles</h2>
           <div className="grid grid-cols-3 gap-4 pt-1">
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">p50</p>
-              <p className="text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              <p className="text-xs text-muted ">p50</p>
+              <p className="text-lg font-mono font-semibold tabular-nums text-foreground ">
                 {metrics.p50LatencyMs != null ? `${metrics.p50LatencyMs} ms` : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">p95</p>
-              <p className="text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              <p className="text-xs text-muted ">p95</p>
+              <p className="text-lg font-mono font-semibold tabular-nums text-foreground ">
                 {metrics.p95LatencyMs != null ? `${metrics.p95LatencyMs} ms` : '—'}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">p99</p>
-              <p className="text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              <p className="text-xs text-muted ">p99</p>
+              <p className="text-lg font-mono font-semibold tabular-nums text-foreground ">
                 {metrics.p99LatencyMs != null ? `${metrics.p99LatencyMs} ms` : '—'}
               </p>
             </div>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[11px] text-muted ">
             Computed from real logged gateway calls only. Rate limit events (429): {metrics.rateLimitEvents} · Fallback events: {metrics.fallbackEvents}.
           </p>
         </div>
 
-        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Diagnostic Failure Categories</h2>
+        <div className="lg:col-span-7 rounded-xl border border-line bg-surface p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-foreground ">Diagnostic Failure Categories</h2>
           {errorEntries.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 pt-2">
+            <p className="text-xs text-muted pt-2">
               No categorized failure events recorded in the current log window.
             </p>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pt-1">
               {errorEntries.map(([cat, count]) => (
-                <div key={cat} className="border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between">
-                  <span className="text-slate-700 dark:text-slate-300 truncate">{formatDiagnosticCategory(cat)}</span>
-                  <span className="font-mono font-semibold tabular-nums text-red-600 dark:text-red-400 ml-2">{count}</span>
+                <div key={cat} className="border border-line rounded-lg px-3 py-2 flex items-center justify-between">
+                  <span className="text-foreground truncate">{formatDiagnosticCategory(cat)}</span>
+                  <span className="font-mono font-semibold tabular-nums text-error ml-2">{count}</span>
                 </div>
               ))}
             </div>
@@ -198,7 +198,7 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
 
       {tab === 'requests' ? (
         <div className="space-y-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line ">
             {(['all', 'ok', 'err'] as const).map((k) => (
               <button
                 key={k}
@@ -206,8 +206,8 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                 onClick={() => setStatusFilter(k)}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
                   statusFilter === k
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-surface text-foreground shadow-xs'
+                    : 'text-foreground '
                 }`}
               >
                 {k === 'all' ? 'All' : k === 'ok' ? '2xx OK' : 'Errors'}
@@ -215,10 +215,10 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
             ))}
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="rounded-xl border border-line bg-surface overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900">
+                <thead className="border-b border-line text-muted bg-surface-subtle/60 ">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Time</th>
                     <th className="px-4 py-2.5 font-medium">Protocol / Route</th>
@@ -229,44 +229,44 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                     <th className="px-4 py-2.5 font-medium">Diagnostic</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <tbody className="divide-y divide-line ">
                   {filteredLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-5 py-10 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={7} className="px-5 py-10 text-center text-muted ">
                         No request logs yet. Run a Decisions evaluation, Playground call, or provider health probe to populate real telemetry.
                       </td>
                     </tr>
                   ) : (
                     filteredLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                      <tr key={log.id} className="hover:bg-surface-subtle/70 ">
+                        <td className="px-4 py-3 text-muted whitespace-nowrap tabular-nums">
                           <div>{formatRelativeTime(log.timestamp)}</div>
                           <div className="text-[10px] font-mono">{log.requestId}</div>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-mono text-slate-900 dark:text-slate-100">{log.protocol}</div>
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{log.requestedModel}</div>
+                          <div className="font-mono text-foreground ">{log.protocol}</div>
+                          <div className="text-[11px] font-mono text-muted ">{log.requestedModel}</div>
                         </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                        <td className="px-4 py-3 font-mono text-[11px] text-foreground ">
                           <div>{log.selectedModelId || '—'}</div>
                           {(log.selectedCredentialLabel || log.selectedCredentialId) && (
-                            <div className="text-teal-700 dark:text-teal-400">
+                            <div className="text-brand ">
                               {log.selectedCredentialLabel || log.selectedCredentialId}
                             </div>
                           )}
-                          <div className="text-slate-500 dark:text-slate-400">{log.routingDecision}</div>
+                          <div className="text-muted ">{log.routingDecision}</div>
                         </td>
-                        <td className={`px-4 py-3 font-mono font-medium tabular-nums ${log.httpStatus >= 400 ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                        <td className={`px-4 py-3 font-mono font-medium tabular-nums ${log.httpStatus >= 400 ? 'text-error ' : 'text-success '}`}>
                           {log.httpStatus}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-foreground whitespace-nowrap">
                           {log.latencyMs} ms
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-foreground whitespace-nowrap">
                           <div>{(log.inputTokens + log.outputTokens).toLocaleString()}</div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">{log.tokenAccounting}</div>
+                          <div className="text-[10px] text-muted ">{log.tokenAccounting}</div>
                         </td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400 max-w-xs truncate" title={log.errorMessage || ''}>
+                        <td className="px-4 py-3 text-foreground max-w-xs truncate" title={log.errorMessage || ''}>
                           {log.diagnosticCategory !== 'none'
                             ? `${formatDiagnosticCategory(log.diagnosticCategory)}${log.errorMessage ? `: ${log.errorMessage}` : ''}`
                             : '—'}
@@ -280,10 +280,10 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
           </div>
         </div>
       ) : tab === 'audit' ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="rounded-xl border border-line bg-surface overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900">
+              <thead className="border-b border-line text-muted bg-surface-subtle/60 ">
                 <tr>
                   <th className="px-5 py-2.5 font-medium">Time</th>
                   <th className="px-4 py-2.5 font-medium">Actor</th>
@@ -292,16 +292,16 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                   <th className="px-5 py-2.5 font-medium">Detail</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-line ">
                 {auditEvents.map((ev) => (
                   <tr key={ev.id}>
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                    <td className="px-5 py-3 text-muted whitespace-nowrap tabular-nums">
                       {formatRelativeTime(ev.timestamp)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">{ev.actor}</td>
-                    <td className="px-4 py-3 font-mono font-medium text-slate-900 dark:text-slate-100">{ev.action}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-400">{ev.target}</td>
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-400">{ev.detail}</td>
+                    <td className="px-4 py-3 font-mono text-foreground ">{ev.actor}</td>
+                    <td className="px-4 py-3 font-mono font-medium text-foreground ">{ev.action}</td>
+                    <td className="px-4 py-3 font-mono text-foreground ">{ev.target}</td>
+                    <td className="px-5 py-3 text-foreground ">{ev.detail}</td>
                   </tr>
                 ))}
               </tbody>
@@ -309,13 +309,13 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Secret-Redacted Backups & Rollback Snapshots
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-muted mt-0.5">
                 Snapshots include SHA-256 checksums and strip raw secrets and encrypted token blobs. Stored locally under data/backups with mode 0600.
               </p>
             </div>
@@ -324,7 +324,7 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                 type="button"
                 disabled={backupBusy}
                 onClick={createSnapshot}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 <Archive className="h-3.5 w-3.5" />
                 Save Snapshot
@@ -333,7 +333,7 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                 type="button"
                 disabled={backupBusy}
                 onClick={exportRedactedBackup}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-line text-foreground hover:bg-surface-subtle disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export JSON
@@ -343,7 +343,7 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
                   type="button"
                   disabled={backupBusy}
                   onClick={loadSnapshots}
-                  className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                  className="p-1.5 text-muted hover:text-foreground "
                   title="Refresh snapshot list"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -356,8 +356,8 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
             <div
               className={`rounded-lg border px-3.5 py-2.5 text-xs ${
                 backupNotice.type === 'ok'
-                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-                  : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300'
+                  ? 'border-success/40 bg-success-soft text-success '
+                  : 'border-error/40 bg-error-soft text-error '
               }`}
             >
               {backupNotice.text}
@@ -365,19 +365,19 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
           )}
 
           {!isAdmin ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-muted ">
               Unlock admin access to create, list, or export rollback snapshots.
             </p>
           ) : snapshots.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-muted ">
               No local rollback snapshots saved yet.
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+            <div className="divide-y divide-line text-xs font-mono">
               {snapshots.map((s) => (
                 <div key={s.fileName} className="py-2.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-900 dark:text-slate-100 truncate">{s.fileName}</span>
-                  <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                  <span className="text-foreground truncate">{s.fileName}</span>
+                  <span className="text-muted whitespace-nowrap tabular-nums">
                     {(s.bytes / 1024).toFixed(1)} KB · {formatRelativeTime(s.createdAt)}
                   </span>
                 </div>

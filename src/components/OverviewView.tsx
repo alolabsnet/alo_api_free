@@ -11,10 +11,10 @@ interface OverviewViewProps {
 }
 
 function gateIcon(status: string) {
-  if (status === 'PASS') return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />;
-  if (status === 'FAIL') return <XCircle className="h-3.5 w-3.5 text-red-600 dark:text-red-400 shrink-0" />;
-  if (status === 'BLOCKED') return <ShieldAlert className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />;
-  return <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />;
+  if (status === 'PASS') return <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />;
+  if (status === 'FAIL') return <XCircle className="h-3.5 w-3.5 text-error shrink-0" />;
+  if (status === 'BLOCKED') return <ShieldAlert className="h-3.5 w-3.5 text-warning shrink-0" />;
+  return <Clock className="h-3.5 w-3.5 text-muted shrink-0" />;
 }
 
 export function OverviewView({ data, onNavigate, onRefresh, refreshing }: OverviewViewProps) {
@@ -27,16 +27,16 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
   return (
     <div className="space-y-8">
       {/* Intro Heading */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-6">
         <div className="space-y-1.5 max-w-2xl">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <p className="text-xs font-medium text-muted ">
             ALO Labs Inference Control Plane · {routingPolicy.mode === 'free_first' ? 'Free-first routing' : routingPolicy.mode} · Paid fallback {routingPolicy.allowPaidFallback ? 'enabled' : 'locked off'}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100" style={{ textWrap: 'balance' }}>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground " style={{ textWrap: 'balance' }}>
             ALO AI Gateway Overview
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Unified Anthropic and OpenAI-compatible gateway managing free-tier hosted APIs, local engines, capability-aware fallback, and single-key governance for <span className="font-mono text-xs text-slate-800 dark:text-slate-200">ai.alolabs.net</span>.
+          <p className="text-sm text-foreground leading-relaxed">
+            Unified Anthropic and OpenAI-compatible gateway managing free-tier hosted APIs, local engines, capability-aware fallback, and single-key governance for <span className="font-mono text-xs text-foreground ">ai.alolabs.net</span>.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -44,7 +44,7 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-foreground border border-line bg-surface rounded-lg hover:bg-surface-subtle transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             Refresh
@@ -52,7 +52,7 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
           <button
             type="button"
             onClick={() => onNavigate('playground')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 rounded-lg hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary rounded-lg hover:bg-secondary transition-colors whitespace-nowrap shrink-0"
           >
             Open Playground
             <ArrowRight className="h-3.5 w-3.5" />
@@ -62,17 +62,17 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
 
       {/* Honest Environment Notice */}
       {!envStatus.canonicalRepoMounted && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-3.5 text-xs text-amber-900 dark:text-amber-200">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-warning/40 bg-warning-soft/70 px-4 py-3.5 text-xs text-warning ">
           <div className="space-y-0.5">
             <p className="font-semibold">Standalone Preview Environment</p>
-            <p className="text-amber-800 dark:text-amber-300/90">
+            <p className="text-warning ">
               Canonical <span className="font-mono">/home/user/alolabs</span> repository and Ubuntu host (<span className="font-mono">ai.alolabs.net</span>) are not mounted here. Gate 0 and Gate 6 remain honestly marked BLOCKED. Gemini API credential is {envStatus.geminiConfigured ? 'configured on server' : 'not set'}.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('docs')}
-            className="text-xs font-semibold text-amber-900 dark:text-amber-200 underline underline-offset-4 hover:opacity-80 whitespace-nowrap shrink-0 self-start sm:self-center"
+            className="text-xs font-semibold text-warning underline underline-offset-4 hover:opacity-80 whitespace-nowrap shrink-0 self-start sm:self-center"
           >
             Read Audit Report
           </button>
@@ -80,40 +80,40 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
       )}
 
       {/* Primary KPI Grid (Single-Elevation, Zero Nested Cards) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800 overflow-hidden">
+      <div className="grid grid-cols-2 lg:grid-cols-4 border border-line rounded-xl bg-surface divide-y lg:divide-y-0 lg:divide-x divide-line overflow-hidden">
         <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Recorded Requests</p>
-          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="text-xs text-muted ">Recorded Requests</p>
+          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-foreground ">
             {metrics.totalRequests.toLocaleString()}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-muted tabular-nums">
             {metrics.successfulRequests} ok · {metrics.failedRequests} failed
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Configured Providers</p>
-          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="text-xs text-muted ">Configured Providers</p>
+          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-foreground ">
             {metrics.activeProviders} / {metrics.totalProviders}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-muted tabular-nums">
             {metrics.availableModels} enabled · {metrics.validatedModels} validated models
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Token Volume</p>
-          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="text-xs text-muted ">Token Volume</p>
+          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-foreground ">
             {metrics.totalTokens.toLocaleString()}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-muted tabular-nums">
             {metrics.inputTokens.toLocaleString()} in · {metrics.outputTokens.toLocaleString()} out
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Latency (p50 / p95)</p>
-          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="text-xs text-muted ">Latency (p50 / p95)</p>
+          <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-foreground ">
             {metrics.p50LatencyMs != null ? `${metrics.p50LatencyMs} ms` : '—'}
           </p>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1.5 text-xs text-muted tabular-nums">
             p95: {metrics.p95LatencyMs != null ? `${metrics.p95LatencyMs} ms` : '—'} · Fallbacks: {metrics.fallbackEvents}
           </p>
         </div>
@@ -121,23 +121,23 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
 
       {/* Routing Tier Distribution + Provider Health */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="lg:col-span-7 rounded-xl border border-line bg-surface overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-line ">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Provider Health & Circuit Breakers</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Live runtime status derived from real probes and requests</p>
+              <h2 className="text-sm font-semibold text-foreground ">Provider Health & Circuit Breakers</h2>
+              <p className="text-xs text-muted ">Live runtime status derived from real probes and requests</p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('providers')}
-              className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-brand hover:underline whitespace-nowrap shrink-0"
             >
               Manage Providers
             </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900">
+              <thead className="border-b border-line text-muted bg-surface-subtle/60 ">
                 <tr>
                   <th className="px-5 py-2.5 font-medium">Provider</th>
                   <th className="px-4 py-2.5 font-medium">Health</th>
@@ -146,7 +146,7 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
                   <th className="px-5 py-2.5 font-medium text-right">Last Check</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-line ">
                 {providers.map((p) => {
                   const cb = circuitBreakers.find((c) => c.providerId === p.id);
                   const healthLabel =
@@ -161,29 +161,29 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
                             : 'Not Probed';
                   const healthColor =
                     p.healthStatus === 'healthy'
-                      ? 'text-emerald-700 dark:text-emerald-400'
+                      ? 'text-success '
                       : p.healthStatus === 'degraded'
-                        ? 'text-amber-700 dark:text-amber-400'
+                        ? 'text-warning '
                         : p.healthStatus === 'offline'
-                          ? 'text-red-700 dark:text-red-400'
-                          : 'text-slate-500 dark:text-slate-400';
+                          ? 'text-error '
+                          : 'text-muted ';
 
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                    <tr key={p.id} className="hover:bg-surface-subtle/70 transition-colors">
                       <td className="px-5 py-3">
-                        <div className="font-medium text-slate-900 dark:text-slate-100">{p.name}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="font-medium text-foreground ">{p.name}</div>
+                        <div className="text-[11px] text-muted ">
                           {p.isLocal ? 'Local engine' : 'Hosted API'} · {p.hasEnvKey ? 'Env key set' : p.hasStoredCredential ? 'Encrypted key stored' : p.requiresApiKey ? 'No key set' : 'No key required'}
                         </div>
                       </td>
                       <td className={`px-4 py-3 font-medium ${healthColor}`}>{healthLabel}</td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      <td className="px-4 py-3 font-mono text-[11px] text-foreground ">
                         {cb?.state || 'CLOSED'}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-foreground ">
                         P{p.priority}
                       </td>
-                      <td className="px-5 py-3 text-right text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                      <td className="px-5 py-3 text-right text-muted tabular-nums whitespace-nowrap">
                         {formatRelativeTime(p.lastHealthCheckAt)}
                       </td>
                     </tr>
@@ -195,48 +195,48 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
         </div>
 
         {/* Free / Local / Paid Split & Keys */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+        <div className="lg:col-span-5 rounded-xl border border-line bg-surface p-5 space-y-5">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Inference Tier Distribution</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <h2 className="text-sm font-semibold text-foreground ">Inference Tier Distribution</h2>
+            <p className="text-xs text-muted ">
               {totalClassified > 0
                 ? `${totalClassified} classified inference request${totalClassified === 1 ? '' : 's'} logged`
                 : 'No live inference requests logged yet'}
             </p>
           </div>
 
-          <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+          <div className="h-2.5 w-full rounded-full bg-surface-subtle overflow-hidden flex">
             {totalClassified > 0 ? (
               <>
-                <div className="bg-teal-600 h-full transition-all" style={{ width: `${localPct}%` }} />
-                <div className="bg-emerald-500 h-full transition-all" style={{ width: `${freePct}%` }} />
-                <div className="bg-amber-500 h-full transition-all" style={{ width: `${paidPct}%` }} />
+                <div className="bg-primary h-full transition-all" style={{ width: `${localPct}%` }} />
+                <div className="bg-success h-full transition-all" style={{ width: `${freePct}%` }} />
+                <div className="bg-warning h-full transition-all" style={{ width: `${paidPct}%` }} />
               </>
             ) : (
-              <div className="w-full h-full bg-slate-200/70 dark:bg-slate-800" />
+              <div className="w-full h-full bg-surface-subtle/70 " />
             )}
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+          <div className="divide-y divide-line text-xs">
             <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600 dark:text-slate-300">Local Engine Requests</span>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{metrics.localRequests} ({localPct}%)</span>
+              <span className="text-foreground ">Local Engine Requests</span>
+              <span className="font-mono tabular-nums text-foreground ">{metrics.localRequests} ({localPct}%)</span>
             </div>
             <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600 dark:text-slate-300">Free-Tier Hosted Requests</span>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{metrics.freeTierRequests} ({freePct}%)</span>
+              <span className="text-foreground ">Free-Tier Hosted Requests</span>
+              <span className="font-mono tabular-nums text-foreground ">{metrics.freeTierRequests} ({freePct}%)</span>
             </div>
             <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600 dark:text-slate-300">Paid Hosted Requests</span>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{metrics.paidRequests} ({paidPct}%)</span>
+              <span className="text-foreground ">Paid Hosted Requests</span>
+              <span className="font-mono tabular-nums text-foreground ">{metrics.paidRequests} ({paidPct}%)</span>
             </div>
             <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600 dark:text-slate-300">Active ALO API Keys</span>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{metrics.activeApiKeys}</span>
+              <span className="text-foreground ">Active ALO API Keys</span>
+              <span className="font-mono tabular-nums text-foreground ">{metrics.activeApiKeys}</span>
             </div>
             <div className="flex items-center justify-between py-2.5">
-              <span className="text-slate-600 dark:text-slate-300">Estimated Recorded Cost</span>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">${metrics.estimatedCostUsd.toFixed(4)}</span>
+              <span className="text-foreground ">Estimated Recorded Cost</span>
+              <span className="font-mono tabular-nums text-foreground ">${metrics.estimatedCostUsd.toFixed(4)}</span>
             </div>
           </div>
 
@@ -244,14 +244,14 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
             <button
               type="button"
               onClick={() => onNavigate('routing')}
-              className="flex-1 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="flex-1 px-3 py-2 text-xs font-medium text-foreground border border-line rounded-lg hover:bg-surface-subtle transition-colors whitespace-nowrap"
             >
               Decisions Router
             </button>
             <button
               type="button"
               onClick={() => onNavigate('keys')}
-              className="flex-1 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="flex-1 px-3 py-2 text-xs font-medium text-foreground border border-line rounded-lg hover:bg-surface-subtle transition-colors whitespace-nowrap"
             >
               Issue API Key
             </button>
@@ -260,23 +260,23 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
       </div>
 
       {/* Release Gates Truth Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
+        <div className="px-5 py-4 border-b border-line flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Release Gate Status</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Strict evidence tracking — blocked gates are never marked passed</p>
+            <h2 className="text-sm font-semibold text-foreground ">Release Gate Status</h2>
+            <p className="text-xs text-muted ">Strict evidence tracking — blocked gates are never marked passed</p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('docs')}
-            className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
+            className="text-xs font-medium text-brand hover:underline whitespace-nowrap shrink-0"
           >
             View Documentation
           </button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/60 dark:bg-slate-900">
+            <thead className="border-b border-line text-muted bg-surface-subtle/60 ">
               <tr>
                 <th className="px-5 py-2.5 font-medium whitespace-nowrap">Gate</th>
                 <th className="px-4 py-2.5 font-medium">Milestone</th>
@@ -284,22 +284,22 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
                 <th className="px-5 py-2.5 font-medium">Evidence & Current State</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <tbody className="divide-y divide-line ">
               {releaseGates.map((g) => (
-                <tr key={g.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
-                  <td className="px-5 py-3 font-mono font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                <tr key={g.id} className="hover:bg-surface-subtle/70 transition-colors">
+                  <td className="px-5 py-3 font-mono font-medium text-foreground whitespace-nowrap">
                     {g.gate}
                   </td>
-                  <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                  <td className="px-4 py-3 font-medium text-foreground whitespace-nowrap">
                     {g.title}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground ">
                       {gateIcon(g.status)}
                       {g.status}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
+                  <td className="px-5 py-3 text-foreground leading-relaxed max-w-xl">
                     {g.evidence}
                   </td>
                 </tr>

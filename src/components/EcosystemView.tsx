@@ -71,9 +71,9 @@ const STACK_OPTIONS: { id: string; label: string }[] = [
 ];
 
 const STATUS_STYLE: Record<EcosystemResourceItem['status'], string> = {
-  approved: 'text-emerald-700 dark:text-emerald-400',
-  reference: 'text-slate-600 dark:text-slate-400',
-  needs_review: 'text-amber-700 dark:text-amber-400',
+  approved: 'text-success ',
+  reference: 'text-foreground ',
+  needs_review: 'text-warning ',
 };
 
 const STATUS_LABEL: Record<EcosystemResourceItem['status'], string> = {
@@ -83,9 +83,9 @@ const STATUS_LABEL: Record<EcosystemResourceItem['status'], string> = {
 };
 
 const SUB_STATUS_STYLE: Record<EcosystemSubmissionItem['status'], string> = {
-  pending: 'text-amber-700 dark:text-amber-400',
-  approved: 'text-emerald-700 dark:text-emerald-400',
-  rejected: 'text-red-700 dark:text-red-400',
+  pending: 'text-warning ',
+  approved: 'text-success ',
+  rejected: 'text-error ',
 };
 
 function safeHref(raw: string): string {
@@ -469,45 +469,45 @@ export function EcosystemView({
 
   function renderResourceTable(items: EcosystemResourceItem[], emptyText: string) {
     if (items.length === 0) {
-      return <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">{emptyText}</div>;
+      return <div className="p-8 text-center text-xs text-muted ">{emptyText}</div>;
     }
     return (
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-medium">
+            <tr className="border-b border-line text-muted font-medium">
               <th className="px-5 py-3">Resource</th>
               <th className="px-4 py-3">Category · Kind</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-5 py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <tbody className="divide-y divide-line ">
             {items.map((item) => {
               const isSaved = savedSet.has(item.id);
               return (
-                <tr key={item.id} className="align-top hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                <tr key={item.id} className="align-top hover:bg-surface-subtle/60 ">
                   <td className="px-5 py-3.5 max-w-md">
                     <div className="flex items-center gap-1.5">
-                      {item.pinned && <Pin className="h-3 w-3 text-teal-700 dark:text-teal-400 shrink-0" />}
+                      {item.pinned && <Pin className="h-3 w-3 text-brand shrink-0" />}
                       <a
                         href={safeHref(item.url)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-medium text-slate-900 dark:text-slate-100 hover:text-teal-700 dark:hover:text-teal-400 inline-flex items-center gap-1"
+                        className="font-medium text-foreground hover:text-brand inline-flex items-center gap-1"
                       >
                         {item.name}
                         <ExternalLink className="h-3 w-3 opacity-60 shrink-0" />
                       </a>
                     </div>
-                    <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 mt-0.5 break-all">
+                    <p className="text-[11px] font-mono text-muted mt-0.5 break-all">
                       {item.url}
                     </p>
                     {item.notes && (
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">{item.notes}</p>
+                      <p className="text-[11px] text-foreground mt-1">{item.notes}</p>
                     )}
                   </td>
-                  <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  <td className="px-4 py-3.5 text-foreground whitespace-nowrap">
                     {CATEGORY_LABEL[item.category]} · {item.kind}
                   </td>
                   <td className="px-4 py-3.5 whitespace-nowrap">
@@ -536,8 +536,8 @@ export function EcosystemView({
                       title={isSaved ? 'Remove from saved library' : 'Save to your library'}
                       className={`p-1.5 disabled:opacity-40 ${
                         isSaved
-                          ? 'text-teal-700 dark:text-teal-400'
-                          : 'text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          ? 'text-brand '
+                          : 'text-muted hover:text-foreground '
                       }`}
                     >
                       <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-current' : ''}`} />
@@ -551,8 +551,8 @@ export function EcosystemView({
                           title={item.pinned ? 'Unpin' : 'Pin'}
                           className={`p-1.5 disabled:opacity-40 ${
                             item.pinned
-                              ? 'text-teal-700 dark:text-teal-400'
-                              : 'text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                              ? 'text-brand '
+                              : 'text-muted hover:text-foreground '
                           }`}
                         >
                           <Pin className="h-3.5 w-3.5" />
@@ -562,7 +562,7 @@ export function EcosystemView({
                           disabled={busyId === item.id}
                           onClick={() => removeItem(item)}
                           title="Remove resource"
-                          className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-40"
+                          className="p-1.5 text-muted hover:text-error disabled:opacity-40"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -583,32 +583,32 @@ export function EcosystemView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Free APIs, AI Models & Ecosystem Hub
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             One curated, safety-screened library of free LLM APIs, coding agents, dev infrastructure, and open security tools.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+          <span className="text-xs text-muted tabular-nums whitespace-nowrap">
             {resources.length} total · {approvedCount} approved · {pinnedCount} pinned · {reviewCount} review
           </span>
           {profile ? (
-            <div className="inline-flex items-center gap-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 bg-white dark:bg-slate-900">
-              <span className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[140px]">
+            <div className="inline-flex items-center gap-2 text-xs border border-line rounded-lg px-3 py-1.5 bg-surface ">
+              <span className="font-medium text-foreground truncate max-w-[140px]">
                 {profile.displayName}
               </span>
-              <span className="text-slate-400">·</span>
-              <span className="text-teal-700 dark:text-teal-400 tabular-nums">
+              <span className="text-muted">·</span>
+              <span className="text-brand tabular-nums">
                 {profile.savedResourceIds.length} saved
               </span>
               <button
                 type="button"
                 onClick={handleAccountLogout}
-                className="p-0.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                className="p-0.5 text-muted hover:text-error "
                 title="Sign out"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -621,7 +621,7 @@ export function EcosystemView({
                 setAuthError(null);
                 setAuthModalMode('register');
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary whitespace-nowrap"
             >
               <UserPlus className="h-3.5 w-3.5" />
               Create Free Account
@@ -631,7 +631,7 @@ export function EcosystemView({
             <button
               type="button"
               onClick={() => setShowAdd((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-line text-foreground hover:bg-surface-subtle whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               Admin Add
@@ -642,12 +642,12 @@ export function EcosystemView({
 
       {/* Signed-out account prompt */}
       {!profile && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-xl border border-line bg-surface px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+            <p className="text-sm font-medium text-foreground ">
               Free APIs & AI models — all in one place.
             </p>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-foreground ">
               Create a free account to save resources, track your submissions, and get picks tailored to your stack.
             </p>
           </div>
@@ -658,7 +658,7 @@ export function EcosystemView({
                 setAuthError(null);
                 setAuthModalMode('login');
               }}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-line text-foreground hover:bg-surface-subtle "
             >
               Sign In
             </button>
@@ -668,7 +668,7 @@ export function EcosystemView({
                 setAuthError(null);
                 setAuthModalMode('register');
               }}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary "
             >
               Create Account
             </button>
@@ -680,8 +680,8 @@ export function EcosystemView({
         <div
           className={`rounded-xl border px-4 py-3 text-xs ${
             notice.type === 'ok'
-              ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-              : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300'
+              ? 'border-success/40 bg-success-soft text-success '
+              : 'border-error/40 bg-error-soft text-error '
           }`}
         >
           {notice.text}
@@ -689,7 +689,7 @@ export function EcosystemView({
       )}
 
       {/* Primary Hub Tabs */}
-      <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto max-w-full">
+      <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line overflow-x-auto max-w-full">
         {(
           [
             { id: 'library', label: `Library (${resources.length})` },
@@ -704,8 +704,8 @@ export function EcosystemView({
             onClick={() => setHubTab(t.id)}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               hubTab === t.id
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                ? 'bg-surface text-foreground shadow-xs'
+                : 'text-foreground hover:text-foreground '
             }`}
           >
             {t.label}
@@ -717,11 +717,11 @@ export function EcosystemView({
       {showAdd && isAdmin && (
         <form
           onSubmit={handleAdd}
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+          className="rounded-xl border border-line bg-surface p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Add Ecosystem Resource (Admin)</h2>
-            <button type="button" onClick={() => setShowAdd(false)} className="text-slate-400 hover:text-slate-700">
+            <h2 className="text-sm font-semibold text-foreground ">Add Ecosystem Resource (Admin)</h2>
+            <button type="button" onClick={() => setShowAdd(false)} className="text-muted hover:text-foreground">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -732,7 +732,7 @@ export function EcosystemView({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Resource name"
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
             />
             <input
               required
@@ -740,12 +740,12 @@ export function EcosystemView({
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
               placeholder="https://github.com/org/repo"
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+              className="px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
             />
             <select
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value as EcosystemCategory)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
             >
               {CATEGORIES.filter((c) => c.id !== 'all').map((c) => (
                 <option key={c.id} value={c.id}>{c.label}</option>
@@ -755,7 +755,7 @@ export function EcosystemView({
               <select
                 value={newKind}
                 onChange={(e) => setNewKind(e.target.value as EcosystemResourceItem['kind'])}
-                className="flex-1 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="flex-1 px-2 py-2 rounded-lg border border-line bg-surface text-foreground "
               >
                 <option value="repo">Repo</option>
                 <option value="site">Site</option>
@@ -765,7 +765,7 @@ export function EcosystemView({
               <select
                 value={newStatus}
                 onChange={(e) => setNewStatus(e.target.value as EcosystemResourceItem['status'])}
-                className="flex-1 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="flex-1 px-2 py-2 rounded-lg border border-line bg-surface text-foreground "
               >
                 <option value="approved">Approved</option>
                 <option value="reference">Reference</option>
@@ -778,12 +778,12 @@ export function EcosystemView({
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               placeholder="Short curation note"
-              className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              className="flex-1 px-3 py-2 text-xs rounded-lg border border-line bg-surface text-foreground "
             />
             <button
               type="submit"
               disabled={busyId === 'add'}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
             >
               Save Resource
             </button>
@@ -794,7 +794,7 @@ export function EcosystemView({
       {/* TAB: LIBRARY */}
       {hubTab === 'library' && (
         <>
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-line overflow-x-auto">
             {CATEGORIES.map((c) => (
               <button
                 key={c.id}
@@ -802,8 +802,8 @@ export function EcosystemView({
                 onClick={() => setCategory(c.id)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   category === c.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-surface text-foreground shadow-xs'
+                    : 'text-foreground hover:text-foreground '
                 }`}
               >
                 {c.label}
@@ -813,20 +813,20 @@ export function EcosystemView({
 
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
             <div className="relative flex-1 max-w-md">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="h-3.5 w-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search APIs, models, repos, tags..."
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-line bg-surface text-foreground "
               />
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">Filter:</span>
+              <span className="text-muted ">Filter:</span>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
               >
                 <option value="all">All statuses</option>
                 <option value="pinned">Pinned only</option>
@@ -834,13 +834,13 @@ export function EcosystemView({
                 <option value="reference">Reference</option>
                 <option value="needs_review">Needs review</option>
               </select>
-              <span className="text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+              <span className="text-muted tabular-nums whitespace-nowrap">
                 {filtered.length} shown
               </span>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="rounded-xl border border-line bg-surface overflow-hidden">
             {renderResourceTable(filtered, 'No resources match the current search or filters.')}
           </div>
         </>
@@ -849,14 +849,14 @@ export function EcosystemView({
       {/* TAB: TAILORED PICKS */}
       {hubTab === 'picks' && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+          <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Your Stack Interests</h2>
+                <Sparkles className="h-4 w-4 text-brand " />
+                <h2 className="text-sm font-semibold text-foreground ">Your Stack Interests</h2>
               </div>
               {!profile && (
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] text-muted ">
                   Preview mode — create a free account to save preferences
                 </span>
               )}
@@ -872,8 +872,8 @@ export function EcosystemView({
                     onClick={() => toggleStackTag(tag.id)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                       selected
-                        ? 'border-teal-700 dark:border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        ? 'border-brand/30 bg-primary-soft text-brand '
+                        : 'border-line text-foreground hover:bg-surface-subtle '
                     }`}
                   >
                     {selected && <Check className="inline h-3 w-3 mr-1" />}
@@ -884,7 +884,7 @@ export function EcosystemView({
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="rounded-xl border border-line bg-surface overflow-hidden">
             {renderResourceTable(
               profile ? recommendations : previewStackPicks,
               'Select one or more stack tags above to get matched free APIs, AI models, and developer tools.'
@@ -895,19 +895,19 @@ export function EcosystemView({
 
       {/* TAB: SAVED */}
       {hubTab === 'saved' && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="rounded-xl border border-line bg-surface overflow-hidden">
           {!profile ? (
             <div className="p-10 text-center space-y-3">
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              <p className="text-sm font-medium text-foreground ">
                 Save your favorite APIs, models, and tools
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Sign in or create a free account to keep a personal bookmark library across sessions.
               </p>
               <button
                 type="button"
                 onClick={() => setAuthModalMode('register')}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary "
               >
                 Create Free Account
               </button>
@@ -923,13 +923,13 @@ export function EcosystemView({
         <div className="space-y-6">
           <form
             onSubmit={handleCommunitySubmit}
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+            className="rounded-xl border border-line bg-surface p-5 space-y-4"
           >
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 Submit a Free API, AI Model, or Developer Tool
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 Duplicate URLs and unsafe links are automatically rejected; approved submissions join the shared library.
               </p>
             </div>
@@ -940,7 +940,7 @@ export function EcosystemView({
                 value={subName}
                 onChange={(e) => setSubName(e.target.value)}
                 placeholder="Name (e.g., Groq Free Tier)"
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
               />
               <input
                 required
@@ -948,12 +948,12 @@ export function EcosystemView({
                 value={subUrl}
                 onChange={(e) => setSubUrl(e.target.value)}
                 placeholder="https://example.com"
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+                className="px-3 py-2 rounded-lg border border-line bg-surface font-mono text-foreground "
               />
               <select
                 value={subCategory}
                 onChange={(e) => setSubCategory(e.target.value as EcosystemCategory)}
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
               >
                 {CATEGORIES.filter((c) => c.id !== 'all').map((c) => (
                   <option key={c.id} value={c.id}>{c.label}</option>
@@ -962,7 +962,7 @@ export function EcosystemView({
               <select
                 value={subKind}
                 onChange={(e) => setSubKind(e.target.value as EcosystemResourceItem['kind'])}
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
               >
                 <option value="repo">Repository</option>
                 <option value="site">Website / Directory</option>
@@ -982,8 +982,8 @@ export function EcosystemView({
                     }
                     className={`px-2.5 py-1 text-[11px] rounded-md border ${
                       active
-                        ? 'border-teal-700 dark:border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                        ? 'border-brand/30 bg-primary-soft text-brand '
+                        : 'border-line text-muted '
                     }`}
                   >
                     {tag.label}
@@ -996,12 +996,12 @@ export function EcosystemView({
                 value={subNotes}
                 onChange={(e) => setSubNotes(e.target.value)}
                 placeholder="Brief description of what it offers and free-tier terms"
-                className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                className="flex-1 px-3 py-2 text-xs rounded-lg border border-line bg-surface text-foreground "
               />
               <button
                 type="submit"
                 disabled={busyId === 'submit_community'}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {profile ? 'Submit Resource' : 'Sign In & Submit'}
@@ -1011,23 +1011,23 @@ export function EcosystemView({
 
           {/* My Submissions */}
           {profile && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Your Submissions</h3>
+            <div className="rounded-xl border border-line bg-surface overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-line ">
+                <h3 className="text-sm font-semibold text-foreground ">Your Submissions</h3>
               </div>
               {mySubmissions.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 dark:text-slate-400">You have not submitted any resources yet.</p>
+                <p className="p-6 text-xs text-muted ">You have not submitted any resources yet.</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                <div className="divide-y divide-line text-xs">
                   {mySubmissions.map((s) => (
                     <div key={s.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">{s.name}</p>
-                        <p className="font-mono text-[11px] text-slate-400 break-all">{s.url}</p>
+                        <p className="font-medium text-foreground ">{s.name}</p>
+                        <p className="font-mono text-[11px] text-muted break-all">{s.url}</p>
                       </div>
                       <div className="text-right shrink-0">
                         <span className={`font-medium capitalize ${SUB_STATUS_STYLE[s.status]}`}>{s.status}</span>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">{CATEGORY_LABEL[s.category]}</p>
+                        <p className="text-[11px] text-muted ">{CATEGORY_LABEL[s.category]}</p>
                       </div>
                     </div>
                   ))}
@@ -1038,16 +1038,16 @@ export function EcosystemView({
 
           {/* Admin Review Queue */}
           {isAdmin && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="rounded-xl border border-line bg-surface overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-line ">
+                <h3 className="text-sm font-semibold text-foreground ">
                   Admin Review Queue ({adminSubmissions.filter((s) => s.status === 'pending').length} pending)
                 </h3>
               </div>
               {adminSubmissions.length === 0 ? (
-                <p className="p-6 text-xs text-slate-500 dark:text-slate-400">No community submissions in the queue.</p>
+                <p className="p-6 text-xs text-muted ">No community submissions in the queue.</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                <div className="divide-y divide-line text-xs">
                   {adminSubmissions.map((s) => (
                     <div key={s.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0 space-y-0.5">
@@ -1055,13 +1055,13 @@ export function EcosystemView({
                           href={safeHref(s.url)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-medium text-slate-900 dark:text-slate-100 hover:text-teal-700 inline-flex items-center gap-1"
+                          className="font-medium text-foreground hover:text-brand inline-flex items-center gap-1"
                         >
                           {s.name}
                           <ExternalLink className="h-3 w-3 opacity-60" />
                         </a>
-                        <p className="text-[11px] font-mono text-slate-400 break-all">{s.url}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-[11px] font-mono text-muted break-all">{s.url}</p>
+                        <p className="text-[11px] text-muted ">
                           {s.accountEmail} · {CATEGORY_LABEL[s.category]} · {s.notes || 'No notes'}
                         </p>
                       </div>
@@ -1072,7 +1072,7 @@ export function EcosystemView({
                               type="button"
                               disabled={busyId === `rev_${s.id}`}
                               onClick={() => reviewSubmission(s.id, 'approved')}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white hover:bg-emerald-600 font-medium"
+                              className="px-3 py-1.5 rounded-lg bg-success text-on-primary hover:bg-success font-medium"
                             >
                               Approve
                             </button>
@@ -1080,7 +1080,7 @@ export function EcosystemView({
                               type="button"
                               disabled={busyId === `rev_${s.id}`}
                               onClick={() => reviewSubmission(s.id, 'rejected')}
-                              className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 font-medium"
+                              className="px-3 py-1.5 rounded-lg border border-error/40 text-error hover:bg-error-soft font-medium"
                             >
                               Reject
                             </button>
@@ -1100,31 +1100,31 @@ export function EcosystemView({
 
       {/* Account Signup / Sign-In Modal */}
       {authModalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleAccountSubmit}
-            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-lg"
+            className="w-full max-w-md rounded-xl border border-line bg-surface p-6 space-y-4 shadow-lg"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-0.5">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-base font-semibold text-foreground ">
                   {authModalMode === 'register' ? 'Create Free Account' : 'Sign In to Library'}
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-muted ">
                   Save resources, track submissions, and get stack-matched picks. Separate from admin access.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAuthModalMode(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 text-muted hover:text-foreground "
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {authError && (
-              <p className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+              <p className="rounded-lg border border-error/40 bg-error-soft px-3 py-2 text-xs text-error ">
                 {authError}
               </p>
             )}
@@ -1132,30 +1132,30 @@ export function EcosystemView({
             <div className="space-y-3 text-xs">
               {authModalMode === 'register' && (
                 <label className="block space-y-1">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Display name</span>
+                  <span className="font-medium text-foreground ">Display name</span>
                   <input
                     required
                     minLength={2}
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
                     placeholder="Alex Rivera"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                   />
                 </label>
               )}
               <label className="block space-y-1">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Email</span>
+                <span className="font-medium text-foreground ">Email</span>
                 <input
                   required
                   type="email"
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 />
               </label>
               <label className="block space-y-1">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Password</span>
+                <span className="font-medium text-foreground ">Password</span>
                 <input
                   required
                   type="password"
@@ -1163,7 +1163,7 @@ export function EcosystemView({
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder={authModalMode === 'register' ? 'Minimum 8 characters' : 'Your password'}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-foreground "
                 />
               </label>
             </div>
@@ -1175,14 +1175,14 @@ export function EcosystemView({
                   setAuthError(null);
                   setAuthModalMode(authModalMode === 'register' ? 'login' : 'register');
                 }}
-                className="text-xs text-teal-700 dark:text-teal-400 hover:underline"
+                className="text-xs text-brand hover:underline"
               >
                 {authModalMode === 'register' ? 'Already have an account? Sign in' : 'Need a free account? Create one'}
               </button>
               <button
                 type="submit"
                 disabled={authBusy}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 dark:bg-teal-600 text-white hover:bg-slate-800 dark:hover:bg-teal-500 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-primary text-on-primary hover:bg-secondary disabled:opacity-50"
               >
                 {authBusy ? 'Please wait…' : authModalMode === 'register' ? 'Create Account' : 'Sign In'}
               </button>

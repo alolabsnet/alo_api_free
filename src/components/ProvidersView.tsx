@@ -392,15 +392,15 @@ export function ProvidersView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-line pb-5">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground ">
             Providers
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-sm text-foreground ">
             Connect free-tier cloud APIs, multi-model routers, local engines, or paid frontier endpoints with AES-256-GCM encrypted keys and live model discovery.
           </p>
-          <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 pt-1">
+          <p className="text-xs font-mono tabular-nums text-muted pt-1">
             {connectedCounts.total} connected · {connectedCounts.configured} configured · {connectedCounts.healthy} healthy · {presets.length} presets ({connectedCounts.freeCatalog} free / local)
           </p>
         </div>
@@ -410,7 +410,7 @@ export function ProvidersView({
               type="button"
               disabled={seedingFree}
               onClick={handleSeedAllFree}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-lg hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-brand bg-primary-soft border border-brand/30 rounded-lg hover:bg-primary-soft transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               {isAdmin ? <Plus className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
               {seedingFree ? 'Adding...' : `Add All Free & Local (${connectedCounts.missingFree})`}
@@ -419,7 +419,7 @@ export function ProvidersView({
           <button
             type="button"
             onClick={() => openConnectModal(null)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-teal-600 rounded-lg hover:bg-slate-800 dark:hover:bg-teal-500 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-on-primary bg-primary rounded-lg hover:bg-secondary transition-colors whitespace-nowrap"
           >
             {isAdmin ? <Plus className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
             Custom OpenAI-Compatible
@@ -431,8 +431,8 @@ export function ProvidersView({
         <div
           className={`rounded-lg border px-4 py-3 text-xs ${
             feedback.type === 'ok'
-              ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
-              : 'border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-200'
+              ? 'border-success/40 bg-success-soft text-success '
+              : 'border-error/40 bg-error-soft text-error '
           }`}
         >
           {feedback.text}
@@ -442,14 +442,14 @@ export function ProvidersView({
       {showAdd && (
         <form
           onSubmit={handleAddProvider}
-          className="rounded-xl border border-teal-300 dark:border-teal-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+          className="rounded-xl border border-brand/30 bg-surface p-5 space-y-4"
         >
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-0.5">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-foreground ">
                 {selectedPreset ? `Connect ${selectedPreset.name}` : 'Add Custom OpenAI-Compatible Provider'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-muted ">
                 {selectedPreset
                   ? selectedPreset.freeTierSummary
                   : 'Connect any HTTPS OpenAI-compatible endpoint (or local engine) with encrypted key storage.'}
@@ -461,7 +461,7 @@ export function ProvidersView({
                 setShowAdd(false);
                 setSelectedPreset(null);
               }}
-              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+              className="p-1 text-muted hover:text-foreground rounded"
               aria-label="Close provider form"
             >
               <X className="h-4 w-4" />
@@ -470,18 +470,18 @@ export function ProvidersView({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Display Name</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Display Name</label>
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="Groq Free Tier"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Adapter Type</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Adapter Type</label>
               <select
                 value={newType}
                 onChange={(e) => {
@@ -492,7 +492,7 @@ export function ProvidersView({
                     setNewRequiresKey(false);
                   }
                 }}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-foreground "
               >
                 <option value="openai">OpenAI-Compatible API</option>
                 <option value="openrouter">OpenRouter</option>
@@ -503,24 +503,24 @@ export function ProvidersView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Base URL</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Base URL</label>
               <input
                 type="url"
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono text-foreground "
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Priority (1 = highest)</label>
+              <label className="block text-xs font-medium text-foreground mb-1">Priority (1 = highest)</label>
               <input
                 type="number"
                 min={1}
                 max={100}
                 value={newPriority}
                 onChange={(e) => setNewPriority(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono tabular-nums text-foreground "
               />
             </div>
           </div>
@@ -528,7 +528,7 @@ export function ProvidersView({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-end">
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                <label className="text-xs font-medium text-foreground ">
                   {newRequiresKey ? 'API Key (encrypted at rest via AES-256-GCM)' : 'API Key (optional for local/no-auth engine)'}
                 </label>
                 {selectedPreset?.keysUrl && (
@@ -536,7 +536,7 @@ export function ProvidersView({
                     href={safeHref(selectedPreset.keysUrl)}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-brand hover:underline"
                   >
                     Get API Key
                     <ExternalLink className="h-3 w-3" />
@@ -548,18 +548,18 @@ export function ProvidersView({
                 value={newKey}
                 onChange={(e) => setNewKey(e.target.value)}
                 placeholder={selectedPreset?.envVarHint ? `Paste key (${selectedPreset.envVarHint})` : 'Paste API key (never returned to browser)'}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs font-mono text-foreground "
               />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+              <div className="flex items-center gap-4 text-xs text-foreground ">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newIsLocal}
                     onChange={(e) => setNewIsLocal(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-700"
+                    className="rounded border-line-strong "
                   />
                   Local / self-hosted
                 </label>
@@ -568,7 +568,7 @@ export function ProvidersView({
                     type="checkbox"
                     checked={newRequiresKey}
                     onChange={(e) => setNewRequiresKey(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-700"
+                    className="rounded border-line-strong "
                   />
                   Requires key
                 </label>
@@ -580,14 +580,14 @@ export function ProvidersView({
                     setShowAdd(false);
                     setSelectedPreset(null);
                   }}
-                  className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className="px-3 py-2 text-xs font-medium text-foreground border border-line rounded-lg hover:bg-surface-subtle transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium text-white bg-teal-600 hover:bg-teal-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  className="px-4 py-2 text-xs font-medium text-on-primary bg-primary hover:bg-primary disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {submitting ? 'Probing & Discovering...' : 'Save, Probe & Discover Models'}
                 </button>
@@ -599,30 +599,30 @@ export function ProvidersView({
 
       {/* Connected Providers */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-          <Server className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+        <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+          <Server className="h-4 w-4 text-muted " />
           Connected Providers ({providers.length})
         </h2>
-        <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
           {providers.map((p) => {
             const cb = circuitBreakers.find((c) => c.providerId === p.id);
             const hasKey = p.hasStoredCredential || p.hasEnvKey;
             const healthColor =
               p.healthStatus === 'healthy'
-                ? 'text-emerald-700 dark:text-emerald-400'
+                ? 'text-success '
                 : p.healthStatus === 'degraded'
-                  ? 'text-amber-700 dark:text-amber-400'
+                  ? 'text-warning '
                   : p.healthStatus === 'offline'
-                    ? 'text-red-700 dark:text-red-400'
-                    : 'text-slate-500 dark:text-slate-400';
+                    ? 'text-error '
+                    : 'text-muted ';
 
             return (
               <div key={p.id} className="p-5 space-y-3">
                 <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{p.name}</h3>
-                      <span className="text-xs text-slate-400">·</span>
+                      <h3 className="text-sm font-semibold text-foreground ">{p.name}</h3>
+                      <span className="text-xs text-muted">·</span>
                       <span className={`text-xs font-medium ${healthColor}`}>
                         {p.healthStatus === 'healthy'
                           ? 'Healthy'
@@ -634,23 +634,23 @@ export function ProvidersView({
                                 ? 'Unconfigured'
                                 : 'Not Probed'}
                       </span>
-                      <span className="text-xs text-slate-400">·</span>
-                      <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+                      <span className="text-xs text-muted">·</span>
+                      <span className="text-xs font-mono text-foreground ">
                         Circuit {cb?.state || 'CLOSED'}
                       </span>
-                      <span className="text-xs text-slate-400">·</span>
-                      <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      <span className="text-xs text-muted">·</span>
+                      <span className="text-xs font-mono tabular-nums text-foreground ">
                         P{p.priority}
                       </span>
-                      <span className="text-xs text-slate-400">·</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                      <span className="text-xs text-muted">·</span>
+                      <span className="text-xs text-muted ">
                         {!p.requiresApiKey ? 'No key required' : hasKey ? 'Key configured' : 'Missing key'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-400">{p.healthMessage}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                    <p className="text-xs text-foreground ">{p.healthMessage}</p>
+                    <p className="text-[11px] text-muted break-all">
                       {p.baseUrl ? `${p.baseUrl} · ` : ''}
-                      {p.quotaStatus.tier} · Concurrency {p.maxConcurrentRequests} · Cooldown {p.cooldownSeconds}s · Last check {formatRelativeTime(p.lastHealthCheckAt)}
+                      {p.quotaStatus?.tier ?? 'Quota (admin only)'} · Concurrency {p.maxConcurrentRequests ?? '—'} · Cooldown {p.cooldownSeconds ?? '—'}s · Last check {formatRelativeTime(p.lastHealthCheckAt)}
                     </p>
                   </div>
 
@@ -666,7 +666,7 @@ export function ProvidersView({
                           setUpdatingKeyId(updatingKeyId === p.id ? null : p.id);
                           setInlineKeyValue('');
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-line text-foreground rounded-lg hover:bg-surface-subtle transition-colors whitespace-nowrap"
                       >
                         <KeyRound className="h-3 w-3" />
                         {hasKey ? 'Update Key' : 'Add Key'}
@@ -676,7 +676,7 @@ export function ProvidersView({
                       type="button"
                       disabled={discoveringId === p.id}
                       onClick={() => runDiscoverModels(p)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-line text-foreground rounded-lg hover:bg-surface-subtle transition-colors disabled:opacity-50 whitespace-nowrap"
                     >
                       <RefreshCw className={`h-3 w-3 ${discoveringId === p.id ? 'animate-spin' : ''}`} />
                       {discoveringId === p.id ? 'Discovering...' : 'Discover Models'}
@@ -684,7 +684,7 @@ export function ProvidersView({
                     <button
                       type="button"
                       onClick={() => toggleEnabled(p)}
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                      className="px-3 py-1.5 text-xs font-medium border border-line text-foreground rounded-lg hover:bg-surface-subtle transition-colors whitespace-nowrap"
                     >
                       {p.enabled ? 'Disable' : 'Enable'}
                     </button>
@@ -693,7 +693,7 @@ export function ProvidersView({
                       disabled={finishingId === p.id}
                       onClick={() => runFinishConnect(p)}
                       title="Health-check, discover models and register them in one step"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 transition-colors disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-on-primary rounded-lg hover:bg-primary transition-colors disabled:opacity-50 whitespace-nowrap"
                     >
                       <PlugZap className="h-3 w-3" />
                       {finishingId === p.id ? 'Connecting...' : 'Finish connect'}
@@ -702,7 +702,7 @@ export function ProvidersView({
                       type="button"
                       disabled={testingId === p.id}
                       onClick={() => runHealthProbe(p.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-lg hover:bg-slate-800 dark:hover:bg-white transition-colors disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-on-primary rounded-lg hover:bg-secondary transition-colors disabled:opacity-50 whitespace-nowrap"
                     >
                       <Play className="h-3 w-3" />
                       {testingId === p.id ? 'Checking...' : 'Test'}
@@ -711,7 +711,7 @@ export function ProvidersView({
                       <button
                         type="button"
                         onClick={() => handleDelete(p)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                        className="p-1.5 text-muted hover:text-error rounded-lg hover:bg-surface-subtle transition-colors"
                         aria-label={`Delete ${p.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -721,18 +721,18 @@ export function ProvidersView({
                 </div>
 
                 {updatingKeyId === p.id && (
-                  <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-line ">
                     <input
                       type="password"
                       value={inlineKeyValue}
                       onChange={(e) => setInlineKeyValue(e.target.value)}
                       placeholder={`Enter new API key for ${p.name} (encrypted via AES-256-GCM)`}
-                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                      className="flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs font-mono text-foreground "
                     />
                     <button
                       type="button"
                       onClick={() => handleSaveInlineKey(p)}
-                      className="px-3.5 py-1.5 text-xs font-medium text-white bg-teal-600 hover:bg-teal-500 rounded-lg transition-colors whitespace-nowrap"
+                      className="px-3.5 py-1.5 text-xs font-medium text-on-primary bg-primary hover:bg-primary rounded-lg transition-colors whitespace-nowrap"
                     >
                       Save Encrypted Key
                     </button>
@@ -742,7 +742,7 @@ export function ProvidersView({
                         setUpdatingKeyId(null);
                         setInlineKeyValue('');
                       }}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg"
+                      className="px-3 py-1.5 text-xs font-medium text-foreground border border-line rounded-lg"
                     >
                       Cancel
                     </button>
@@ -758,26 +758,26 @@ export function ProvidersView({
       <section className="space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-semibold tracking-tight text-foreground ">
               Universal Provider Catalog ({presets.length})
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-foreground ">
               One-click presets for free-tier cloud APIs, multi-model routers, local engines, paid frontier APIs, and OmniRoute/FreeLLMAPI/LiteLLM proxies.
             </p>
           </div>
           <div className="relative w-full lg:w-72">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search Groq, Cerebras, DeepSeek, Ollama..."
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+              className="w-full rounded-lg border border-line-strong bg-surface pl-9 pr-3 py-2 text-xs text-foreground "
             />
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="flex flex-wrap gap-1.5 border-b border-line pb-3">
           {CATEGORIES.map((cat) => {
             const active = activeCategory === cat;
             const count =
@@ -789,8 +789,8 @@ export function ProvidersView({
                 onClick={() => setActiveCategory(cat)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-slate-900 dark:bg-teal-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-primary text-on-primary'
+                    : 'text-foreground hover:bg-surface-subtle '
                 }`}
               >
                 {cat} <span className="opacity-70 font-mono tabular-nums">{count}</span>
@@ -800,9 +800,9 @@ export function ProvidersView({
         </div>
 
         {presetsLoading ? (
-          <div className="text-xs text-slate-500 dark:text-slate-400 py-8">Loading provider presets...</div>
+          <div className="text-xs text-muted py-8">Loading provider presets...</div>
         ) : filteredPresets.length === 0 ? (
-          <div className="text-xs text-slate-500 dark:text-slate-400 py-8">
+          <div className="text-xs text-muted py-8">
             No providers match your current filter.
           </div>
         ) : (
@@ -810,40 +810,40 @@ export function ProvidersView({
             {filteredPresets.map((preset) => (
               <div
                 key={preset.presetId}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+                className="flex flex-col justify-between rounded-xl border border-line bg-surface p-4 space-y-3"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <h3 className="text-sm font-semibold text-foreground truncate">
                         {preset.name}
                       </h3>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] text-muted ">
                         {preset.category} · {tierLabel(preset.tier)}
                       </p>
                     </div>
                     {preset.alreadyAdded && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success shrink-0">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {preset.configured ? 'Connected' : 'Added'}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  <p className="text-xs text-foreground leading-relaxed">
                     {preset.freeTierSummary}
                   </p>
-                  <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                  <p className="text-[11px] font-mono text-muted truncate">
                     {preset.baseUrl}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-line ">
                   <div className="flex items-center gap-3 text-[11px]">
                     <a
                       href={safeHref(preset.keysUrl)}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline font-medium"
+                      className="inline-flex items-center gap-1 text-brand hover:underline font-medium"
                     >
                       Get Key
                       <ExternalLink className="h-3 w-3" />
@@ -852,7 +852,7 @@ export function ProvidersView({
                       href={safeHref(preset.docsUrl)}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="text-slate-500 dark:text-slate-400 hover:underline"
+                      className="text-muted hover:underline"
                     >
                       Docs
                     </a>
@@ -860,7 +860,7 @@ export function ProvidersView({
                   <button
                     type="button"
                     onClick={() => openConnectModal(preset)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-900 hover:text-white dark:hover:bg-teal-600 dark:hover:border-teal-600 transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-line text-foreground hover:bg-primary hover:text-on-primary transition-colors whitespace-nowrap"
                   >
                     <Plus className="h-3 w-3" />
                     {preset.alreadyAdded ? 'Add Account' : 'Connect'}
