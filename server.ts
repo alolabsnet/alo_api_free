@@ -332,6 +332,9 @@ function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
 }
 
 function sanitizeProviderForPublic(p: ProviderRecord) {
+  // Public catalog shape only. Secret-config status (hasEnvKey /
+  // hasStoredCredential), health messages (which can hint at account/env
+  // state) and quota internals are admin-only — see /admin/providers.
   return {
     id: p.id,
     name: p.name,
@@ -340,14 +343,9 @@ function sanitizeProviderForPublic(p: ProviderRecord) {
     priority: p.priority,
     isLocal: p.isLocal,
     requiresApiKey: p.requiresApiKey,
-    hasEnvKey: p.hasEnvKey,
-    hasStoredCredential: p.hasStoredCredential,
+    accessClass: p.accessClass ?? null,
     healthStatus: p.healthStatus,
-    healthMessage: p.healthMessage,
     lastHealthCheckAt: p.lastHealthCheckAt,
-    quotaStatus: p.quotaStatus,
-    maxConcurrentRequests: p.maxConcurrentRequests,
-    cooldownSeconds: p.cooldownSeconds,
     // Expose baseUrl only in admin endpoint or non-secret host summary
   };
 }
