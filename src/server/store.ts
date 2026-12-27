@@ -13,6 +13,7 @@ import type {
   RequestLogRecord,
   ModelValidationRun,
 } from './types.ts';
+import { seedIntegrations, seedTools } from './platform.ts';
 
 /**
  * Data directory resolution (evaluated per load, not cached at import time,
@@ -451,6 +452,17 @@ function buildSeedState(): GatewayDatabaseState {
       },
     ],
     releaseGates,
+    organizations: [],
+    workspaces: [],
+    projects: [],
+    quotaLedger: [],
+    platformJobs: [],
+    approvals: [],
+    tools: seedTools(),
+    agents: [],
+    integrations: seedIntegrations(),
+    codeWorkspaces: [],
+    agentRuns: [],
     adminAuth: null,
     credentialPool: [],
     rotationEvents: [],
@@ -530,6 +542,17 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   if (!Array.isArray(parsed.validationRuns)) parsed.validationRuns = [];
   if (!Array.isArray(parsed.auditEvents)) parsed.auditEvents = [];
   if (!Array.isArray(parsed.releaseGates)) parsed.releaseGates = [];
+  if (!Array.isArray(parsed.organizations)) parsed.organizations = [];
+  if (!Array.isArray(parsed.workspaces)) parsed.workspaces = [];
+  if (!Array.isArray(parsed.projects)) parsed.projects = [];
+  if (!Array.isArray(parsed.quotaLedger)) parsed.quotaLedger = [];
+  if (!Array.isArray(parsed.platformJobs)) parsed.platformJobs = [];
+  if (!Array.isArray(parsed.approvals)) parsed.approvals = [];
+  if (!Array.isArray(parsed.codeWorkspaces)) parsed.codeWorkspaces = [];
+  if (!Array.isArray(parsed.agentRuns)) parsed.agentRuns = [];
+  if (!Array.isArray(parsed.agents)) parsed.agents = [];
+  if (!Array.isArray(parsed.integrations) || parsed.integrations.length === 0) parsed.integrations = seedIntegrations();
+  if (!Array.isArray(parsed.tools) || parsed.tools.length === 0) parsed.tools = seedTools();
   if (parsed.routingPolicy?.aliasBindings && !Array.isArray(parsed.routingPolicy.aliasBindings['alo-free-coding'])) {
     parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
   }
@@ -663,6 +686,24 @@ export function appendAudit(
 export function appendRequestLog(state: GatewayDatabaseState, log: RequestLogRecord): void {
   state.requestLogs.unshift(log);
   if (state.requestLogs.length > 1000) state.requestLogs.length = 1000;
+  // Append-only quota ledger: every token-bearing inference is recorded as a
+  // signed consumption entry so balances can be audited and adjusted.
+  if (!Array.isArray(state.quotaLedger)) state.quotaLedger = [];
+  const tokens = (log.inputTokens || 0) + (log.outputTokens || 0);
+  if (tokens > 0 && log.keyId) {
+    state.quotaLedger.unshift({
+      id: `ql_${crypto.randomUUID().slice(0, 10)}`,
+      apiKeyId: log.keyId,
+      kind: 'consume',
+      deltaTokens: -tokens,
+      reason: `Inference consumption for ${log.requestedModel || 'unknown model'}`,
+      refType: 'request_log',
+      refId: log.id,
+      actor: 'gateway',
+      createdAt: log.timestamp || new Date().toISOString(),
+    });
+    if (state.quotaLedger.length > 5000) state.quotaLedger.length = 5000;
+  }
 }
 
 export function appendValidationRun(state: GatewayDatabaseState, run: ModelValidationRun): void {

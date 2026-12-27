@@ -491,6 +491,7 @@ export interface ThinkingAnalysisResult {
 
 export type NavSection =
   | 'overview'
+  | 'platform'
   | 'providers'
   | 'auth'
   | 'pool'

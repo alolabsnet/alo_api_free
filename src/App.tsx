@@ -31,6 +31,8 @@ import { ModelsView } from './components/ModelsView';
 import { RoutingView } from './components/RoutingView';
 import { KeysView } from './components/KeysView';
 import { PlaygroundView } from './components/PlaygroundView';
+import { PlatformView } from './components/PlatformView';
+import { Bot } from 'lucide-react';
 import { LogsView } from './components/LogsView';
 import { DocsView } from './components/DocsView';
 import { UserPortalView } from './components/UserPortalView';
@@ -45,6 +47,7 @@ const NAV_ITEMS: { id: NavSection; label: string; group: string; icon: React.Com
   { id: 'routing', label: 'Routing & Decisions', group: 'Control Plane', icon: GitBranch },
   { id: 'keys', label: 'API Keys', group: 'Control Plane', icon: KeyRound },
   { id: 'playground', label: 'Playground & Thinking', group: 'Operations', icon: Terminal },
+  { id: 'platform', label: 'Platform & Agents', group: 'Operations', icon: Bot },
   { id: 'logs', label: 'Logs & Diagnostics', group: 'Operations', icon: FileText },
   { id: 'docs', label: 'Docs & Guides', group: 'Operations', icon: BookOpen },
   { id: 'user', label: 'User Portal', group: 'Views', icon: UserCheck },
@@ -393,6 +396,12 @@ export default function App() {
                     isAdmin={Boolean(adminActor)}
                     onRequireAdmin={() => setAuthModalOpen(true)}
                     onUpdated={() => loadData(true)}
+                  />
+                )}
+                {section === 'platform' && (
+                  <PlatformView
+                    isAdmin={Boolean(adminActor)}
+                    onRequireAdmin={() => setAuthModalOpen(true)}
                   />
                 )}
                 {section === 'playground' && (

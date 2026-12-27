@@ -112,6 +112,8 @@ import type {
 } from './src/server/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
+import { registerPlatformRoutes } from './src/server/platformRoutes.ts';
+import { kickJobProcessing } from './src/server/jobs.ts';
 const app = express();
 {
   // TRUST_PROXY: 'true' | hop count (e.g. '1') | comma-separated proxy CIDRs/IPs.
@@ -3734,6 +3736,12 @@ function apiPrefixNotFound(req: Request, res: Response) {
 // NOTE: Express 4 app.use() with an array of paths does not prefix-match,
 // so /v1 and /admin are mounted separately. SPA deep-links such as
 // /admin/ai/* must still fall through to index.html.
+// Platform foundation routes (organizations, quota ledger, jobs, approvals,
+// tools/agents, integrations, AgentOS runs, Code Agent workspaces).
+registerPlatformRoutes(app, requireAdmin);
+// Drain any jobs queued before a restart.
+kickJobProcessing();
+
 app.use('/v1', apiPrefixNotFound);
 app.use('/admin', (req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith('/ai') || req.path.startsWith('/dashboard')) {

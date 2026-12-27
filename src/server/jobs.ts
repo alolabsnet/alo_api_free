@@ -1,0 +1,144 @@
+/**
+ * Durable platform job queue persisted in gateway state.
+ *
+ * Jobs are processed on enqueue and once at startup (queued jobs survive
+ * restarts because they live in the state file). Processing is sequential
+ * and reentrancy-guarded; handlers are fixed kinds — callers can never
+ * supply arbitrary code. Supported kinds:
+ * - integration-healthcheck { integrationId }
+ * - codeagent-verify        { workspaceId }
+ * - agentos-run             { runId }
+ */
+import crypto from 'node:crypto';
+import type { GatewayDatabaseState, PlatformJob } from './types.ts';
+import { appendAudit, loadState, saveState } from './store.ts';
+import { healthCheckIntegration } from './platform.ts';
+import { verifyWorkspace } from './codeAgent.ts';
+import { executeAgentRun } from './agentOs.ts';
+
+export const JOB_KINDS = ['integration-healthcheck', 'codeagent-verify', 'agentos-run'] as const;
+export type PlatformJobKind = (typeof JOB_KINDS)[number];
+
+const MAX_JOBS_RETAINED = 500;
+const MAX_JOBS_PER_SWEEP = 5;
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function enqueueJob(
+  state: GatewayDatabaseState,
+  kind: PlatformJobKind,
+  payload: Record<string, unknown>,
+  actor: string,
+): PlatformJob {
+  if (!JOB_KINDS.includes(kind)) {
+    throw new Error(`Unknown job kind "${kind}".`);
+  }
+  const job: PlatformJob = {
+    id: `job_${crypto.randomUUID().slice(0, 10)}`,
+    kind,
+    status: 'queued',
+    payload,
+    result: null,
+    error: null,
+    actor,
+    attempts: 0,
+    createdAt: nowIso(),
+    startedAt: null,
+    finishedAt: null,
+  };
+  state.platformJobs.unshift(job);
+  if (state.platformJobs.length > MAX_JOBS_RETAINED) state.platformJobs.length = MAX_JOBS_RETAINED;
+  appendAudit(state, actor, 'platform_job_enqueued', job.id, `${kind} queued`);
+  return job;
+}
+
+async function runJobHandler(state: GatewayDatabaseState, job: PlatformJob): Promise<Record<string, unknown>> {
+  switch (job.kind) {
+    case 'integration-healthcheck': {
+      const integrationId = String(job.payload.integrationId || '');
+      const record = state.integrations.find((i) => i.id === integrationId);
+      if (!record) throw new Error(`Integration ${integrationId} is not registered.`);
+      const probe = await healthCheckIntegration(record);
+      record.lastCheckedAt = probe.checkedAt;
+      record.lastCheckStatus = probe.status;
+      record.updatedAt = nowIso();
+      if (probe.status === 'reachable' && record.verificationStatus === 'inspected') {
+        record.verificationStatus = 'integration_verified';
+        record.notes = `${record.notes} [Live endpoint probe succeeded at ${probe.checkedAt}.]`;
+      }
+      return { integrationId, status: probe.status, detail: probe.detail, httpStatus: probe.httpStatus };
+    }
+    case 'codeagent-verify': {
+      const workspaceId = String(job.payload.workspaceId || '');
+      if (!workspaceId) throw new Error('codeagent-verify requires a workspaceId.');
+      const evidence = await verifyWorkspace(workspaceId);
+      const record = state.codeWorkspaces.find((w) => w.id === workspaceId);
+      if (record) {
+        record.lastVerifyAt = evidence.ranAt;
+        record.lastVerifyPassed = evidence.passed;
+        record.updatedAt = nowIso();
+      }
+      return {
+        workspaceId,
+        passed: evidence.passed,
+        ranAt: evidence.ranAt,
+        exits: evidence.runs.map((r) => ({ command: r.command, exitCode: r.exitCode, timedOut: r.timedOut })),
+      };
+    }
+    case 'agentos-run': {
+      const runId = String(job.payload.runId || '');
+      if (!runId) throw new Error('agentos-run requires a runId.');
+      const run = await executeAgentRun(state, runId);
+      return { runId, runStatus: run.status };
+    }
+    default:
+      throw new Error(`No handler registered for job kind "${job.kind}".`);
+  }
+}
+
+let processing = false;
+
+/**
+ * Process up to MAX_JOBS_PER_SWEEP queued jobs. Safe to call fire-and-forget;
+ * concurrent sweeps are coalesced by the reentrancy guard. Returns the
+ * number of jobs processed in this sweep.
+ */
+export async function processDueJobs(): Promise<number> {
+  if (processing) return 0;
+  processing = true;
+  let processed = 0;
+  try {
+    const state = loadState();
+    const due = state.platformJobs.filter((j) => j.status === 'queued').slice(0, MAX_JOBS_PER_SWEEP);
+    for (const job of due) {
+      job.status = 'running';
+      job.attempts += 1;
+      job.startedAt = nowIso();
+      saveState(state);
+      try {
+        job.result = await runJobHandler(state, job);
+        job.status = 'succeeded';
+        job.error = null;
+      } catch (err) {
+        job.status = 'failed';
+        job.error = err instanceof Error ? err.message.slice(0, 500) : 'Job failed.';
+      }
+      job.finishedAt = nowIso();
+      appendAudit(state, job.actor, `platform_job_${job.status}`, job.id, `${job.kind} ${job.status}`);
+      saveState(state);
+      processed += 1;
+    }
+  } finally {
+    processing = false;
+  }
+  return processed;
+}
+
+/** Fire-and-forget trigger used after enqueuing work from request handlers. */
+export function kickJobProcessing(): void {
+  void processDueJobs().catch((err) => {
+    console.error('[ALO Platform] Background job sweep failed:', err instanceof Error ? err.message : err);
+  });
+}

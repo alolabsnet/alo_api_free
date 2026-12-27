@@ -196,6 +196,16 @@ export function selectRoutingCandidates(
   for (const model of pool) {
     const isDirectExact = !resolvedAlias && (model.id === rawReqModel || model.providerModelId === rawReqModel);
 
+    // Capability-kind guard: non-chat models (tts, stt, image, video, ...)
+    // are never silently selected for chat inference.
+    if (model.kind && model.kind !== 'chat') {
+      rejectedReasons.push({
+        modelId: model.id,
+        reason: `Model kind "${model.kind}" is not eligible for chat routing.`,
+      });
+      continue;
+    }
+
     if (!model.enabled || model.classification === 'disabled') {
       rejectedReasons.push({ modelId: model.id, reason: 'Model is disabled by administrator.' });
       continue;
