@@ -21,6 +21,19 @@ away. Consequences:
 - Restoration owner: the feature owner must re-add the modules (or fix
   `.gitignore`) and re-run build + integration before any staging deploy.
 
+> **Resolved 2026-12-27 (PR #4 follow-up).** The three modules were
+> reconstructed from their consumers' contracts (`PromptTemplate` + the
+> App.tsx merge logic; `UBUNTU_TOOL_BINARIES` keys in `server.ts`;
+> UnifiedGatewayHub fields with `providerSlug` matched to
+> `DEFAULT_PROVIDER_URLS`), and `.gitignore` now ignores only root `/data/`.
+> Restoring them exposed a second latent bug: server-only transports were
+> being bundled into the browser build through guarded dynamic imports in
+> `runTool.ts`/`resilience.ts`. Fixed via an environment-branching
+> transport in `resilience`, Rollup `external` entries in `vite.config.ts`,
+> and a documented architecture-guard allowlist entry. Full pipeline now
+> green: lint 0, build 0, architecture 0, unit 201/201, coverage gate pass,
+> integration 79/79 (first execution of the suite).
+
 ## 2. Verification is unit-level with mocked upstreams
 
 All remediation evidence is local unit tests, real-loopback mock servers and

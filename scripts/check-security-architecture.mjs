@@ -36,7 +36,11 @@ const BROWSER_RELATIVE_FETCH_FILES = new Set([
   "src/core/memory/memoryExtractor.ts",
   "src/core/memory/memoryStore.ts",
   "src/core/swarm/runSwarmTask.ts",
-  "src/core/tools/runTool.ts"
+  "src/core/tools/runTool.ts",
+  // resilience.ts is dual-environment: its server branch dynamic-imports
+  // the pinned outboundFetch; only the `window` (browser) branch uses the
+  // global fetch, and a browser can only ever issue same-origin requests.
+  "src/core/utils/resilience.ts"
 ]);
 
 const PERMISSION_FLAGS_ALLOWED_FILE = "src/core/security/sandboxRunner.ts";

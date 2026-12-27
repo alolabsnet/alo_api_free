@@ -1,4 +1,3 @@
-import { outboundFetch } from "../security/outboundTransport";
 import { systemEvents } from "./systemEvents";
 import { logger } from "./systemLogger";
 
@@ -26,6 +25,26 @@ const cacheStore: Record<string, {
   data: any;
   expiry: number;
 }> = {};
+
+/**
+ * Environment-aware transport for fetchWithRetry. This module is imported
+ * by browser-reachable code (agents/planner/research call it with relative
+ * same-origin URLs like "/api/chat"), so the Node-only pinned transport must
+ * NOT be statically imported here — it would pull Node builtins into the
+ * browser bundle and fail the Vite build. In the browser we use global
+ * fetch (same-origin relative calls, the pre-existing behaviour). On the
+ * server we dynamic-import outboundFetch (@vite-ignore keeps it out of the
+ * browser graph; esbuild still bundles it into dist/server.cjs, and tsx
+ * resolves it in dev/tests).
+ */
+async function transportFetch(url: string, options: RequestInit): Promise<Response> {
+  if (typeof window !== "undefined") {
+    return fetch(url, options);
+  }
+  const { outboundFetch } = await import(/* @vite-ignore */ "../security/outboundTransport");
+  const { body, ...rest } = options;
+  return outboundFetch(url, { ...rest, body: body as any });
+}
 
 export const resilience = {
   /**
@@ -97,8 +116,7 @@ export const resilience = {
       
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          const { body, ...rest } = options;
-          const response = await outboundFetch(url, { ...rest, body: body as any });
+          const response = await transportFetch(url, options);
           
           if (response.ok) return response;
           
