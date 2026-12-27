@@ -1,20 +1,24 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap');
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  
-  --spacing-control-height: 2.5rem;   /* uniform height for buttons/inputs/dropdowns */
-  --spacing-control-height-sm: 2rem;  /* height for small icon buttons */
+
+  --spacing-control-height: 2.5rem;
+  --spacing-control-height-sm: 2rem;
   --spacing-gap-xs: 0.375rem;
   --spacing-gap-sm: 0.5rem;
   --spacing-gap-md: 0.75rem;
   --spacing-gap-lg: 1rem;
   --radius-control: 0px;
   --radius-panel: 0px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes gold-shine {

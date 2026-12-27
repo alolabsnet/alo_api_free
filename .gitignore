@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 tmp/
+data/
 memory.json
 server_audit.log
 .DS_Store

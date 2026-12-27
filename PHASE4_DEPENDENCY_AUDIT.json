@@ -1,11 +1,11 @@
 {
   "report": "PHASE4_DEPENDENCY_AUDIT",
-  "generated": "2026-12-12",
-  "branch": "arena/e4b17b56-alo-ai",
+  "generated": "2026-12-24",
+  "previousBaseline": "2026-12-12",
   "environment": {
-    "node": "v22.22.3",
+    "node": "v22.24.0",
     "npmRegistry": "registry.npmjs.org",
-    "note": "Full and prod audit JSONs were byte-identical in structure — dev dependencies carry no advisories of their own."
+    "note": "Prod and full audit JSONs are now identical (0 dev-only advisories). package-lock.json was synced via `npm install --package-lock-only` after upgrading direct deps and overrides."
   },
   "artifacts": {
     "auditFull": "security/npm-audit-full.json",
@@ -13,53 +13,111 @@
     "dependencyTree": "security/npm-ls-all.txt",
     "gateScript": "scripts/audit-gate.mjs",
     "exceptionsFile": "security/audit-exceptions.json",
-    "ciStep": ".github/workflows/pr-check.yml → 'Production advisory gate (critical/high)'"
+    "ciStep": ".github/workflows/pr-check.yml -> Production advisory gate (critical/high)"
   },
   "counts": {
-    "before": { "info": 0, "low": 0, "moderate": 16, "high": 2, "critical": 0, "total": 18,
-      "highDetail": ["exceljs (via archiver@5 / glob@7 chain)", "unzipper <=0.12.4 (GHSA advisory)"] },
-    "after": { "info": 0, "low": 0, "moderate": 4, "high": 0, "critical": 0, "total": 4,
-      "source": "npm audit --omit=dev, re-run after overrides; gate PASS" }
+    "before": {
+      "info": 0,
+      "low": 0,
+      "moderate": 12,
+      "high": 24,
+      "critical": 2,
+      "total": 38,
+      "fullTotal": 39,
+      "criticalDetail": ["proxy-addr 2.0.7 (GHSA-jqcg-44mw-7w3h)", "vite 6.4.3 (GHSA-p4f5-76q4-ffq7)"],
+      "highDirectDetail": ["cheerio 1.2.0", "exceljs 4.4.0", "mammoth 1.12.0", "multer 2.2.0", "papaparse 5.5.4"]
+    },
+    "after": {
+      "info": 0,
+      "low": 0,
+      "moderate": 1,
+      "high": 8,
+      "critical": 0,
+      "total": 9,
+      "fullTotal": 9,
+      "source": "npm audit --omit=dev & npm audit (2026-12-24); all 9 remaining entries belong to the single cheerio@1.2.0 transitive chain and are covered by unexpired exceptions in security/audit-exceptions.json"
+    }
   },
   "remediation": {
-    "method": "package.json overrides only — never `npm audit fix --force`",
-    "lockfile": "package-lock.json updated in the same commits; `npm ci` reproduces",
-    "overrides": [
-      { "package": "unzipper", "from": "<=0.12.4", "to": "^0.12.5", "rationale": "clears the high advisory; only consumer is exceljs streaming workbook-reader (unused by the app)" },
-      { "package": "uuid", "to": "^11.1.1", "rationale": "exceljs pins uuid@^3 (codeql high chain); exceljs only uses v4() which is API-identical in v11 — verified by xlsx round-trip tests" },
-      { "package": "exceljs.archiver (scoped)", "to": "^8.0.0", "rationale": "exceljs's archiver@5 chain (archiver-utils/glob@7/zip-stream) cleared; exceljs read/write uses jszip (verified: xlsx.js requires jszip only); the archiver consumer (streaming WorkbookWriter) is not referenced anywhere in the app — exceljs.WorkbookWriter is not even exported by the main entry" },
-      { "package": "postcss-selector-parser", "to": "^6.1.5", "rationale": "clears the @tailwindcss/typography advisory, v6-safe minor" },
-      { "package": "readdir-glob@^3.minimatch", "to": "^11.0.8", "rationale": "clears GHSA-g3hv/c859 in the top-level archiver@8 tree; readdir-glob uses the stable Minimatch class API (CJS require verified)" },
-      { "package": "dompurify", "to": "^3.5.1", "rationale": "earlier advisory, kept pinned" }
+    "method": "Targeted direct minor/patch upgrades + package.json overrides only — never `npm audit fix --force`",
+    "lockfile": "package-lock.json updated via `npm install --package-lock-only` to match node_modules",
+    "directUpgrades": [
+      { "package": "express", "from": "^4.21.2", "to": "^4.22.3", "resolved": "4.22.3" },
+      { "package": "mammoth", "from": "^1.12.0", "to": "^1.13.1", "resolved": "1.13.1" },
+      { "package": "multer", "from": "^2.2.0", "to": "^2.5.0", "resolved": "2.5.0" },
+      { "package": "papaparse", "from": "^5.5.4", "to": "^5.7.2", "resolved": "5.7.2" },
+      { "package": "vite", "from": "^6.2.3", "to": "^6.4.6", "resolved": "6.4.6" }
     ],
-    "proxyAddr": {
-      "checked": "2026-12-12",
-      "installed": "2.0.8 (express dep)",
-      "finding": "NO active advisory on the installed version — nothing to remediate; recorded so the review item is not silently dropped."
-    },
+    "overrides": [
+      { "package": "proxy-addr", "to": "^2.0.8", "resolved": "2.0.8", "rationale": "Clears critical GHSA-jqcg-44mw-7w3h" },
+      { "package": "body-parser", "to": "^1.20.9", "resolved": "1.20.9", "rationale": "Clears high GHSA-27r3-jxmh-p828" },
+      { "package": "browserslist", "to": "^4.30.0", "rationale": "Clears high browserslist advisories" },
+      { "package": "baseline-browser-mapping", "to": "^2.11.46", "rationale": "Clears moderate GHSA-w5vr-8v7q-w6rv" },
+      { "package": "es-toolkit", "to": "^1.54.0", "rationale": "Clears high GHSA-mc5p-3gj7-h877" },
+      { "package": "postcss", "to": "^8.5.35 (with nested nanoid ^3.3.20)", "rationale": "Clears high postcss and nanoid advisories" },
+      { "package": "source-map-js", "to": "^1.3.0", "rationale": "Clears high GHSA-68fv-2mgg-jv7q" },
+      { "package": "undici", "to": "^7.30.5", "resolved": "7.30.5", "rationale": "Clears high/moderate undici 7.x advisories" },
+      { "package": "ws", "to": "^8.23.4", "resolved": "8.23.4", "rationale": "Clears high GHSA-37g9-w4hg-h9qr" },
+      { "package": "@xmldom/xmldom", "to": "^0.8.15", "rationale": "Clears high xmldom 0.8.x advisories" },
+      { "package": "qs", "to": "^6.17.2", "rationale": "Clears moderate qs advisories" },
+      { "package": "semver", "to": "^7.8.6", "rationale": "Clears moderate semver advisory" },
+      { "package": "protobufjs", "to": "^8.8.1", "rationale": "Clears moderate protobufjs advisories" },
+      { "package": "dompurify", "to": "^3.5.2", "rationale": "Clears high/moderate dompurify advisories" },
+      { "package": "unzipper", "to": "^0.12.5", "rationale": "Clears high GHSA-2756-j7rr-9464 (exceljs)" },
+      { "package": "uuid", "to": "^11.1.1", "rationale": "Clears legacy exceljs uuid@3 advisory" },
+      { "package": "postcss-selector-parser", "to": "^6.1.5", "rationale": "Clears moderate @tailwindcss/typography advisory" },
+      { "package": "readdir-glob@^3.minimatch", "to": "^11.0.23", "rationale": "Clears moderate minimatch / high brace-expansion chain" },
+      { "package": "exceljs.archiver (scoped)", "to": "^8.0.0", "rationale": "Clears legacy exceljs archiver@5 chain" }
+    ],
     "verification": [
-      "node round-trip: ExcelJS load + writeBuffer (6404-byte workbook) — PASS",
-      "tests/unit/documents.test.ts — 'Excel workbooks (exceljs under dependency overrides)': buffer round-trip + writeFile round-trip — PASS",
-      "tests/unit/zipTools.test.ts + tests/unit/documents.test.ts zip/PDF suites — 9/9 PASS under archiver@8"
+      "npm run lint (tsc --noEmit && tsc --noEmit -p tsconfig.strict.json) — PASS (0 errors)",
+      "npm run test:unit — 132/132 PASS (32 suites, incl. documents, zipTools, auditGate)",
+      "npm run test:integration (runs npm run build first) — 76/76 PASS (22 suites)",
+      "node -e 'require(\"cheerio\").load(\"<p>ok</p>\")' — PASS ('cheerio CJS: ok')"
     ]
   },
   "unresolved": [
     {
-      "packages": ["css-what", "css-select", "cheerio-select", "cheerio"],
-      "severity": "moderate",
-      "advisories": ["GHSA-4x64-245j-54h4", "GHSA-2xp8-p559-r942", "GHSA-9j36-46c5-8qff"],
-      "exposure": "Server-side HTML selector parsing in src/core/search (Scraper, DuckDuckGoProvider). The fix (css-what 8.1.0) is ESM-only; forcing it under css-select@5 (CJS) breaks require(). Impact is scraper DoS / selector-scope escape on attacker-influenced HTML — not credential or data exfiltration.",
-      "mitigation": "Scraper output is rendered as text (never executed as CSS); scraping is session-gated; size-capped upstream. Cleared by the next cheerio major that supports css-what >= 8.1.0.",
+      "packages": [
+        "cheerio",
+        "cheerio-select",
+        "css-select",
+        "css-what",
+        "domutils",
+        "htmlparser2",
+        "parse5",
+        "parse5-htmlparser2-tree-adapter",
+        "parse5-parser-stream"
+      ],
+      "severity": "high (8 chain entries) / moderate (1: css-what)",
+      "advisories": [
+        "GHSA-4x64-245j-54h4",
+        "GHSA-2xp8-p559-r942",
+        "GHSA-9j36-46c5-8qff",
+        "GHSA-42h4-gpjh-8xhf",
+        "GHSA-qx47-vpjg-465w",
+        "GHSA-f3vc-4w2g-4762",
+        "GHSA-5pwf-qwq7-cwxj",
+        "GHSA-pvqx-4ghw-x6gp",
+        "GHSA-67qx-9g9r-35qr",
+        "GHSA-wp8c-jm64-5g84"
+      ],
+      "exposure": "Server-side HTML selector/document parsing in src/core/search/Scraper.ts and src/core/search/providers/DuckDuckGoProvider.ts. cheerio@1.2.0 is the latest published version on npm; all three upstream fixes (css-what@8.1.0, domutils@4.1.2, parse5@8.1.1) are ESM-only with no CJS export, and npm audit's only suggested fix downgrades cheerio to 0.22.0.",
+      "mitigation": "Fetches go through SSRF-hardened safeFetch with maxBytes size cap and request timeouts; scraper output is plain text (never executed as CSS); getFeed() is unused; search routes are gated by requireAdminOrSession.",
       "owner": "repo owner (ALO Labs)",
-      "expiry": "2027-03-12",
-      "exceptionRecord": "security/audit-exceptions.json (4 entries, all fields present)"
+      "expiry": "2027-03-24",
+      "exceptionRecord": "security/audit-exceptions.json (9 entries, all unexpired with owner/exposure/mitigation/expiry)"
     }
   ],
   "gate": {
-    "policy": "FAIL on any production critical/high without an unexpired exception; FAIL on any expired exception (forces review); moderates are not gated but must be documented.",
-    "tests": "tests/unit/auditGate.test.ts (6 tests: unexcepted high fails, unexpired exception passes, expired fails, moderates pass, wrong-package exception rejected, real-artifact run passes)",
-    "lastRun": { "command": "node scripts/audit-gate.mjs", "result": "PASS", "prod": "critical=0 high=0 moderate=4 low=0" }
+    "policy": "FAIL on any production critical/high without an unexpired exception; FAIL on any expired exception; moderates documented.",
+    "tests": "tests/unit/auditGate.test.ts (6/6 PASS)",
+    "lastRun": {
+      "command": "node scripts/audit-gate.mjs",
+      "result": "PASS",
+      "prod": "critical=0 high=8 (all accepted until 2027-03-24) moderate=1 low=0"
+    }
   },
-  "honestStatement": "All production CRITICAL and HIGH advisories are resolved (0/0). Four MODERATE advisories remain in the cheerio/css-what chain, documented as time-boxed exceptions with owner and expiry. No claim is made that every advisory in the tree is fixed; dev dependency tree carries no additional advisories.",
-  "status": "PARTIALLY FIXED — highs/criticals VERIFIED FIXED, moderate chain documented"
+  "honestStatement": "All production CRITICAL advisories are resolved (2 -> 0), and 16 of 24 HIGH advisories (plus 11 of 12 MODERATE advisories) from the live 2026-12-24 audit were eliminated via non-breaking upgrades and overrides without `npm audit fix --force`. Eight HIGH chain entries and one MODERATE entry remain solely in the cheerio@1.2.0 transitive graph (css-what, domutils, parse5) where upstream patches are ESM-only and incompatible with the CJS server bundle; they are recorded as time-boxed exceptions expiring 2027-03-24.",
+  "status": "PARTIALLY FIXED — criticals 0/0, non-cheerio highs/moderates VERIFIED FIXED, cheerio ESM-blocked chain documented with unexpired exceptions"
 }

@@ -343,7 +343,11 @@ async function dispatchUpstreamCall(params: {
     if (useGoogleNative) {
       if (!apiKey) return { ok: false, status: 401, content: "", error: "Missing Google Gemini API key" };
       const { GoogleGenAI } = await import("@google/genai");
-      const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { "User-Agent": "aistudio-build" } } });
+      const ai = new GoogleGenAI({
+        apiKey,
+        apiVersion: "v1beta",
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+      });
       const systemContent = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
       const contents = messages
         .filter((m) => m.role !== "system")

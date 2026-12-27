@@ -48,8 +48,9 @@ else
 fi
 
 cd "$APP_DIR"
-mkdir -p tmp logs
+mkdir -p tmp logs data/gateway/backups
 chmod 700 tmp
+chmod -R 700 data
 
 if [ ! -f .env ]; then
   cp .env.example .env

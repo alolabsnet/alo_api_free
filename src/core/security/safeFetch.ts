@@ -21,6 +21,7 @@
  */
 import http from "http";
 import https from "https";
+import net from "net";
 import { Readable } from "stream";
 import { checkUpstreamUrlSyntax, resolveAndValidateHost } from "./ssrf";
 
@@ -114,6 +115,29 @@ async function requestOnce(
 
   const isHttps = target.protocol === "https:";
   const lib = isHttps ? https : http;
+  const pinnedIp = pinned[0].replace(/^\[|\]$/g, "");
+  const cleanHost = target.hostname.replace(/^\[|\]$/g, "");
+  const hasHostHeader = Object.keys(opts.headers).some((k) => k.toLowerCase() === "host");
+  const requestHeaders: Record<string, string> = hasHostHeader
+    ? opts.headers
+    : { ...opts.headers, host: target.host };
+  const port = target.port ? Number(target.port) : isHttps ? 443 : 80;
+  const reqPath = `${target.pathname || "/"}${target.search}`;
+
+  const reqOptions: https.RequestOptions = {
+    protocol: target.protocol,
+    hostname: pinnedIp,
+    port,
+    path: reqPath,
+    method: opts.method,
+    headers: requestHeaders,
+    agent: false,
+    lookup: lookup as any,
+    signal: opts.signal
+  };
+  if (isHttps && net.isIP(cleanHost) === 0) {
+    reqOptions.servername = cleanHost;
+  }
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -123,37 +147,28 @@ async function requestOnce(
       fn();
     };
 
-    const req = lib.request(
-      target,
-      {
-        method: opts.method,
-        headers: opts.headers,
-        lookup: lookup as any,
-        signal: opts.signal
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        res.on("data", (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > opts.maxBytes) {
-            req.destroy(new Error("Refused url: response exceeds size limit"));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        res.on("end", () => {
-          const status = res.statusCode || 0;
-          const headers: Record<string, string> = {};
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (typeof v === "string") headers[k] = v;
-            else if (Array.isArray(v)) headers[k] = v.join(", ");
-          }
-          done(() => resolve({ status, headers, body: Buffer.concat(chunks) }));
-        });
-        res.on("error", (err) => done(() => reject(err)));
-      }
-    );
+    const req = lib.request(reqOptions, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > opts.maxBytes) {
+          req.destroy(new Error("Refused url: response exceeds size limit"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        const status = res.statusCode || 0;
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (typeof v === "string") headers[k] = v;
+          else if (Array.isArray(v)) headers[k] = v.join(", ");
+        }
+        done(() => resolve({ status, headers, body: Buffer.concat(chunks) }));
+      });
+      res.on("error", (err) => done(() => reject(err)));
+    });
 
     req.on("error", (err: any) => {
       if (err?.name === "TimeoutError" || err?.code === "ERR_CANCELED" || err?.code === "ETIMEDOUT") {

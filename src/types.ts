@@ -688,6 +688,28 @@ export interface AdminAuditLogEntry {
   targetId: string;
   summary: string;
   status: "ok" | "error";
+  prevHash?: string;
+  entryHash?: string;
+}
+
+export interface GatewayBackupInfo {
+  filename: string;
+  createdAt: string;
+  sizeBytes: number;
+  accountsCount: number;
+  keysCount: number;
+}
+
+export interface GatewaySecurityStatus {
+  dataDir: string;
+  storePath: string;
+  storageDurable: boolean;
+  masterKeySource: "env" | "file";
+  masterKeyFingerprint: string;
+  adminTokenEnabled: boolean;
+  auditChainValid: boolean;
+  auditTotalEntries: number;
+  backups: GatewayBackupInfo[];
 }
 
 export interface ProxyPoolNode {
@@ -726,6 +748,7 @@ export interface GatewayStateSnapshot {
   auditLogs: AdminAuditLogEntry[];
   videoJobs: VideoJobRecord[];
   summary: QuotaSummary;
+  securityStatus?: GatewaySecurityStatus;
   serviceKinds: Array<{
     kind: ServiceKind;
     endpoint: string;
@@ -733,6 +756,7 @@ export interface GatewayStateSnapshot {
     status: "online" | "translator";
   }>;
 }
+
 
 
 

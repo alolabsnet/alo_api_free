@@ -38,6 +38,15 @@ export interface AloChatRequest {
   temperature?: number;
   max_tokens?: number;
   compression?: "off" | "rtk" | "caveman_lite" | "caveman_full" | "stacked";
+  idempotencyKey?: string;
+  allowPaidFallback?: boolean;
+}
+
+export interface AloStreamChunk {
+  type: "delta" | "reasoning" | "done";
+  text?: string;
+  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  meta?: Record<string, any>;
 }
 
 export class AloClientError extends Error {
@@ -103,17 +112,92 @@ export class AloClient {
     );
   }
 
+  async getCapabilities() {
+    return this.requestJson<{ success: boolean; capabilities: Array<Record<string, any>> }>(
+      "/capabilities",
+      { method: "GET" }
+    );
+  }
+
+  async getOpenApiSpec() {
+    const res = await fetch(`${this.baseUrl}/openapi.json`, { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!res.ok) throw new AloClientError(`Failed to fetch OpenAPI spec (${res.status})`, res.status);
+    return res.json();
+  }
+
   async chat(req: AloChatRequest) {
+    const headers: Record<string, string> = {};
+    if (req.idempotencyKey) headers["Idempotency-Key"] = req.idempotencyKey;
     return this.requestJson("/chat/completions", {
       method: "POST",
+      headers,
       body: JSON.stringify({
         model: req.model || this.defaultModel,
         messages: req.messages,
         temperature: req.temperature,
         max_tokens: req.max_tokens,
-        compression: req.compression
+        compression: req.compression,
+        allow_paid_fallback: req.allowPaidFallback
       })
     });
+  }
+
+  async *chatStream(req: AloChatRequest): AsyncGenerator<AloStreamChunk> {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+        ...(req.idempotencyKey ? { "Idempotency-Key": req.idempotencyKey } : {})
+      },
+      body: JSON.stringify({
+        model: req.model || this.defaultModel,
+        messages: req.messages,
+        temperature: req.temperature,
+        max_tokens: req.max_tokens,
+        compression: req.compression,
+        allow_paid_fallback: req.allowPaidFallback,
+        stream: true
+      }),
+      signal: AbortSignal.timeout(this.timeoutMs)
+    });
+
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => "");
+      throw new AloClientError(`Stream request failed (${res.status}): ${errText}`, res.status);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload);
+          if (parsed?.error) {
+            throw new AloClientError(parsed.error.message || "Stream error", 502, parsed);
+          }
+          const delta = parsed?.choices?.[0]?.delta;
+          if (delta?.content) yield { type: "delta", text: delta.content };
+          if (delta?.reasoning_content) yield { type: "reasoning", text: delta.reasoning_content };
+          if (parsed?.choices?.[0]?.finish_reason === "stop") {
+            yield { type: "done", usage: parsed.usage, meta: parsed.alo_gateway };
+          }
+        } catch (err) {
+          if (err instanceof AloClientError) throw err;
+        }
+      }
+    }
   }
 
   async embeddings(input: string | string[], model = "text-embedding-3-small") {

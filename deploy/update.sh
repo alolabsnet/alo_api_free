@@ -6,8 +6,9 @@ cd "$APP_DIR"
 
 echo "==> [ALO Auto-Deploy] Deploying in $APP_DIR at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-mkdir -p tmp logs
+mkdir -p tmp logs data/gateway/backups
 chmod 700 tmp
+chmod -R 700 data
 
 if [ ! -f .env ]; then
   echo "WARNING: .env missing in $APP_DIR; creating from .env.example with fresh ALO_GATEWAY_SECRET"
@@ -48,5 +49,5 @@ if [ "$HEALTHY" -ne 1 ]; then
   exit 1
 fi
 
-curl -sf http://127.0.0.1:3000/api/gateway/state >/dev/null
+curl -sf http://127.0.0.1:3000/api/health >/dev/null
 echo "==> [ALO Auto-Deploy] Live and healthy on port 3000!"
