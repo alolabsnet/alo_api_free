@@ -800,6 +800,27 @@ export function createAloApiKey(input: {
   });
 }
 
+/**
+ * Synchronous persist for read-side daily rollovers. verify/candidate
+ * selection are synchronous APIs, so their load -> roll -> persist sequence
+ * runs with no awaits in between: no other in-process code can interleave,
+ * and saveGatewayStore either writes atomically (tmp+rename, 0600) or, when
+ * an async mutation transaction is active, marks that transaction dirty so
+ * its single commit includes the roll. Failures are logged (never swallowed)
+ * and reported to the caller via the boolean.
+ */
+function persistGatewayStoreSync(store: GatewayStoreFile, context: string): boolean {
+  try {
+    saveGatewayStore(store);
+    return true;
+  } catch (err: any) {
+    console.error(
+      `[gatewayStore] failed to persist ${context}: ${redactSecretsInText(String(err?.message || err)).slice(0, 200)}`
+    );
+    return false;
+  }
+}
+
 export function verifyAloApiKey(
   rawKey?: string,
   requiredScope?: AloKeyScope,
@@ -815,18 +836,6 @@ export function verifyAloApiKey(
   const hashed = hashAloKey(rawKey);
   const store = loadGatewayStore();
   const found = store.keys.find((k) => k.keyHash === hashed);
-  if (found) {
-    // Roll the UTC daily window on read and persist it when a roll happened, so
-    // an idle process does not serve yesterday's exhausted counter at midnight.
-    const before = found.usageDayKey;
-    rollDailyUsageWindow(found);
-    if (before && found.usageDayKey !== before) {
-      mutateGatewayStore((s2) => {
-        const target = s2.keys.find((k) => k.id === found.id);
-        if (target) rollDailyUsageWindow(target);
-      }).catch(() => undefined);
-    }
-  }
   if (!found) {
     return { valid: false, statusCode: 401, error: "Invalid ALO API Key." };
   }
@@ -840,7 +849,23 @@ export function verifyAloApiKey(
   if (!found.isActive) {
     return { valid: false, statusCode: 403, error: `ALO API Key "${found.name}" is disabled.` };
   }
+  // Transactional daily rollover: roll and persist are one synchronous unit
+  // (no fire-and-forget mutation, no swallowed errors). If the roll cannot
+  // be persisted we fail closed with 503 rather than serving a quota
+  // decision from state that was never durably recorded. Only the daily
+  // window rolls — lifetime/monthly counters (requestsCount, spentUsd) are
+  // untouched.
+  const beforeDayKey = found.usageDayKey;
   rollDailyUsageWindow(found);
+  if (beforeDayKey && found.usageDayKey !== beforeDayKey) {
+    if (!persistGatewayStoreSync(store, `daily rollover for key ${found.id}`)) {
+      return {
+        valid: false,
+        statusCode: 503,
+        error: "Gateway key store is temporarily unavailable; daily quota state could not be persisted."
+      };
+    }
+  }
   if (found.usedTokensToday >= found.dailyTokenQuota) {
     return { valid: false, statusCode: 429, error: `Daily token quota reached for ALO key "${found.name}".` };
   }
@@ -1138,6 +1163,19 @@ export function getCandidateAccountsForProvider(
   const now = Date.now();
   const normalizedProvider = provider.toLowerCase();
 
+  // Roll the UTC daily window before eligibility so an account exhausted
+  // yesterday is usable again today (previously only key verification
+  // rolled, never account selection). Persisted synchronously when a roll
+  // happened; a failed persist is logged and selection proceeds on the
+  // rolled in-memory counters for this request.
+  {
+    const beforeDays = new Map(store.accounts.map((a) => [a.id, a.usageDayKey]));
+    for (const acct of store.accounts) rollDailyUsageWindow(acct);
+    if (store.accounts.some((a) => beforeDays.get(a.id) && a.usageDayKey !== beforeDays.get(a.id))) {
+      persistGatewayStoreSync(store, `daily rollover for provider accounts (${normalizedProvider})`);
+    }
+  }
+
   // Check if provider is disabled in the Central Provider Registry
   const spec = findProviderSpec(normalizedProvider);
   if (spec && !spec.isEnabled) {
@@ -1269,6 +1307,7 @@ export async function recordAccountOutcome(params: {
     if (idx < 0) return;
 
     const acct = store.accounts[idx];
+    rollDailyUsageWindow(acct);
     acct.requestsToday += 1;
     acct.lastUsedAt = new Date().toISOString();
 
@@ -1317,6 +1356,7 @@ export async function recordQuotaLedgerEntry(entry: QuotaLedgerEntry): Promise<v
 
     const keyIdx = store.keys.findIndex((k) => k.id === entry.aloKeyId);
     if (keyIdx >= 0) {
+      rollDailyUsageWindow(store.keys[keyIdx]);
       store.keys[keyIdx].requestsCount += 1;
       store.keys[keyIdx].usedTokensToday += (entry.inputTokens || 0) + (entry.outputTokens || 0);
       store.keys[keyIdx].spentUsd = Number(

@@ -275,8 +275,10 @@ Is it valid and high quality? Output JSON: { "isValid": boolean, "feedback": "de
   try {
     const cp = await import('child_process');
     const util = await import('util');
-    const exec = util.promisify(cp.exec);
-    await exec('npm run lint --if-present', { timeout: 15000 });
+    const execFile = util.promisify(cp.execFile);
+    // argv-array form, never a shell string: the swarm validator runs the
+    // repo's own lint script as fixed infrastructure, not arbitrary input.
+    await execFile('npm', ['run', 'lint', '--if-present'], { timeout: 15000 });
     validationResult.issues.push("Linter passed or no linter configured.");
   } catch(e: any) {
     validationResult.valid = false;

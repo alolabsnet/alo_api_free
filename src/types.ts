@@ -684,7 +684,7 @@ export interface AdminAuditLogEntry {
   timestamp: string;
   action: string;
   actor: string;
-  targetType: "provider" | "account" | "key" | "route" | "security" | "gateway";
+  targetType: "provider" | "account" | "key" | "route" | "security" | "gateway" | "sandbox";
   targetId: string;
   summary: string;
   status: "ok" | "error";
@@ -722,6 +722,8 @@ export interface ProxyPoolNode {
   healthy: boolean;
   lastCheckedAt?: string;
   isActive: boolean;
+  /** Explicit operator opt-in allowing this proxy node to live on private/loopback space. Persisted so health probes apply the same policy as registration. */
+  allowPrivate?: boolean;
 }
 
 export interface TunnelBridgeConfig {

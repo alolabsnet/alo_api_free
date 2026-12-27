@@ -5,6 +5,7 @@ import { ExaProvider } from "../search/providers/ExaProvider";
 import { GoogleProvider } from "../search/providers/GoogleProvider";
 import { SerpAPIProvider } from "../search/providers/SerpAPIProvider";
 import { DuckDuckGoProvider } from "../search/providers/DuckDuckGoProvider";
+import { outboundFetch } from "../security/outboundTransport";
 
 export type Tool = {
   id: string;
@@ -150,7 +151,7 @@ export async function getToolRegistry(): Promise<Record<string, Tool>> {
           
           console.log(`[ai_think_tool] Calling... (Model: ${model}, Endpoint: ${apiUrl})`);
           
-          const response = await fetch(apiUrl, {
+          const response = await outboundFetch(apiUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -217,57 +218,12 @@ export async function getToolRegistry(): Promise<Record<string, Tool>> {
 
     code_execution_tool: {
       id: "code_execution_tool",
-      description: "Executes JavaScript/TypeScript code directly in a sandboxed developer runner.",
+      description: "Executes JavaScript in the same hardened sandbox as /api/code/sandbox (node --permission, per-run temp dir, scrubbed env, no shell).",
       run: async (input: { code: string; language: string }) => {
-        const { exec } = await import('child_process');
-        const fs = await import('fs');
-        const path = await import('path');
-        
-        const code = input.code || "";
-        const forbiddenPatterns = [
-          /child_process/i,
-          /exec/i,
-          /spawn/i,
-          /fs\.unlink/i,
-          /rm /i,
-          /unlinkSync/i,
-          /rmdir/i,
-          /process\.exit/i,
-          /process\.kill/i
-        ];
-        if (forbiddenPatterns.some(pat => pat.test(code))) {
-          return { output: "", errors: "Security Block: Disallowed module or function detected in code." };
-        }
-
-        const ext = input.language === 'typescript' ? 'ts' : 'cjs';
-        const file = path.join(process.cwd(), `tmp_${Date.now()}.${ext}`);
-        
-        // Inject runtime sandboxing wrapper to block malicious imports and process operations
-        const secureCode = `
-const Module = require('module');
-const originalLoad = Module._load;
-Module._load = function(request, parent, isMain) {
-  const reqLower = (request || "").toLowerCase();
-  if (reqLower.includes('child_process') || reqLower.includes('cluster') || reqLower.includes('process')) {
-    throw new Error('Security Block: child_process or cluster cannot be loaded in sandbox.');
-  }
-  return originalLoad.apply(this, arguments);
-};
-process.kill = () => { throw new Error('process.kill is blocked'); };
-process.exit = () => { throw new Error('process.exit is blocked'); };
-
-// User Code Starts Here
-${code}
-`;
-        fs.writeFileSync(file, secureCode);
-        
-        return new Promise((resolve) => {
-          const cmd = ext === 'ts' ? `npx tsx ${file}` : `node ${file}`;
-          exec(cmd, { timeout: 10000 }, (err: any, stdout: string, stderr: string) => {
-            try { fs.unlinkSync(file); } catch(e) {}
-            resolve({ output: stdout, errors: stderr });
-          });
-        });
+        const { runSandboxedCode } = await import("../security/sandboxRunner.js");
+        const result = await runSandboxedCode({ code: input.code || "", language: input.language });
+        if (result.denied) return { output: "", errors: result.errors };
+        return { output: result.logs, errors: result.success ? "" : result.errors };
       }
     }
   };

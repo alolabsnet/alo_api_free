@@ -16,6 +16,8 @@ import {
 } from "./compressor";
 import { findProviderSpec } from "./providerRegistry";
 import { checkUpstreamUrl, checkUpstreamUrlSyntax } from "../security/ssrf";
+import { outboundFetch } from "../security/outboundTransport";
+import { providerAllowsPrivate, OUTBOUND_LIMITS } from "../security/securityPolicy";
 export { checkUpstreamUrlSyntax, checkUpstreamUrl };
 import {
   appendAuditLog,
@@ -105,14 +107,40 @@ const DEFAULT_PROVIDER_URLS: Record<string, string> = {
  * Synchronous lexical SSRF gate (no DNS). Kept for call sites that cannot await;
  * every fetch path additionally runs the async DNS-aware check.
  */
-export function isSafeUpstreamUrl(rawUrl: string, allowPrivate = true): boolean {
+export function isSafeUpstreamUrl(rawUrl: string, allowPrivate = false): boolean {
   return checkUpstreamUrlSyntax(rawUrl, { allowPrivate, allowHttp: true }).ok;
 }
 
 /** Resolves the provider's host and rejects non-public targets. */
-export async function assertSafeUpstream(rawUrl: string, allowPrivate = true): Promise<string | null> {
+export async function assertSafeUpstream(rawUrl: string, allowPrivate = false): Promise<string | null> {
   const result = await checkUpstreamUrl(rawUrl, { allowPrivate, allowHttp: true });
   return result.ok ? null : result.reason || "Unsafe upstream URL";
+}
+
+/**
+ * True when a provider's built-in default endpoint itself lives in private
+ * space (local sidecars such as 9Router/Ollama). Metadata-class defaults
+ * never count — classifyAddress keeps those always-blocked.
+ */
+function builtinDefaultIsPrivate(provider: string): boolean {
+  const spec = findProviderSpec(provider);
+  const def = spec?.defaultBaseUrl || DEFAULT_PROVIDER_URLS[provider];
+  if (!def) return false;
+  if (checkUpstreamUrlSyntax(def, { allowPrivate: false, allowHttp: true }).ok) return false;
+  return checkUpstreamUrlSyntax(def, { allowPrivate: true, allowHttp: true }).ok;
+}
+
+/**
+ * The one allowPrivate decision for gateway dispatch: explicit local-AI
+ * providers, built-in local sidecars (default endpoint only), or a private
+ * built-in default with no explicit baseUrl override. Everything else is
+ * public-only. See securityPolicy.ts.
+ */
+export function gatewayOutboundAllowPrivate(provider: string, baseUrl?: string): boolean {
+  return providerAllowsPrivate(provider, {
+    explicitBaseUrl: baseUrl,
+    builtinDefaultIsPrivate: baseUrl?.trim() ? false : builtinDefaultIsPrivate(provider)
+  });
 }
 
 export function resolveChatEndpoint(provider: string, baseUrl?: string): string {
@@ -186,9 +214,15 @@ export async function discoverProviderModels(
   } else if (apiKey) {
     headers["Authorization"] = `Bearer ${apiKey}`;
   }
-  if (!isSafeUpstreamUrl(modelsUrl)) return [];
+  const allowPrivate = gatewayOutboundAllowPrivate(provider, baseUrl);
+  if (!isSafeUpstreamUrl(modelsUrl, allowPrivate)) return [];
   try {
-    const res = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(12000) });
+    const res = await outboundFetch(modelsUrl, {
+      headers,
+      allowPrivate,
+      allowHttp: true,
+      timeoutMs: OUTBOUND_LIMITS.probeTimeoutMs
+    });
     if (!res.ok) return [];
     const parsed: any = await res.json();
     const list = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed?.models) ? parsed.models : Array.isArray(parsed) ? parsed : [];
@@ -390,8 +424,9 @@ async function dispatchUpstreamCall(params: {
     if (provider === "anthropic" || spec?.adapterType === "anthropic_messages") {
       if (!apiKey && !baseUrl) return { ok: false, status: 401, content: "", error: "Missing Anthropic API key" };
       const url = resolveChatEndpoint(provider, baseUrl);
-      if (!isSafeUpstreamUrl(url)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
-      const unsafeAnthropic = await assertSafeUpstream(url);
+      const allowPrivate = gatewayOutboundAllowPrivate(provider, baseUrl);
+      if (!isSafeUpstreamUrl(url, allowPrivate)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
+      const unsafeAnthropic = await assertSafeUpstream(url, allowPrivate);
       if (unsafeAnthropic) return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeAnthropic}` };
 
       const systemText = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
@@ -405,7 +440,7 @@ async function dispatchUpstreamCall(params: {
       };
       if (apiKey) headers["x-api-key"] = apiKey;
 
-      const r = await fetch(url, {
+      const r = await outboundFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -415,7 +450,10 @@ async function dispatchUpstreamCall(params: {
           max_tokens: maxTokens,
           temperature
         }),
-        signal: AbortSignal.timeout(timeoutMs)
+        allowPrivate,
+        allowHttp: true,
+        timeoutMs,
+        maxBytes: OUTBOUND_LIMITS.gatewayMaxBytes
       });
 
       const rlQuota = extractRateLimitHeaders(r.headers);
@@ -439,8 +477,9 @@ async function dispatchUpstreamCall(params: {
 
     // OpenAI-compatible (OpenRouter, Gemini OpenAI endpoint, Groq, NVIDIA, OpenAI, DeepSeek, Ollama, vLLM, Custom plugins)
     const url = resolveChatEndpoint(provider, baseUrl);
-    if (!isSafeUpstreamUrl(url)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
-    const unsafeOpenAi = await assertSafeUpstream(url);
+    const allowPrivate = gatewayOutboundAllowPrivate(provider, baseUrl);
+    if (!isSafeUpstreamUrl(url, allowPrivate)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
+    const unsafeOpenAi = await assertSafeUpstream(url, allowPrivate);
     if (unsafeOpenAi) return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeOpenAi}` };
 
     const headers: Record<string, string> = {
@@ -454,7 +493,7 @@ async function dispatchUpstreamCall(params: {
       headers["X-Title"] = "ALO Unified API Gateway";
     }
 
-    const r = await fetch(url, {
+    const r = await outboundFetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -464,7 +503,10 @@ async function dispatchUpstreamCall(params: {
         max_tokens: maxTokens,
         stream: false
       }),
-      signal: AbortSignal.timeout(timeoutMs)
+      allowPrivate,
+      allowHttp: true,
+      timeoutMs,
+      maxBytes: OUTBOUND_LIMITS.gatewayMaxBytes
     });
 
     const rlQuota = extractRateLimitHeaders(r.headers);
@@ -573,13 +615,19 @@ export async function verifyAccountConnection(accountId: string): Promise<{
       headers["Authorization"] = `Bearer ${apiKey}`;
     }
 
-    if (!isSafeUpstreamUrl(modelsUrl)) {
+    const allowPrivate = gatewayOutboundAllowPrivate(provider, account.baseUrl);
+    if (!isSafeUpstreamUrl(modelsUrl, allowPrivate)) {
       throw new Error("Blocked unsafe upstream URL");
     }
-    const unsafeModels = await assertSafeUpstream(modelsUrl);
+    const unsafeModels = await assertSafeUpstream(modelsUrl, allowPrivate);
     if (unsafeModels) throw new Error(`Blocked upstream target: ${unsafeModels}`);
 
-    const r = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(12000) });
+    const r = await outboundFetch(modelsUrl, {
+      headers,
+      allowPrivate,
+      allowHttp: true,
+      timeoutMs: OUTBOUND_LIMITS.probeTimeoutMs
+    });
     const rlHeaders = extractRateLimitHeaders(r.headers);
     const rawText = await r.text();
 
@@ -649,9 +697,9 @@ export async function verifyAccountConnection(accountId: string): Promise<{
     // Provider-specific real quota lookup where officially exposed
     if (provider === "openrouter" && apiKey) {
       try {
-        const keyRes = await fetch("https://openrouter.ai/api/v1/key", {
+        const keyRes = await outboundFetch("https://openrouter.ai/api/v1/key", {
           headers: { Authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(8000)
+          timeoutMs: 8000
         });
         if (keyRes.ok) {
           const kd = await keyRes.json();
@@ -669,9 +717,9 @@ export async function verifyAccountConnection(accountId: string): Promise<{
       } catch {}
     } else if (provider === "deepseek" && apiKey) {
       try {
-        const balRes = await fetch("https://api.deepseek.com/user/balance", {
+        const balRes = await outboundFetch("https://api.deepseek.com/user/balance", {
           headers: { Authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(8000)
+          timeoutMs: 8000
         });
         if (balRes.ok) {
           const bd = await balRes.json();

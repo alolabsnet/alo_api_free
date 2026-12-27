@@ -9,12 +9,15 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.strict.json",
+    "check:architecture": "node scripts/check-security-architecture.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\" server.ts",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "tsx --test tests/unit/*.test.ts",
     "test:integration": "npm run build && tsx --test tests/integration/*.test.ts",
     "verify:gateway": "tsx scripts/verify-gateway.ts",
-    "lint:strict": "tsc --noEmit -p tsconfig.strict.json"
+    "lint:strict": "tsc --noEmit -p tsconfig.strict.json",
+    "test:unit:coverage": "ALO_COVERAGE_CAPTURE_DIR=coverage/executed NODE_V8_COVERAGE=coverage/raw tsx --import ./scripts/registerCoverageCapture.mjs --test tests/unit/*.test.ts",
+    "check:coverage": "npm run test:unit:coverage && node scripts/check-coverage.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

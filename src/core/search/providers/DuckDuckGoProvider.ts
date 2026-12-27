@@ -1,6 +1,7 @@
 import { SearchProvider } from "../SearchManager";
 import { SearchResult, SearchOptions } from "../types";
 import * as cheerio from "cheerio";
+import { outboundFetch } from "../../security/outboundTransport";
 
 export class DuckDuckGoProvider extends SearchProvider {
   name = "DuckDuckGo";
@@ -19,7 +20,7 @@ export class DuckDuckGoProvider extends SearchProvider {
       bodyParams.append("q", query);
       bodyParams.append("kl", "us-en");
       
-      const response = await fetch("https://lite.duckduckgo.com/lite/", {
+      const response = await outboundFetch("https://lite.duckduckgo.com/lite/", {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -70,7 +71,7 @@ export class DuckDuckGoProvider extends SearchProvider {
     // Attempt 2: DuckDuckGo Standard HTML Simple Protocol
     try {
       console.log(`[DuckDuckGoProvider] Scraping via Standard HTML protocol for: "${query}"`);
-      const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      const response = await outboundFetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36",
           "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"

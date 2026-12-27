@@ -2,6 +2,8 @@ import fs from "fs";
 import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { outboundFetch } from "../security/outboundTransport";
+import { isLocalAiProvider } from "../security/securityPolicy";
 
 const execFileAsync = promisify(execFile);
 
@@ -139,7 +141,7 @@ async function callAI(prompt: string, systemInstruction: string, provider: strin
   else if (provider === "groq") apiUrl = "https://api.groq.com/openai/v1/chat/completions";
   else if (provider === "deepseek") apiUrl = "https://api.deepseek.com/chat/completions";
 
-  const res = await fetch(apiUrl, {
+  const res = await outboundFetch(apiUrl, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -149,7 +151,11 @@ async function callAI(prompt: string, systemInstruction: string, provider: strin
         { role: "user", content: prompt }
       ],
       temperature: 0.1
-    })
+    }),
+    // ollama/lmstudio encode their base URL in the apiKey field (legacy
+    // contract); only those local providers may reach private space.
+    allowPrivate: isLocalAiProvider(provider),
+    timeoutMs: 45000
   });
 
   if (!res.ok) {
@@ -177,7 +183,7 @@ export function registerUpgradeEndpoints(app: any) {
 
       // 1. If Mistral & Codestral, use Native FIM
       if (provider === "mistral" && model.toLowerCase().includes("codestral")) {
-        const mistralRes = await fetch("https://api.mistral.ai/v1/fim/completions", {
+        const mistralRes = await outboundFetch("https://api.mistral.ai/v1/fim/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -190,7 +196,8 @@ export function registerUpgradeEndpoints(app: any) {
             max_tokens: 256,
             temperature: 0,
             stop: ["\n\n", "```"]
-          })
+          }),
+          timeoutMs: 30000
         });
 
         if (!mistralRes.ok) {
@@ -272,7 +279,7 @@ Updated code:`;
       else if (provider === "groq") apiUrl = "https://api.groq.com/openai/v1/chat/completions";
       else if (provider === "deepseek") apiUrl = "https://api.deepseek.com/chat/completions";
 
-      const aiRes = await fetch(apiUrl, {
+      const aiRes = await outboundFetch(apiUrl, {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -283,7 +290,11 @@ Updated code:`;
           ],
           stream: true,
           temperature: 0.2
-        })
+        }),
+        allowPrivate: isLocalAiProvider(provider),
+        // Streaming relay: generous overall cap; per-hop SSRF validation and
+        // pinning still apply on every redirect.
+        timeoutMs: 300000
       });
 
       if (!aiRes.ok) {
@@ -936,7 +947,7 @@ Find issues and return JSON array:`;
       else if (provider === "groq") apiUrl = "https://api.groq.com/openai/v1/chat/completions";
       else if (provider === "deepseek") apiUrl = "https://api.deepseek.com/chat/completions";
 
-      const aiRes = await fetch(apiUrl, {
+      const aiRes = await outboundFetch(apiUrl, {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -947,7 +958,11 @@ Find issues and return JSON array:`;
           ],
           stream: true,
           temperature: 0.1
-        })
+        }),
+        allowPrivate: isLocalAiProvider(provider),
+        // Streaming relay: generous overall cap; per-hop SSRF validation and
+        // pinning still apply on every redirect.
+        timeoutMs: 300000
       });
 
       if (!aiRes.ok) {

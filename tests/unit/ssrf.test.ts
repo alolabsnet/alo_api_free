@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import {
   checkUpstreamUrlSyntax,
   checkUpstreamUrl,
+  classifyAddress,
+  extractEmbeddedIpv4,
   isPrivateAddress,
   isPrivateIPv4,
+  parseIpv6ToBytes,
   resolveAndValidateHost
 } from "../../src/core/security/ssrf";
 
@@ -115,5 +118,110 @@ describe("SSRF Phase 4: always-blocked ranges and unusual encodings", () => {
       });
       assert.equal(r.ok, false, host);
     }
+  });
+});
+
+describe("SSRF IPv6 transition forms (byte-level classification)", () => {
+  const LOOPBACK_FORMS = [
+    "::127.0.0.1", // IPv4-compatible, dotted
+    "::7f00:1", // IPv4-compatible, hex
+    "0:0:0:0:0:0:7f00:1", // IPv4-compatible, expanded
+    "::ffff:127.0.0.1", // IPv4-mapped, dotted
+    "::ffff:7f00:1", // IPv4-mapped, hex
+    "0:0:0:0:0:ffff:7f00:1", // IPv4-mapped, expanded
+    "::ffff:0:127.0.0.1", // IPv4-translated
+    "::ffff:0:0:0:127.0.0.1", // translated spelling with extra zero groups
+    "64:ff9b::7f00:1", // NAT64 well-known prefix
+    "64:ff9b::127.0.0.1", // NAT64, dotted tail
+    "64:ff9b:1:7f00:1::", // NAT64 local-use /48, IPv4 in bits 48..79
+    "2002:7f00:1::1" // 6to4 embedding 127.0.0.1
+  ];
+
+  it("rejects every IPv4-compatible/mapped/translated/NAT64 spelling of loopback", () => {
+    for (const ip of LOOPBACK_FORMS) {
+      assert.equal(isPrivateAddress(ip), true, `${ip} should be private`);
+      assert.equal(classifyAddress(ip, { allowPrivate: false }).ok, false, `${ip} must be refused`);
+      const r = checkUpstreamUrlSyntax(`http://[${ip}]/`, { allowPrivate: false, allowHttp: true });
+      assert.equal(r.ok, false, `${ip} URL must be refused`);
+    }
+  });
+
+  it("rejects transition spellings of private RFC1918 space", () => {
+    for (const ip of ["::10.0.0.1", "::a00:1", "::ffff:10.0.0.1", "::ffff:c0a8:1", "64:ff9b::a00:1", "2002:a00:1::"]) {
+      assert.equal(isPrivateAddress(ip), true, ip);
+      assert.equal(checkUpstreamUrlSyntax(`http://[${ip}]/`, { allowHttp: true }).ok, false, ip);
+    }
+  });
+
+  it("ALWAYS rejects transition spellings of metadata/link-local, even with allowPrivate", () => {
+    for (const ip of [
+      "::169.254.169.254",
+      "::a9fe:a9fe",
+      "::ffff:169.254.169.254",
+      "::ffff:0:a9fe:a9fe",
+      "64:ff9b::a9fe:a9fe",
+      "64:ff9b::169.254.169.254",
+      "64:ff9b:1:a9fe:a9fe::",
+      "2002:a9fe:a9fe::1"
+    ]) {
+      assert.equal(classifyAddress(ip, { allowPrivate: true }).ok, false, `${ip} with allowPrivate`);
+      assert.equal(checkUpstreamUrlSyntax(`http://[${ip}]/latest/meta-data/`, { allowPrivate: true, allowHttp: true }).ok, false, ip);
+    }
+  });
+
+  it("still allows legitimate private transition forms only under allowPrivate (local-AI)", () => {
+    // Mapped loopback with the explicit local-integrations flag (existing contract).
+    assert.equal(checkUpstreamUrlSyntax("http://[::ffff:127.0.0.1]/", { allowPrivate: true, allowHttp: true }).ok, true);
+    assert.equal(classifyAddress("::127.0.0.1", { allowPrivate: true }).ok, true);
+    // …but metadata stays blocked (asserted above).
+  });
+
+  it("allows public IPv4, public IPv6, and public embedded forms", () => {
+    for (const ip of ["8.8.8.8", "2001:4860:4860::8888", "::ffff:8.8.8.8", "::808:808", "64:ff9b::808:808", "2002:808:808::1"]) {
+      assert.equal(classifyAddress(ip, { allowPrivate: false }).ok, true, ip);
+      assert.equal(isPrivateAddress(ip), false, ip);
+    }
+    assert.equal(checkUpstreamUrlSyntax("https://[2001:4860:4860::8888]/", { allowPrivate: false }).ok, true);
+  });
+
+  it("rejects native non-global/reserved IPv6 forms", () => {
+    for (const ip of ["::", "::1", "fe80::1", "fec0::1", "fd00:ec2::254", "ff02::1", "2001:db8::1", "2001::1", "100::1", "5f00::1"]) {
+      assert.equal(classifyAddress(ip, { allowPrivate: false }).ok, false, ip);
+      assert.equal(classifyAddress(ip, { allowPrivate: true }).ok, false, `${ip} must stay blocked even with allowPrivate`);
+    }
+    // fe80 with allowPrivate is link-local: always blocked (asserted in loop above via fe80::1).
+  });
+
+  it("parses all notations to identical canonical bytes", () => {
+    const a = parseIpv6ToBytes("::ffff:127.0.0.1");
+    const b = parseIpv6ToBytes("0:0:0:0:0:FFFF:7F00:1");
+    const c = parseIpv6ToBytes("[::ffff:7f00:1]");
+    assert.ok(a && b && c);
+    assert.deepEqual(Array.from(a!), Array.from(b!));
+    assert.deepEqual(Array.from(a!), Array.from(c!));
+    assert.equal(extractEmbeddedIpv4("::ffff:127.0.0.1")?.kind, "ipv4-mapped");
+    assert.equal(extractEmbeddedIpv4("::127.0.0.1")?.kind, "ipv4-compatible");
+    assert.equal(extractEmbeddedIpv4("64:ff9b::a9fe:a9fe")?.ip, "169.254.169.254");
+    assert.equal(extractEmbeddedIpv4("2001:4860:4860::8888"), null);
+  });
+
+  it("rejects malformed IPv6 literals (fail closed)", () => {
+    for (const ip of ["::ffff:zzzz", "1::2::3", "12345::1", "fe80::1%eth0", "::ffff:999.1.1.1", "1:2:3:4:5:6:7:8:9", ":::1", "gggg::1"]) {
+      assert.equal(parseIpv6ToBytes(ip), null, ip);
+      assert.equal(classifyAddress(ip, { allowPrivate: false }).ok, false, ip);
+    }
+    assert.equal(checkUpstreamUrlSyntax("http://[::ffff:zzzz]/", { allowHttp: true }).ok, false);
+  });
+
+  it("resolveAndValidateHost fails closed on mixed DNS answers containing transition forms", async () => {
+    const mixed = await resolveAndValidateHost("sneaky.example", { allowPrivate: false }, async () => [
+      "93.184.216.34",
+      "::169.254.169.254"
+    ]);
+    assert.equal(mixed.ok, false);
+    const onlyTransit = await resolveAndValidateHost("sneaky2.example", { allowPrivate: false }, async () => ["::ffff:7f00:1"]);
+    assert.equal(onlyTransit.ok, false);
+    const literal = await resolveAndValidateHost("::169.254.169.254", { allowPrivate: true });
+    assert.equal(literal.ok, false);
   });
 });

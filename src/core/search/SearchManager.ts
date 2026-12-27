@@ -1,21 +1,16 @@
 import { SearchResponse, SearchResult, SearchOptions } from "./types";
 
+import { outboundFetch } from "../security/outboundTransport";
+
 export abstract class SearchProvider {
   abstract name: string;
   abstract isConfigured(): boolean;
   abstract search(query: string, options?: SearchOptions): Promise<SearchResult[]>;
 
   protected async fetchWithTimeout(url: string, options: any = {}, timeout = 7000) {
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), timeout);
-    try {
-      const response = await fetch(url, { ...options, signal: controller.signal });
-      clearTimeout(id);
-      return response;
-    } catch (error) {
-      clearTimeout(id);
-      throw error;
-    }
+    // Routed through the pinned outbound transport: provider endpoints are
+    // fixed public hosts, and search queries travel in those URLs.
+    return outboundFetch(url, { ...options, timeoutMs: timeout });
   }
 }
 

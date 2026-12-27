@@ -9,8 +9,7 @@ import {
   Play,
   Brain,
   Layers,
-  Terminal,
-  BarChart2
+  Terminal
 } from "lucide-react";
 import { FileMetadata } from "../types";
 
@@ -59,7 +58,6 @@ const doubleSum = data.map(x => x * 2).reduce((a, b) => a + b, 0);
 console.log("Memory Buffer Enforced. Sum of doubled items:", doubleSum);`);
   const [sandboxLogs, setSandboxLogs] = useState("");
   const [isSandboxRunning, setIsSandboxRunning] = useState(false);
-  const [generatedChartSvg, setGeneratedChartSvg] = useState<string | null>(null);
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -214,7 +212,6 @@ console.log("Memory Buffer Enforced. Sum of doubled items:", doubleSum);`);
     if (isSandboxRunning) return;
     setIsSandboxRunning(true);
     setSandboxLogs("");
-    setGeneratedChartSvg(null);
 
     try {
       const res = await fetch("/api/tool/run", {
@@ -231,11 +228,8 @@ console.log("Memory Buffer Enforced. Sum of doubled items:", doubleSum);`);
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.result) {
-          const { output, errors, chartSvg } = data.result;
+          const { output, errors } = data.result;
           setSandboxLogs(errors ? `[WARN] Compiler Error:\n${errors}` : output || "Execution complete.");
-          if (chartSvg) {
-            setGeneratedChartSvg(chartSvg);
-          }
         } else {
           throw new Error(data.error || "Sandbox engine returned an error.");
         }
@@ -603,37 +597,7 @@ console.log("Memory Buffer Enforced. Sum of doubled items:", doubleSum);`);
           </div>
         </div>
 
-        {/* Dynamic Chart Output panel */}
-        <div className="space-y-3">
-          <span className="text-zinc-500 text-[10px] font-bold tracking-widest block uppercase">
-            Visualization Station
-          </span>
-
-          <div className="bg-[#111115] border border-[#1f1f26] rounded-2xl p-4 h-[300px] flex flex-col justify-between overflow-hidden relative shadow-xl">
-            <div className="flex items-center justify-between text-[10px] text-zinc-500 border-b border-[#1f1f26] pb-2 font-bold uppercase tracking-wider">
-              <span>VECTOR SVG CHART</span>
-              <span>OUTPUT STREAM</span>
-            </div>
-
-            <div className="flex-1 flex items-center justify-center">
-              {generatedChartSvg ? (
-                <div
-                  className="max-h-48 w-full flex items-center justify-center select-none"
-                  dangerouslySetInnerHTML={{ __html: generatedChartSvg }}
-                />
-              ) : (
-                <div className="flex flex-col items-center text-center text-zinc-500 space-y-2">
-                  <BarChart2 className="w-7 h-7 text-zinc-600" />
-                  <span className="text-xs font-bold text-zinc-400">Vector Chart Empty</span>
-                  <p className="text-[10px] max-w-xs text-zinc-500 leading-relaxed">
-                    When your sandbox code renders an SVG output, it appears here in high resolution.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+              </div>
     </div>
   );
 }

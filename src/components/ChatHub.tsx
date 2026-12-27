@@ -856,7 +856,6 @@ export default function ChatHub({
   const [sandboxCode, setSandboxCode] = useState(`// Enforce isolated memory limits\nconst data = [10, 20, 35, 50, 80];\nconst sum = data.map(x => x * 2).reduce((a, b) => a + b, 0);\nconsole.log("Memory Buffer Sum:", sum);`);
   const [sandboxLogs, setSandboxLogs] = useState("");
   const [isSandboxRunning, setIsSandboxRunning] = useState(false);
-  const [generatedChartSvg, setGeneratedChartSvg] = useState<string | null>(null);
 
   // File Upload drag-and-drop state
   const [isDragging, setIsDragging] = useState(false);
@@ -1111,7 +1110,6 @@ export default function ChatHub({
     if (isSandboxRunning) return;
     setIsSandboxRunning(true);
     setSandboxLogs("");
-    setGeneratedChartSvg(null);
 
     try {
       const res = await fetch("/api/code/sandbox", {
@@ -1122,9 +1120,6 @@ export default function ChatHub({
       if (res.ok) {
         const data = await res.json();
         setSandboxLogs(data.logs || "");
-        if (data.chartSvg) {
-          setGeneratedChartSvg(data.chartSvg);
-        }
       } else {
         throw new Error("Could not communicate with isolated sandbox.");
       }

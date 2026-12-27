@@ -1,3 +1,4 @@
+import { outboundFetch } from "../security/outboundTransport";
 import { systemEvents } from "./systemEvents";
 import { logger } from "./systemLogger";
 
@@ -96,7 +97,8 @@ export const resilience = {
       
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-          const response = await fetch(url, options);
+          const { body, ...rest } = options;
+          const response = await outboundFetch(url, { ...rest, body: body as any });
           
           if (response.ok) return response;
           

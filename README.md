@@ -50,7 +50,7 @@ Two deliberately separate surfaces:
 
 | Surface | Auth | CORS | Purpose |
 | --- | --- | --- | --- |
-| `/v1/*` | `Authorization: Bearer alo-live-…` or `x-api-key` | yes, configurable via `CORS_ALLOWED_ORIGINS` | Public, OpenAI/Anthropic/Gemini compatible API |
+| `/v1/*` | `Authorization: Bearer alo-live-…` or `x-api-key` | explicit allowlist only in production (`CORS_ALLOWED_ORIGINS`) | Public, OpenAI/Anthropic/Gemini compatible API |
 | `/api/*` | Admin token header **or** console session cookie | no (same-origin) | Console: gateway control, files, workspace, sandbox |
 
 ALO keys are scoped (`chat`, `image`, `video`, `audio`, `embeddings`, `tools`,
@@ -81,9 +81,12 @@ curl https://api.alolabs.net/v1/chat/completions \
 - **Generated code runs isolated.** `node --permission` with a scoped filesystem
   root, `unshare -rn` network namespace when available, 10s CPU limit and output
   caps, and a source filter that rejects `child_process` / dynamic `import()`.
-- **SSRF is blocked at the DNS layer** for user-supplied upstream URLs, including
-  `169.254.169.254`. `ALO_ALLOW_PRIVATE_UPSTREAM=true` is the explicit opt-out for
-  intentionally private upstreams; metadata endpoints stay blocked either way.
+- **SSRF is blocked at the DNS layer and pinned at dial time** for user-supplied
+  upstream URLs, including `169.254.169.254` and IPv6 transition forms that embed
+  it (`::169.254.169.254`, NAT64). `ALO_ALLOW_PRIVATE_UPSTREAM=true` is the explicit
+  opt-out for intentionally private upstreams; metadata endpoints stay blocked
+  either way. In production, `/v1` CORS requires an explicit origin allowlist —
+  the wildcard default is rejected.
 - **Path containment uses `realpath`**, so `../` traversal, prefix-sibling
   directories (`/srv/app` vs `/srv/app-backup`) and symlink escapes all fail.
 - **Secrets are redacted** from audit logs and request logs, including credentials
