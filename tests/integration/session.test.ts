@@ -110,13 +110,49 @@ describe("browser session authentication", () => {
 });
 
 describe("CORS surface", () => {
-  it("answers preflight on the public /v1 API", async () => {
+  it("answers preflight on the public /v1 API for the configured production origin", async () => {
     const res = await fetch(url("/v1/chat/completions"), {
       method: "OPTIONS",
       headers: { origin: "https://app.example.com", "access-control-request-method": "POST" }
     });
     assert.equal(res.status, 204);
-    assert.ok(res.headers.get("access-control-allow-origin"));
+    assert.equal(res.headers.get("access-control-allow-origin"), "https://app.example.com");
+    assert.match(res.headers.get("access-control-allow-headers") || "", /Authorization/);
+    assert.equal(res.headers.get("access-control-allow-credentials"), null);
+  });
+
+  it("does not reflect unapproved origins on /v1 in production", async () => {
+    const res = await fetch(url("/v1/chat/completions"), {
+      method: "OPTIONS",
+      headers: { origin: "https://evil.example.com", "access-control-request-method": "POST" }
+    });
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+  });
+
+  it("rejects a wildcard CORS configuration in production (no wildcard reflection)", async () => {
+    const wildcardServer = await startTestServer({ CORS_ALLOWED_ORIGINS: "*" });
+    try {
+      const res = await fetch(`${wildcardServer.baseUrl}/v1/chat/completions`, {
+        method: "OPTIONS",
+        headers: { origin: "https://app.example.com", "access-control-request-method": "POST" }
+      });
+      assert.equal(res.headers.get("access-control-allow-origin"), null);
+    } finally {
+      await wildcardServer.stop();
+    }
+  });
+
+  it("disables CORS when no valid production origins are configured", async () => {
+    const noCorsServer = await startTestServer({ CORS_ALLOWED_ORIGINS: "not a url" });
+    try {
+      const res = await fetch(`${noCorsServer.baseUrl}/v1/chat/completions`, {
+        method: "OPTIONS",
+        headers: { origin: "https://app.example.com", "access-control-request-method": "POST" }
+      });
+      assert.equal(res.headers.get("access-control-allow-origin"), null);
+    } finally {
+      await noCorsServer.stop();
+    }
   });
 
   it("does not open CORS on the internal /api surface", async () => {

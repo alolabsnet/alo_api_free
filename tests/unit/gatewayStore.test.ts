@@ -162,3 +162,122 @@ describe("store durability", () => {
     assert.equal(storeMode, 0o600);
   });
 });
+
+describe("daily rollover transactional persistence (P1)", () => {
+  const ledgerEntry = (id: string, aloKeyId: string, inputTokens: number) => ({
+    id,
+    timestamp: new Date().toISOString(),
+    aloKeyId,
+    aloKeyName: "rollover-test",
+    provider: "test",
+    model: "m",
+    protocol: "openai" as const,
+    serviceKind: "chat" as const,
+    status: "success" as const,
+    latencyMs: 1,
+    inputTokens,
+    outputTokens: 0,
+    tokenSource: "estimated" as const,
+    tokensSaved: 0,
+    estimatedCostUsd: 0,
+    savedCostUsd: 0,
+    compressionMode: "off" as const,
+    failoverAttempts: 0
+  });
+
+  async function ageKeyByOneDay(keyId: string, usedTokensToday: number): Promise<void> {
+    await store.mutateGatewayStore((s) => {
+      const rec = s.keys.find((k) => k.id === keyId)!;
+      rec.usageDayKey = "2020-01-01";
+      rec.usedTokensToday = usedTokensToday;
+    });
+  }
+
+  it("persists the roll synchronously, idempotently, without touching lifetime counters", async () => {
+    const created = await store.createAloApiKey({ name: "roll-persist", scopes: ["chat"], dailyTokenQuota: 100 });
+    await store.recordQuotaLedgerEntry(ledgerEntry("roll-p1", created.key.id, 40));
+    await ageKeyByOneDay(created.key.id, 100);
+
+    // Duplicate/concurrent rollover attempts are all safe and consistent.
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => Promise.resolve(store.verifyAloApiKey(created.plaintextKey, "chat")))
+    );
+    assert.ok(results.every((r) => r.valid), JSON.stringify(results.map((r) => r.error)));
+
+    const persisted = store.loadGatewayStore().keys.find((k) => k.id === created.key.id)!;
+    assert.equal(persisted.usageDayKey, store.currentUtcDayKey(), "roll must be durable, not just in-memory");
+    assert.equal(persisted.usedTokensToday, 0);
+    assert.equal(persisted.requestsCount, 1, "lifetime request counter must survive the roll");
+  });
+
+  it("midnight race: a ledger increment landing after the roll counts toward the NEW day", async () => {
+    const created = await store.createAloApiKey({ name: "roll-midnight", scopes: ["chat"], dailyTokenQuota: 100 });
+    await ageKeyByOneDay(created.key.id, 100); // yesterday: exhausted
+
+    const [verify1, , verify2] = await Promise.all([
+      Promise.resolve(store.verifyAloApiKey(created.plaintextKey, "chat")),
+      store.recordQuotaLedgerEntry(ledgerEntry("roll-p2", created.key.id, 10)),
+      Promise.resolve(store.verifyAloApiKey(created.plaintextKey, "chat"))
+    ]);
+    assert.equal(verify1.valid, true);
+    assert.equal(verify2.valid, true);
+    const persisted = store.loadGatewayStore().keys.find((k) => k.id === created.key.id)!;
+    assert.equal(persisted.usageDayKey, store.currentUtcDayKey());
+    assert.equal(persisted.usedTokensToday, 10, "post-roll increment must not resurrect yesterday's counter or be wiped by a late roll");
+  });
+
+  it("revocation still wins after a rollover", async () => {
+    const created = await store.createAloApiKey({ name: "roll-revoke", scopes: ["chat"], dailyTokenQuota: 100 });
+    await ageKeyByOneDay(created.key.id, 100);
+    assert.equal(store.verifyAloApiKey(created.plaintextKey, "chat").valid, true); // rolls + persists
+    await store.revokeAloApiKey(created.key.id);
+    const after = store.verifyAloApiKey(created.plaintextKey, "chat");
+    assert.equal(after.valid, false);
+    assert.match(after.error || "", /revoked/);
+  });
+
+  it("fails closed (503, not silently) when the roll cannot be persisted", async (t) => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) {
+      t.skip("chmod-based failure injection does not apply to root");
+      return;
+    }
+    const dataDir = process.env.ALO_GATEWAY_DATA_DIR;
+    assert.ok(dataDir, "temp data dir configured");
+    const created = await store.createAloApiKey({ name: "roll-failclosed", scopes: ["chat"], dailyTokenQuota: 100 });
+    await ageKeyByOneDay(created.key.id, 100);
+
+    fs.chmodSync(dataDir!, 0o500);
+    try {
+      const res = store.verifyAloApiKey(created.plaintextKey, "chat");
+      assert.equal(res.valid, false, "must not serve a quota decision from unpersisted state");
+      assert.equal(res.statusCode, 503);
+    } finally {
+      fs.chmodSync(dataDir!, 0o700);
+    }
+    // Once writable again the same key verifies and the roll persists.
+    assert.equal(store.verifyAloApiKey(created.plaintextKey, "chat").valid, true);
+    const persisted = store.loadGatewayStore().keys.find((k) => k.id === created.key.id)!;
+    assert.equal(persisted.usageDayKey, store.currentUtcDayKey());
+  });
+
+  it("rolls provider accounts at selection time and persists the roll", async () => {
+    const acct = await store.upsertProviderAccount({
+      provider: "ollama",
+      label: "rollover-account",
+      secretKey: "test-secret",
+      priority: 1,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      dailyTokenQuota: 100
+    });
+    await store.mutateGatewayStore((s) => {
+      const rec = s.accounts.find((a) => a.id === acct.id)!;
+      rec.usageDayKey = "2020-01-01";
+      rec.usedTokensToday = 100; // exhausted yesterday
+    });
+    const candidates = store.getCandidateAccountsForProvider("ollama", "priority_failover");
+    assert.ok(candidates.some((c) => c.account?.id === acct.id), "rolled account must be eligible again");
+    const persisted = store.loadGatewayStore().accounts.find((a) => a.id === acct.id)!;
+    assert.equal(persisted.usageDayKey, store.currentUtcDayKey());
+    assert.equal(persisted.usedTokensToday, 0);
+  });
+});

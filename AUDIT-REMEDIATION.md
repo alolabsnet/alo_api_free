@@ -1,3 +1,18 @@
+> **SUPERSEDED — re-verified 2026-12-27.** This report describes branch
+> `arena/cf9bc0dc-alo-ai` at commit `72d0841`. An independent re-verification
+> under the Master Engineering Directive (`SECURITY_BASELINE_REPORT.md`,
+> `SECURITY_REMEDIATION_REPORT.md`) found several "VERIFIED FIXED" claims
+> below overstated against the code: Finding 1 (sandbox — the
+> `code_execution_tool` path still ran shell `exec` with inherited env),
+> Finding 8 (SSRF — IPv6 transition forms such as `::ffff:0:0:0:127.0.0.1`
+> and NAT64 were approved, and gateway dispatch used raw `fetch()` after
+> validation, re-exposing DNS rebinding), Finding 11 (quota roll was
+> non-transactional fire-and-forget), and Finding 12 (arbitrary `gemini-*`
+> ids were still forwarded blindly). Those items were re-remediated in
+> `src/core/security/` (`ssrf.ts`, `outboundTransport.ts`,
+> `sandboxRunner.ts`) with regression tests. Where this document and
+> `SECURITY_REMEDIATION_REPORT.md` disagree, the newer report governs.
+
 # Security audit remediation — evidence report
 
 | | |

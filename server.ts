@@ -5,7 +5,7 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import os from "os";
 import multer from 'multer';
-import { execFile, execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 import { Document, Packer, Paragraph, HeadingLevel, TextRun } from "docx";
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
@@ -23,7 +23,10 @@ import { redactSecretsInText, safeUrlForLog } from "./src/core/security/redact";
 import { resolveContainedPath, isPathInside, safeFileName } from "./src/core/security/paths";
 import { checkUpstreamUrl } from "./src/core/security/ssrf";
 import { safeFetch } from "./src/core/security/safeFetch";
+import { outboundFetch } from "./src/core/security/outboundTransport";
+import { runSandboxedCode } from "./src/core/security/sandboxRunner";
 import { buildCsp } from "./src/core/security/csp";
+import { parseCorsPolicy, isOriginAllowed, corsAllowOriginValue } from "./src/core/security/corsPolicy";
 import { extractPdfText } from "./src/core/pdf/pdfText";
 import {
   describeVaultError,
@@ -69,19 +72,8 @@ function getMemory() {
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-/**
- * `unshare -rn` is probed once at boot. It gives a user+mount+network namespace
- * (no egress, unprivileged uid). Where the kernel forbids it we still rely on
- * `node --permission`, which blocks child_process/worker/addon loading.
- */
-const REQUIRE_UNSHARE_AVAILABLE = (() => {
-  try {
-    execFileSync("unshare", ["-rn", "true"], { timeout: 2000, stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-})();
+// The `unshare -rn` probe lives in src/core/security/sandboxRunner.ts
+// (probed lazily, cached) so every execution path shares one boundary.
 
 // Cleanup task: run every hour
 setInterval(() => {
@@ -786,7 +778,7 @@ app.get("/api/models", requireAdminOrSession, handle(async (req, res) => {
     }
 
     // Fetch live models from OpenRouter (free + paid catalog)
-    const response = await fetch("https://openrouter.ai/api/v1/models", {
+    const response = await outboundFetch("https://openrouter.ai/api/v1/models", {
       signal: AbortSignal.timeout(6000)
     });
 
@@ -979,7 +971,7 @@ ${conversationHistory}`;
           }
           
           console.log(`[memory-extract] Fetching from ${apiUrl} with model ${model}`);
-          const response = await fetch(apiUrl, {
+          const response = await outboundFetch(apiUrl, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1297,10 +1289,14 @@ async function fetchWithAdaptiveTokens(
 
   let attempt = 0;
   while (true) {
-    const response = await executeRequestWithRetry(() => fetch(url, {
+    const response = await executeRequestWithRetry(() => outboundFetch(url, {
       method,
       headers,
-      body: JSON.stringify(currentBody)
+      body: JSON.stringify(currentBody),
+      // Custom-provider base URLs (incl. the legacy apiKey-as-baseUrl local
+      // providers) follow the same explicit opt-in as /api/chat/custom.
+      allowPrivate: process.env.ALO_ALLOW_PRIVATE_UPSTREAM === "true",
+      timeoutMs: 300000
     }), maxRetries, metricInfo);
 
     if (response.status === 402) {
@@ -1454,7 +1450,7 @@ app.post("/api/validate-key", requireAdminOrSession, handle(async (req, res) => 
       };
       // For Anthropic, try new models endpoint if available, otherwise just use a hardcoded list for Anthropic, but wait, anthropic HAS a models endpoint now
       try {
-        const response = await fetch(url, { headers });
+        const response = await outboundFetch(url, { headers });
         if (response.ok) {
           const data = await response.json();
           fetchedModels = data.data?.map((m: any) => ({
@@ -1469,7 +1465,7 @@ app.post("/api/validate-key", requireAdminOrSession, handle(async (req, res) => 
       
       if (fetchedModels.length === 0) {
         // Fallback for anthropic if models endpoint fails
-        const response = await fetch("https://api.anthropic.com/v1/messages", {
+        const response = await outboundFetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -1504,7 +1500,7 @@ app.post("/api/validate-key", requireAdminOrSession, handle(async (req, res) => 
       url = "https://integrate.api.nvidia.com/v1/models";
     } else if (actualProviderId === "google") {
       // Key in a header, never the query string (URLs leak into access logs).
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      const response = await outboundFetch("https://generativelanguage.googleapis.com/v1beta/models", {
         headers: { "x-goog-api-key": customApiKey as string }
       });
       if (!response.ok) {
@@ -1995,7 +1991,7 @@ Rules:
 
         let thinkResponse;
         if (actualProviderId === "anthropic") {
-          thinkResponse = await executeRequestWithRetry(() => fetch("https://api.anthropic.com/v1/messages", {
+          thinkResponse = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -2112,7 +2108,7 @@ Rules:
 
         let response;
         if (actualProviderId === "anthropic") {
-          response = await executeRequestWithRetry(() => fetch("https://api.anthropic.com/v1/messages", {
+          response = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -2429,7 +2425,7 @@ Rules:
       const calledToolsInThisSession = new Set<string>();
 
       while (iteration < 5) {
-        const response = await executeRequestWithRetry(() => fetch("https://api.anthropic.com/v1/messages", {
+        const response = await executeRequestWithRetry(() => outboundFetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -2670,7 +2666,7 @@ app.post("/api/media/generate-image", requireAdminOrSession, handle(async (req, 
     if (key.startsWith("sk-") && !key.startsWith("sk-or-")) {
       // Use OpenAI DALL-E 3
       console.log(`[generate-image] Calling DALL-E 3...`);
-      const response = await fetch("https://api.openai.com/v1/images/generations", {
+      const response = await outboundFetch("https://api.openai.com/v1/images/generations", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2751,7 +2747,7 @@ app.post("/api/media/tts", requireAdminOrSession, handle(async (req, res) => {
     
     if (key.startsWith("sk-") && !key.startsWith("sk-or-")) {
       console.log(`[tts] Calling OpenAI TTS...`);
-      const response = await fetch("https://api.openai.com/v1/audio/speech", {
+      const response = await outboundFetch("https://api.openai.com/v1/audio/speech", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -3231,39 +3227,17 @@ app.post("/api/files/generate", requireAdminOrSession, handle(async (req, res) =
 }));
 
 /**
- * JavaScript sandbox.
- *
- * The previous implementation filtered source text for `require('child_process')`
- * and friends, then ran the code with full privileges. That filter is not a
- * boundary: `import("child_process")` passed straight through and yielded a
- * shell (`uid=1001 ... sudo`), unauthenticated.
- *
- * This implementation keeps the feature but moves enforcement to the OS:
- *   1. admin authentication (the endpoint executes user-supplied code),
- *   2. a pre-flight deny list for obvious attempts (fast feedback only),
- *   3. `node --permission` so child_process/worker_threads/addons are denied by
- *      the runtime itself (verified: ERR_ACCESS_DENIED),
- *   4. `unshare -rn` where the kernel allows it, which additionally drops
- *      network access and maps an unprivileged uid,
- *   5. fs permission limited to a per-run temp directory, hard timeout, output cap.
- * If a sandboxed run is unavailable the request fails closed rather than running unsandboxed.
+ * JavaScript sandbox endpoint — delegates to the single hardened runner in
+ * src/core/security/sandboxRunner.ts:
+ *   1. admin authentication (this endpoint executes user-supplied code),
+ *   2. per-run temp directory; `node --permission` scoped to it, so the
+ *      runtime itself denies child_process/worker/addons and out-of-root fs,
+ *   3. `unshare -rn` where the kernel allows it (network namespace dropped),
+ *   4. scrubbed environment, execFile (no shell), 10s SIGKILL timeout,
+ *      output caps, directory cleanup. Fail-closed on any error.
+ * code_execution_tool runs through the same runner — there is no second,
+ * weaker execution path. See SANDBOX_SECURITY_POLICY.md.
  */
-const SANDBOX_DENY_PATTERNS: Array<[RegExp, string]> = [
-  [/child_process/i, "child_process"],
-  [/worker_threads/i, "worker_threads"],
-  [/process\.binding/i, "process.binding"],
-  [/node:vm/i, "node:vm"],
-  [/\bimport\s*\(/i, "dynamic import()"]
-];
-
-function sandboxFlags(): string[] {
-  const flags = ["--permission"];
-  const allow = ["--allow-fs-read", "--allow-fs-write"];
-  const fsRoot = process.env.ALO_SANDBOX_FS_ROOT || "tmp/sandbox";
-  for (const flag of allow) flags.push(flag, fsRoot);
-  return flags;
-}
-
 app.post("/api/code/sandbox", requireAdminOrSession, handle(async (req, res) => {
   const { code, language = "javascript" } = req.body || {};
   if (!code || typeof code !== "string") {
@@ -3275,48 +3249,31 @@ app.post("/api/code/sandbox", requireAdminOrSession, handle(async (req, res) => 
   if (language !== "javascript" && language !== "typescript") {
     return res.status(400).json({ success: false, error: "Only javascript and typescript are supported." });
   }
-  for (const [pattern, label] of SANDBOX_DENY_PATTERNS) {
-    if (pattern.test(code)) {
-      return res.status(403).json({ success: false, error: `Forbidden construct: ${label}` });
-    }
+
+  const result = await runSandboxedCode({ code, language }, (entry) => {
+    void import("./src/core/gateway/gatewayStore")
+      .then((m) =>
+        m.appendAuditLog({
+          action: "sandbox.execute",
+          actor: "admin",
+          targetType: "sandbox",
+          targetId: "api-code-sandbox",
+          summary: `Sandbox ${language} run ${entry.success ? "succeeded" : "failed"} (isolation=${entry.isolation}, ${entry.codeBytes} bytes${entry.timedOut ? ", timed out" : ""}${entry.denied ? ", denied construct" : ""}).`,
+          status: entry.success ? "ok" : "error"
+        })
+      )
+      .catch((err: any) =>
+        console.error(`[sandbox] audit log failed: ${redactSecretsInText(String(err?.message || err)).slice(0, 200)}`)
+      );
+  });
+
+  if (result.denied) {
+    return res.status(403).json({ success: false, error: result.errors });
   }
-
-  const runDir = path.join(UPLOAD_DIR, "sandbox");
-  fs.mkdirSync(runDir, { recursive: true });
-  const scriptPath = path.join(runDir, `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mjs`);
-  // Written as ESM in a dedicated directory with its own package.json so the
-  // host project's "type": "module" does not matter and no dependency resolves.
-  fs.writeFileSync(path.join(runDir, "package.json"), '{"type":"module"}', "utf-8");
-  fs.writeFileSync(
-    scriptPath,
-    `const __log = console.log;\nimport("node:util").then(()=>{}).catch(()=>{});\n${code}\n`,
-    "utf-8"
-  );
-
-  const sandboxEnv = {
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    NODE_ENV: "production",
-    ALO_SANDBOX: "1"
-  } as NodeJS.ProcessEnv;
-
-  const baseArgs = [...sandboxFlags(), scriptPath];
-  const unshareAvailable = REQUIRE_UNSHARE_AVAILABLE;
-  const argv = unshareAvailable ? ["unshare", "-rn", process.execPath, ...baseArgs] : [process.execPath, ...baseArgs];
-
-  execFile(
-    argv[0],
-    argv.slice(1),
-    { timeout: 10_000, maxBuffer: 512 * 1024, cwd: runDir, env: sandboxEnv, killSignal: "SIGKILL" },
-    (error, stdout, stderr) => {
-      try {
-        fs.unlinkSync(scriptPath);
-      } catch {}
-      const logs = String(stdout || "").slice(0, 64 * 1024);
-      const errors = redactSecretsInText(String(stderr || error?.message || "")).slice(0, 8 * 1024);
-      if (error) return res.json({ success: false, error: errors || "Sandbox execution failed.", logs });
-      return res.json({ success: true, logs });
-    }
-  );
+  if (!result.success) {
+    return res.json({ success: false, error: result.errors || "Sandbox execution failed.", logs: result.logs, isolation: result.isolation });
+  }
+  return res.json({ success: true, logs: result.logs, isolation: result.isolation });
 }));
 
 // SWARM MULTI-AGENT SYSTEM ENDPOINT
@@ -3608,7 +3565,8 @@ app.get("/api/dev/analyze", requireAdminOrSession, (req, res) => {
             severity: "high"
           });
         }
-        if (/new\s+Function\s*\(/i.test(line) && !line.includes("//")) {
+        const codeOnlyLine = line.split("//")[0];
+        if (/new\s+Function\s*\(/.test(codeOnlyLine)) {
           securityWarnings.push({
             file: relativePath,
             line: lineNum,
@@ -3617,8 +3575,8 @@ app.get("/api/dev/analyze", requireAdminOrSession, (req, res) => {
             severity: "medium"
           });
         }
-        
-        if (line.includes("dangerouslySetInnerHTML") && !line.includes("//")) {
+
+        if (/dangerouslySetInnerHTML/.test(codeOnlyLine)) {
           securityWarnings.push({
             file: relativePath,
             line: lineNum,
@@ -3740,7 +3698,7 @@ app.get("/api/hf/models", requireAdminOrSession, handle(async (req, res) => {
 
   try {
     const hfUrl = `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&limit=${limit}&sort=downloads&direction=-1`;
-    const response = await fetch(hfUrl, {
+    const response = await outboundFetch(hfUrl, {
       headers: { "Accept": "application/json" },
       signal: AbortSignal.timeout(12000)
     });
@@ -3774,7 +3732,7 @@ app.post("/api/openrouter/status", requireAdminOrSession, handle(async (req, res
     return res.status(400).json({ success: false, error: "OpenRouter API key is required." });
   }
   try {
-    const r = await fetch("https://openrouter.ai/api/v1/key", {
+    const r = await outboundFetch("https://openrouter.ai/api/v1/key", {
       headers: {
         "Authorization": `Bearer ${key}`,
         "Content-Type": "application/json"
@@ -4097,7 +4055,7 @@ app.get("/api/free-tier/models", requireAdminOrSession, handle(async (_req, res)
       openRouterLive = true;
     } else {
       try {
-        const orRes = await fetch("https://openrouter.ai/api/v1/models", {
+        const orRes = await outboundFetch("https://openrouter.ai/api/v1/models", {
           signal: AbortSignal.timeout(5000)
         });
         if (orRes.ok) {
@@ -4599,24 +4557,27 @@ app.use(terminalErrorHandler);
 // CORS is enabled ONLY for the public OpenAI-compatible surface (/v1), which is
 // designed to be called from browser clients. /api/* stays same-origin because
 // it can reach the control plane and server-side credentials.
-const CORS_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS || "*")
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
+// CORS policy: production requires an explicit validated allowlist — the
+// old "*" default (any origin) is rejected there. See corsPolicy.ts.
+const CORS_POLICY = parseCorsPolicy(process.env.CORS_ALLOWED_ORIGINS, process.env.NODE_ENV);
+for (const warning of CORS_POLICY.warnings) {
+  console.warn(`[cors] ${warning}`);
+}
 
 function applyV1Cors(req: express.Request, res: express.Response) {
   const origin = req.headers.origin;
   if (!origin) return;
-  const allowed = CORS_ORIGINS.includes("*") || CORS_ORIGINS.includes(origin);
-  if (!allowed) return;
-  res.setHeader("Access-Control-Allow-Origin", CORS_ORIGINS.includes("*") ? "*" : origin);
-  if (!CORS_ORIGINS.includes("*")) res.setHeader("Vary", "Origin");
+  res.setHeader("Vary", "Origin");
+  if (!isOriginAllowed(CORS_POLICY, origin)) return;
+  res.setHeader("Access-Control-Allow-Origin", corsAllowOriginValue(CORS_POLICY, origin));
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader(
     "Access-Control-Allow-Headers",
     "Authorization, Content-Type, x-api-key, x-goog-api-key, x-alo-compression, anthropic-version"
   );
   res.setHeader("Access-Control-Max-Age", "600");
+  // Deliberately no Access-Control-Allow-Credentials: /v1 auth is by
+  // explicit Authorization/x-api-key headers from approved origins only.
 }
 
 app.use("/v1", (req, res, next) => {

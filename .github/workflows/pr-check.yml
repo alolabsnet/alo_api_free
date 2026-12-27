@@ -35,8 +35,14 @@ jobs:
       - name: Production advisory gate (critical/high)
         run: node scripts/audit-gate.mjs
 
+      - name: Security architecture guard
+        run: npm run check:architecture
+
       - name: Unit tests
         run: npm run test:unit
+
+      - name: Security coverage gate
+        run: npm run check:coverage
 
       - name: Production build
         run: npm run build

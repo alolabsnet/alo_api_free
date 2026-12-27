@@ -1,62 +1,91 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import http from "http";
+import type { AddressInfo } from "net";
 import { useTempGatewayDataDir } from "../helpers/env";
 
 let engine: typeof import("../../src/core/gateway/gatewayEngine");
 let store: typeof import("../../src/core/gateway/gatewayStore");
-const originalFetch = globalThis.fetch;
-const calls: Array<{ url: string; model: string }> = [];
+let server: http.Server;
+let baseUrl = "";
+const calls: Array<{ url: string; model: string; auth?: string }> = [];
+type MockMode = "primary500" | "all503" | "all401";
+let mode: MockMode = "primary500";
 
 before(async () => {
   useTempGatewayDataDir("alo-failover-");
   store = await import("../../src/core/gateway/gatewayStore");
   engine = await import("../../src/core/gateway/gatewayEngine");
 
-  // Stub the upstream: first account returns 500, second returns a valid payload.
-  globalThis.fetch = (async (input: any, init?: any) => {
-    const url = typeof input === "string" ? input : input.url;
-    const body = init?.body ? JSON.parse(init.body) : {};
-    calls.push({ url, model: body.model });
-    if (calls.length === 1) {
-      return new Response(JSON.stringify({ error: { message: "upstream exploded" } }), {
-        status: 500,
-        headers: { "content-type": "application/json" }
-      });
-    }
-    return new Response(
-      JSON.stringify({
-        choices: [{ message: { content: "recovered answer" } }],
-        usage: { prompt_tokens: 11, completion_tokens: 7 }
-      }),
-      { status: 200, headers: { "content-type": "application/json" } }
-    );
-  }) as typeof fetch;
+  // Real local mock upstream (no global-fetch stubbing): the gateway must
+  // reach it through the pinned outbound transport under the local-provider
+  // policy ("custom" provider). First account (sk-primary) returns 500,
+  // second returns a valid payload.
+  server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c.toString()));
+    req.on("end", () => {
+      let model = "";
+      try {
+        model = JSON.parse(body).model;
+      } catch {
+        /* ignore */
+      }
+      calls.push({ url: req.url || "/", model, auth: req.headers.authorization });
+      const auth = req.headers.authorization || "";
+      if (mode === "all503") {
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "still down" } }));
+        return;
+      }
+      if (mode === "all401") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "bad key" } }));
+        return;
+      }
+      if (auth.includes("sk-primary")) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "upstream exploded" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: "recovered answer" } }],
+          usage: { prompt_tokens: 11, completion_tokens: 7 }
+        })
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   await store.upsertProviderAccount({
-    provider: "openai",
+    provider: "custom",
     label: "primary",
     secretKey: "sk-primary",
     priority: 1,
-    baseUrl: "https://api.openai.com"
+    baseUrl
   });
   await store.upsertProviderAccount({
-    provider: "openai",
+    provider: "custom",
     label: "secondary",
     secretKey: "sk-secondary",
     priority: 2,
-    baseUrl: "https://api.openai.com"
+    baseUrl
   });
 });
 
 after(() => {
-  globalThis.fetch = originalFetch;
+  server?.close();
 });
 
 describe("provider failover accounting", () => {
   it("fails over to the next account and reports it", async () => {
+    mode = "primary500";
     calls.length = 0;
     const result = await engine.executeGatewayChat({
-      model: "gpt-4o",
+      model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
       aloKeyId: "key-test",
@@ -68,6 +97,7 @@ describe("provider failover accounting", () => {
     assert.equal(result.trace.length, 2);
     assert.equal(result.trace[0].status, "error");
     assert.equal(result.trace[1].status, "ok");
+    assert.equal(calls.length, 2, "both attempts reached the mock upstream");
   });
 
   it("records exactly one ledger row per request, marked as failover", async () => {
@@ -81,10 +111,9 @@ describe("provider failover accounting", () => {
   });
 
   it("reports a clean failure when every upstream target fails", async () => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ error: { message: "still down" } }), { status: 503 })) as typeof fetch;
+    mode = "all503";
     const result = await engine.executeGatewayChat({
-      model: "gpt-4o",
+      model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
       aloKeyId: "key-fail",
@@ -99,16 +128,15 @@ describe("provider failover accounting", () => {
   });
 
   it("marks an account unhealthy on 401 so it is skipped afterwards", async () => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ error: { message: "bad key" } }), { status: 401 })) as typeof fetch;
+    mode = "all401";
     await engine.executeGatewayChat({
-      model: "gpt-4o",
+      model: "custom:gpt-4o",
       messages: [{ role: "user", content: "hello" }],
       protocol: "openai",
       aloKeyId: "key-401",
       aloKeyName: "401"
     });
-    const accounts = store.loadGatewayStore().accounts.filter((a) => a.provider === "openai");
+    const accounts = store.loadGatewayStore().accounts.filter((a) => a.provider === "custom");
     assert.ok(accounts.some((a) => a.healthStatus === "needs_reauth"));
   });
 });

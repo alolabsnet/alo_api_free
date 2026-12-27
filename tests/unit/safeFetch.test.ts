@@ -214,3 +214,35 @@ describe("Scraper uses the SSRF-safe path (model-driven tool calls)", () => {
     assert.match(out2, /Refused url|Scraping Error/, out2);
   });
 });
+
+describe("safeFetch IPv6 transition forms", () => {
+  it("refuses IPv4-compatible spellings of loopback/metadata targets", async () => {
+    await assert.rejects(() => safeFetch("http://[::127.0.0.1]/"), /Refused url:/);
+    await assert.rejects(() => safeFetch("http://[::7f00:1]/"), /Refused url:/); // hex compatible form
+    await assert.rejects(() => safeFetch("http://[::169.254.169.254]/latest/meta-data/", { allowPrivate: true }), /Refused url:/);
+    await assert.rejects(() => safeFetch("http://[::a9fe:a9fe]/", { allowPrivate: true }), /Refused url:/);
+  });
+
+  it("refuses NAT64 and translated spellings of private/metadata targets", async () => {
+    await assert.rejects(() => safeFetch("http://[64:ff9b::a9fe:a9fe]/", { allowPrivate: true }), /Refused url:/);
+    await assert.rejects(() => safeFetch("http://[64:ff9b:1:a9fe:a9fe::]/", { allowPrivate: true }), /Refused url:/);
+    await assert.rejects(() => safeFetch("http://[::ffff:0:127.0.0.1]/"), /Refused url:/);
+    await assert.rejects(() => safeFetch("http://[::ffff:0:0:0:127.0.0.1]/"), /Refused url:/);
+  });
+
+  it("refuses a redirect hop to an IPv4-compatible metadata target", async () => {
+    const m = await mock((_req, res) => {
+      res.writeHead(302, { location: "http://[::169.254.169.254]/latest/meta-data/" });
+      res.end();
+    });
+    await assert.rejects(
+      () => safeFetch(`http://127.0.0.1:${m.port}/evil`, { allowPrivate: true }),
+      /Refused url:.*metadata/i
+    );
+  });
+
+  it("Scraper refuses IPv4-compatible metadata targets", async () => {
+    const out = await Scraper.scrape("http://[::169.254.169.254]/latest/meta-data/");
+    assert.match(out, /Refused url|Scraping Error/, out);
+  });
+});

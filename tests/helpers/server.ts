@@ -62,6 +62,9 @@ export async function startTestServer(overrides: Record<string, string> = {}): P
       ALO_LOG_DIR: dataDir,
       // Deliberately no provider keys: the relay must not have ambient credentials.
       ALO_ALLOW_PRIVATE_UPSTREAM: "false",
+      // Explicit production CORS allowlist (the wildcard default is rejected
+      // in production now); CORS-surface tests override per-suite as needed.
+      CORS_ALLOWED_ORIGINS: "https://app.example.com",
       // Per-suite overrides (tests must opt in explicitly, e.g. loopback mocks).
       ...overrides
     },

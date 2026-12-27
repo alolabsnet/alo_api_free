@@ -44,6 +44,8 @@ import {
   verifyAccountConnection
 } from "./gatewayEngine";
 import { checkUpstreamUrl } from "../security/ssrf";
+import { outboundFetch } from "../security/outboundTransport";
+import { LOCAL_AI_PROVIDERS, OUTBOUND_LIMITS } from "../security/securityPolicy";
 import { requireAdminOrSession } from "../security/auth";
 import { readVaultKey, readVaultKeys } from "../security/credentialVault";
 import { wrapAsyncRoutes } from "../utils/asyncRoute";
@@ -86,7 +88,7 @@ const IMAGE_GEN_MODEL_ID = "imagen-3.0-generate-002";
 // explicitly authorized local-AI integrations. Every other provider's
 // baseUrl must be a public address — no blanket allowPrivate:true on this
 // control plane (Phase 4).
-const LOCAL_AI_PROVIDERS = new Set(["ollama", "lmstudio", "vllm", "custom"]);
+// LOCAL_AI_PROVIDERS now lives in securityPolicy.ts (single source of truth).
 
 async function rejectUnsafeUrl(url: string, allowPrivate = false): Promise<string | null> {
   const result = await checkUpstreamUrl(url, { allowPrivate, allowHttp: true });
@@ -445,14 +447,14 @@ export function createUnifiedGatewayV1Router() {
     ]) {
       if (!c.apiKey) continue;
       try {
-        const r = await fetch(c.url, {
+        const r = await outboundFetch(c.url, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${c.apiKey}`
           },
           body: JSON.stringify({ model, input }),
-          signal: AbortSignal.timeout(20000)
+          timeoutMs: 20000
         });
         if (r.ok) {
           const data = await r.json();
@@ -719,9 +721,9 @@ export function createUnifiedGatewayV1Router() {
       const apiKey = googleCandidates[0]?.apiKey || "";
       if (apiKey) {
         try {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/${job.operationName}`, {
+          const r = await outboundFetch(`https://generativelanguage.googleapis.com/v1beta/${job.operationName}`, {
             headers: { "x-goog-api-key": apiKey },
-            signal: AbortSignal.timeout(10000)
+            timeoutMs: 10000
           });
           if (r.ok) {
             const op = await r.json();
@@ -757,11 +759,11 @@ export function createUnifiedGatewayV1Router() {
     const openaiAcct = await getCandidateAccountsForProvider("openai", "priority_failover")[0];
     if (openaiAcct?.apiKey) {
       try {
-        const r = await fetch("https://api.openai.com/v1/audio/speech", {
+        const r = await outboundFetch("https://api.openai.com/v1/audio/speech", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${openaiAcct.apiKey}` },
           body: JSON.stringify({ model, input, voice }),
-          signal: AbortSignal.timeout(25000)
+          timeoutMs: 25000
         });
         if (r.ok) {
           const buf = Buffer.from(await r.arrayBuffer());
@@ -1307,7 +1309,10 @@ export function createGatewayControlRouter() {
       region: body.region || "custom",
       healthy: Boolean(body.healthy),
       lastCheckedAt: body.lastCheckedAt,
-      isActive: body.isActive !== false
+      isActive: body.isActive !== false,
+      // Persist the operator's private-space opt-in so probes enforce the
+      // same policy that registration validated.
+      allowPrivate: (body as { allowPrivate?: boolean }).allowPrivate === true
     });
     return res.json({ success: true, proxy: saved, state: getPublicGatewaySnapshot() });
   });
@@ -1316,7 +1321,8 @@ export function createGatewayControlRouter() {
     const store = loadGatewayStore();
     const proxy = store.proxies.find((p) => p.id === req.params.id);
     if (!proxy) return res.status(404).json({ success: false, error: "Proxy node not found." });
-    if (!isSafeUpstreamUrl(proxy.url)) {
+    const allowPrivate = proxy.allowPrivate === true;
+    if (!isSafeUpstreamUrl(proxy.url, allowPrivate)) {
       return res.status(400).json({ success: false, error: "Unsafe proxy URL." });
     }
 
@@ -1328,8 +1334,14 @@ export function createGatewayControlRouter() {
       : `${proxy.url}/v1/models`;
 
     try {
-      const r = await fetch(probeUrl, { signal: AbortSignal.timeout(4000) });
-      proxy.healthy = r.ok;
+      const r = await outboundFetch(probeUrl, {
+        allowPrivate,
+        allowHttp: true,
+        timeoutMs: OUTBOUND_LIMITS.proxyProbeTimeoutMs
+      });
+      const probeOk = r.ok;
+      await r.arrayBuffer().catch(() => new ArrayBuffer(0)); // drain so the socket closes promptly
+      proxy.healthy = probeOk;
       proxy.latencyMs = Date.now() - start;
       proxy.lastCheckedAt = new Date().toISOString();
       await upsertProxyNode(proxy);

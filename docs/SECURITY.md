@@ -10,7 +10,7 @@ Untrusted                    │ Boundary                    │ Trusted
 ─────────────────────────────┼─────────────────────────────┼──────────────────────
 /v1 callers with an ALO key  │ scope + quota + allowlist   │ gateway engine
 console users                │ admin session / admin token │ /api routes
-user-supplied URLs           │ SSRF guard (DNS-aware)      │ outbound fetch
+user-supplied URLs           │ SSRF guard + pinned transport│ outbound fetch
 generated code               │ node --permission + sandbox │ host
 workspace file paths         │ realpath containment        │ repository files
 browser console              │ never holds credentials     │ server vault
@@ -25,7 +25,11 @@ usable plaintext key. Each key carries:
 - `scopes` — `chat`, `image`, `video`, `audio`, `embeddings`, `tools`, `admin`.
   `admin` implies all; nothing else implies `admin`.
 - `allowedModels` — optional exact-match allowlist.
-- `rpmLimit` and `dailyTokenQuota` — enforced per key, with a UTC midnight roll.
+- `rpmLimit` and `dailyTokenQuota` — enforced per key. The UTC daily window
+  rolls transactionally: the roll and its persistence are one synchronous
+  unit, concurrent verifications are idempotent, and if the roll cannot be
+  persisted the key fails closed with 503 instead of serving a quota decision
+  from unrecorded state. Lifetime counters are never reset by a roll.
 - `isActive` — revocation is immediate.
 
 Query-string credentials are rejected. This is deliberate: URLs end up in access
@@ -72,32 +76,80 @@ removed, with legacy entries purged on boot.
 
 ## Code sandbox
 
-User-submitted code never runs with the server's privileges:
+Both execution entry points — `POST /api/code/sandbox` and the
+`code_execution_tool` agent tool — run through the single shared runner in
+`src/core/security/sandboxRunner.ts`. User-submitted code never runs with the
+server's privileges:
 
 - `node --permission --allow-fs-read=<sandbox> --allow-fs-write=<sandbox>`, so the
-  runtime denies filesystem access outside the sandbox root;
-- `unshare -rn` (when available) drops the network namespace;
+  runtime denies filesystem access outside the per-run sandbox root;
+- `unshare -rn` (probed at runtime) drops the network namespace where the host
+  permits it; the isolation actually in effect is reported back in the
+  response/logs rather than assumed;
 - source is rejected if it references `child_process`, `worker_threads`,
-  `vm`, `process.binding`, `require`, or a dynamic `import()` — including
-  string-concatenated forms, because the check runs on the source text;
-- 10 second wall-clock limit, 512 KB output cap, SIGKILL on overrun.
+  `vm`, `process.binding`, or a dynamic `import()` — the check is fast
+  feedback only; the permission model is the boundary;
+- scrubbed environment (no server secrets), `execFile` without a shell,
+  10 second wall-clock limit, 512 KB output cap, SIGKILL on overrun, per-run
+  temp directory cleaned up afterwards.
 
 Defence in depth: even if the source filter misses a construct, the permission
-model and the network namespace still bound the damage.
+model and the network namespace still bound the damage. See
+`SANDBOX_SECURITY_POLICY.md`.
 
-## SSRF
+## SSRF and outbound HTTP
 
-Every user-supplied URL is checked twice:
+All server-side outbound HTTP goes through one of two pinned transports in
+`src/core/security/` — `outboundFetch` (streaming) and `safeFetch`
+(buffering). Neither validates-then-calls global `fetch()`:
 
 1. **Syntax** — only `http`/`https`, no embedded credentials, no metadata
    hostnames (`169.254.169.254`, `metadata.google.internal`, …).
-2. **Resolution** — the hostname is resolved and every answer must be public.
-   A hostname that resolves to `127.0.0.1` is rejected even if the URL looks
-   public.
+2. **Byte-level address classification** — IPv4 and IPv6 addresses are parsed
+   to bytes and classified (loopback, private, link-local, CGNAT, multicast,
+   documentation, reserved, unspecified). IPv6 transition forms that embed an
+   IPv4 address — IPv4-compatible `::a.b.c.d`, IPv4-mapped `::ffff:a.b.c.d`,
+   IPv4-translated `::ffff:0:0:a.b.c.d`, NAT64 `64:ff9b::/96` and local-use
+   `64:ff9b:1::/48`, 6to4, ISATAP — are classified by their embedded IPv4
+   address, so `::127.0.0.1` and `64:ff9b::a9fe:a9fe` cannot smuggle a
+   private target past the guard.
+3. **Resolution + pinning** — the hostname is resolved once per request; every
+   answer must pass classification, and the connection is dialed directly to
+   the validated IP (TLS SNI/Host preserved for names; certificate
+   verification always on). A second resolution cannot swap the target
+   (no DNS-rebinding window), and `NODE_USE_ENV_PROXY` cannot reroute the dial.
+4. **Redirects** — followed manually, each hop re-validated and re-pinned,
+   capped at 5 (HTTP 508 beyond that), with `Authorization`, `x-api-key` and
+   `Cookie` stripped on cross-origin hops.
 
 `ALO_ALLOW_PRIVATE_UPSTREAM=true` permits private/loopback targets for operators
 who intentionally front a local model server. Metadata addresses remain blocked
-regardless.
+regardless — including when embedded in a mapped/translated/NAT64 form.
+
+Which providers may use private addresses at all is centralized in
+`src/core/security/securityPolicy.ts`: explicit local-AI providers (Ollama,
+LM Studio, vLLM, custom) and built-in loopback sidecars (default endpoints
+only) may; every other provider base URL must be public. See
+`OUTBOUND_HTTP_POLICY.md` for the full policy. A CI guard
+(`scripts/check-security-architecture.mjs`) fails the build if server code
+reintroduces raw `fetch()` or shell `exec()` outside the approved modules.
+
+## CORS (`/v1`)
+
+Browser access to the public API is controlled by `CORS_ALLOWED_ORIGINS`:
+
+- **Production:** only an explicit, validated origin allowlist is honoured.
+  `*` is rejected (with a startup warning), malformed entries are dropped,
+  and arbitrary origins are never reflected. With no valid origins configured
+  CORS is disabled entirely — server-to-server SDK clients are unaffected,
+  because CORS only gates browsers.
+- **Development:** an explicitly configured allowlist (including `*` for local
+  tooling) is honoured; unconfigured, the usual localhost dev origins are
+  allowed.
+
+No `Access-Control-Allow-Credentials` is emitted; `/v1` auth is by explicit
+`Authorization`/`x-api-key` headers from approved origins only. The `/api`
+console surface emits no CORS headers (same-origin only).
 
 ## Logging and redaction
 
