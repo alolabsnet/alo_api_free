@@ -527,22 +527,49 @@ export function loadState(): GatewayDatabaseState {
 }
 
 function syncEnvProviderFlags(state: GatewayDatabaseState): void {
-  const hasGeminiEnv = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const hasOpenRouterEnv = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const hostEnvKeys: Record<string, string> = {
+    'generativelanguage.googleapis.com': 'GEMINI_API_KEY',
+    'openrouter.ai': 'OPENROUTER_API_KEY',
+    'api.anthropic.com': 'ANTHROPIC_API_KEY',
+    'api.openai.com': 'OPENAI_API_KEY',
+    'api.groq.com': 'GROQ_API_KEY',
+    'api.cerebras.ai': 'CEREBRAS_API_KEY',
+    'models.inference.ai.azure.com': 'GITHUB_MODELS_TOKEN',
+    'api.mistral.ai': 'MISTRAL_API_KEY',
+    'api.cohere.ai': 'COHERE_API_KEY',
+    'integrate.api.nvidia.com': 'NVIDIA_API_KEY',
+    'router.huggingface.co': 'HF_TOKEN',
+    'api.sambanova.ai': 'SAMBANOVA_API_KEY',
+    'api.siliconflow.cn': 'SILICONFLOW_API_KEY',
+    'llm.chutes.ai': 'CHUTES_API_KEY',
+    'api.cloudflare.com': 'CLOUDFLARE_API_TOKEN',
+    'api.together.xyz': 'TOGETHER_API_KEY',
+    'api.fireworks.ai': 'FIREWORKS_API_KEY',
+    'api.deepseek.com': 'DEEPSEEK_API_KEY',
+    'api.x.ai': 'XAI_API_KEY',
+    'api-inference.modelscope.cn': 'MODELSCOPE_API_KEY',
+    'api.scaleway.ai': 'SCW_SECRET_KEY',
+    'api.kilo.ai': 'KILO_API_KEY',
+    'api.unorouter.com': 'UNOROUTER_API_KEY',
+    'api.novita.ai': 'NOVITA_API_KEY',
+    'api.tokenfactory.nebius.com': 'NEBIUS_API_KEY',
+  };
+
   for (const p of state.providers) {
-    if (p.type === 'gemini') {
-      p.hasEnvKey = hasGeminiEnv;
-      if (!hasGeminiEnv && !p.hasStoredCredential) {
-        p.healthStatus = 'unconfigured';
-      }
-    }
-    if (p.type === 'openrouter') {
-      p.hasEnvKey = hasOpenRouterEnv;
-      if (!hasOpenRouterEnv && !p.hasStoredCredential) {
-        p.healthStatus = 'unconfigured';
-      }
-    }
     p.hasStoredCredential = state.providerCredentials.some((c) => c.providerId === p.id);
+    let envName: string | null = null;
+    try {
+      envName = hostEnvKeys[new URL(p.baseUrl).hostname.toLowerCase()] || null;
+    } catch {
+      envName = null;
+    }
+    const hasEnv = envName ? Boolean(process.env[envName]?.trim()) : false;
+    p.hasEnvKey = hasEnv;
+    if (p.requiresApiKey && !hasEnv && !p.hasStoredCredential) {
+      p.healthStatus = 'unconfigured';
+    } else if (p.healthStatus === 'unconfigured' && (hasEnv || p.hasStoredCredential || !p.requiresApiKey)) {
+      p.healthStatus = 'unknown';
+    }
   }
 }
 

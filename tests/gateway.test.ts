@@ -45,7 +45,13 @@ import {
   sanitizeCredentialForView,
 } from '../src/server/credentialPool.ts';
 import { PROVIDER_PRESETS } from '../src/server/providerPresets.ts';
-import type { CredentialPoolEntry, RequestLogRecord } from '../src/server/types.ts';
+import {
+  resolveProviderApiKey,
+  executeAnthropicRequest,
+  executeAnthropicStream,
+  discoverModelsFromProvider,
+} from '../src/server/providers.ts';
+import type { CredentialPoolEntry, ProviderRecord, ModelRecord, RequestLogRecord } from '../src/server/types.ts';
 
 function makeTestCred(overrides: Partial<CredentialPoolEntry> = {}): CredentialPoolEntry {
   const now = new Date().toISOString();
@@ -657,6 +663,196 @@ test('Ecosystem Hub includes free inference GitHub repos from audit', () => {
     'https://github.com/myshell-ai/openvoice',
   ]) {
     assert.ok(urls.has(expected), `Missing audited free repo/site: ${expected}`);
+  }
+});
+
+test('resolveProviderApiKey strictly isolates env secrets by official hostname (no OPENAI_API_KEY leakage)', () => {
+  resetStateCacheForTests();
+  const state = loadState();
+  const prevOpenAI = process.env.OPENAI_API_KEY;
+  const prevGroq = process.env.GROQ_API_KEY;
+  process.env.OPENAI_API_KEY = 'sk-openai-secret-only';
+  delete process.env.GROQ_API_KEY;
+  try {
+    const baseProv = (id: string, baseUrl: string): ProviderRecord => ({
+      id,
+      name: id,
+      type: 'openai',
+      baseUrl,
+      enabled: true,
+      priority: 5,
+      isLocal: false,
+      requiresApiKey: true,
+      hasEnvKey: false,
+      hasStoredCredential: false,
+      healthStatus: 'unknown',
+      healthMessage: '',
+      lastHealthCheckAt: null,
+      quotaStatus: { tier: '', note: '', remainingRequests: null, resetAt: null, source: 'policy_note' },
+      maxConcurrentRequests: 2,
+      cooldownSeconds: 30,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    assert.equal(resolveProviderApiKey(state, baseProv('p_openai', 'https://api.openai.com/v1')), 'sk-openai-secret-only');
+    assert.equal(resolveProviderApiKey(state, baseProv('p_groq', 'https://api.groq.com/openai/v1')), null);
+    assert.equal(resolveProviderApiKey(state, baseProv('p_custom', 'https://evil-proxy.example.com/v1')), null);
+
+    process.env.GROQ_API_KEY = 'gsk-groq-secret-only';
+    assert.equal(resolveProviderApiKey(state, baseProv('p_groq', 'https://api.groq.com/openai/v1')), 'gsk-groq-secret-only');
+  } finally {
+    if (prevOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAI;
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = prevGroq;
+  }
+});
+
+test('Anthropic adapter executes native /v1/messages with x-api-key and parses SSE text deltas', async () => {
+  const provider: ProviderRecord = {
+    id: 'prov_anth_test',
+    name: 'Anthropic Test',
+    type: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    enabled: true,
+    priority: 10,
+    isLocal: false,
+    requiresApiKey: true,
+    hasEnvKey: false,
+    hasStoredCredential: true,
+    healthStatus: 'healthy',
+    healthMessage: '',
+    lastHealthCheckAt: null,
+    quotaStatus: { tier: 'Paid', note: '', remainingRequests: null, resetAt: null, source: 'policy_note' },
+    maxConcurrentRequests: 2,
+    cooldownSeconds: 30,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const model: ModelRecord = {
+    id: 'anth:claude-test',
+    providerId: provider.id,
+    providerModelId: 'claude-sonnet-4-test',
+    displayName: 'Claude Test',
+    classification: 'paid_hosted',
+    validationStatus: 'validated',
+    enabled: true,
+    contextWindow: 200000,
+    inputModalities: ['text'],
+    outputModalities: ['text'],
+    capabilities: { toolCalling: true, vision: true, streaming: true, reasoning: true, structuredOutput: true },
+    pricing: { inputPerMillionUsd: 3, outputPerMillionUsd: 15, note: 'Test', source: 'policy_note' },
+    rateLimitNote: '',
+    availability: 'available',
+    priority: 10,
+    lastHealthCheckAt: null,
+    lastSuccessfulInferenceAt: null,
+    aliases: [],
+    notes: '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers || {}) as Record<string, string>;
+    calls.push({ url, headers });
+    const body = JSON.parse(String(init?.body || '{}')) as { stream?: boolean };
+    if (body.stream) {
+      const sse = [
+        'data: {"type":"message_start","message":{"usage":{"input_tokens":12}}}',
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}',
+        'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Anthropic!"}}',
+        'data: {"type":"message_delta","usage":{"output_tokens":4}}',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n');
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'msg_anth_1',
+        content: [{ type: 'text', text: 'Native OK' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 10, output_tokens: 2 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const req = parseAnthropicRequest({ model: 'claude-sonnet-4-test', messages: [{ role: 'user', content: 'Hi' }] });
+    const out = await executeAnthropicRequest(provider, model, req, 'sk-ant-test', 5000);
+    assert.equal(out.text, 'Native OK');
+    assert.equal(out.usage.inputTokens, 10);
+    assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(calls[0].headers['x-api-key'], 'sk-ant-test');
+    assert.equal(calls[0].headers['anthropic-version'], '2023-06-01');
+
+    let streamed = '';
+    for await (const chunk of executeAnthropicStream(provider, model, req, 'sk-ant-test', 5000)) {
+      if (chunk.type === 'text') streamed += chunk.text;
+    }
+    assert.equal(streamed, 'Hello Anthropic!');
+    assert.equal(calls[1].url, 'https://api.anthropic.com/v1/messages');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('discoverModelsFromProvider avoids double /v1 on vLLM and filters malformed model entries', async () => {
+  resetStateCacheForTests();
+  const state = loadState();
+  const vllmProv: ProviderRecord = {
+    id: 'prov_vllm_slash',
+    name: 'vLLM Slash',
+    type: 'vllm',
+    baseUrl: 'http://127.0.0.1:8000/v1/',
+    enabled: true,
+    priority: 1,
+    isLocal: true,
+    requiresApiKey: false,
+    hasEnvKey: false,
+    hasStoredCredential: false,
+    healthStatus: 'unknown',
+    healthMessage: '',
+    lastHealthCheckAt: null,
+    quotaStatus: { tier: 'Local', note: '', remainingRequests: null, resetAt: null, source: 'policy_note' },
+    maxConcurrentRequests: 2,
+    cooldownSeconds: 20,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const openaiProv: ProviderRecord = {
+    ...vllmProv,
+    id: 'prov_oai_filter',
+    name: 'OpenAI Filter',
+    type: 'openai',
+    baseUrl: 'https://api.groq.com/openai/v1/',
+    isLocal: false,
+  };
+  const seenUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    seenUrls.push(String(input));
+    return new Response(
+      JSON.stringify({ data: [{ id: 'valid-model' }, { id: '' }, {}] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await discoverModelsFromProvider(state, vllmProv);
+    assert.equal(seenUrls[0], 'http://127.0.0.1:8000/v1/models');
+    const disc = await discoverModelsFromProvider(state, openaiProv);
+    assert.equal(seenUrls[1], 'https://api.groq.com/openai/v1/models');
+    assert.equal(disc.discovered.length, 1);
+    assert.equal(disc.discovered[0].providerModelId, 'valid-model');
+    assert.equal(disc.discovered[0].enabled, false);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
 

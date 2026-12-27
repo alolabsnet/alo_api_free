@@ -117,6 +117,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   const reqId = `req_${crypto.randomUUID().slice(0, 12)}`;
   res.locals.requestId = reqId;
   res.setHeader('X-ALO-Request-Id', reqId);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
@@ -3345,10 +3347,29 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/admin/') ||
+        req.path.startsWith('/v1/')
+      ) {
+        res.status(404).json({ error: 'API endpoint not found.', path: req.path });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  // Global sanitized error handler (catches malformed JSON SyntaxError & unexpected route failures)
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    if (err?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+    res.status(status).json({ error: sanitizeLogMessage(err?.message || 'Internal server error.') });
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
