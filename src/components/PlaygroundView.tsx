@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { Send, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ModelItem, ThinkingAnalysisResult, RouteAlias } from '../types';
-import { apiFetch } from '../api';
+import { apiFetch, getAdminToken } from '../api';
 
 interface PlaygroundViewProps {
   models: ModelItem[];
   onUpdated: () => Promise<void>;
+  isAdmin?: boolean;
+  onRequireAdmin?: () => void;
 }
 
 type Mode = 'anthropic' | 'openai' | 'thinking';
 
-export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
+export function PlaygroundView({ models, onUpdated, isAdmin = false, onRequireAdmin }: PlaygroundViewProps) {
   const [mode, setMode] = useState<Mode>('anthropic');
   const [selectedModel, setSelectedModel] = useState<string>('alo-auto');
   const [systemPrompt, setSystemPrompt] = useState('You are a concise, precise engineering assistant.');
@@ -48,6 +50,8 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
       if (mode === 'thinking') {
         const res = await apiFetch<ThinkingAnalysisResult>('/api/thinking/analyze', {
           method: 'POST',
+          requireAdmin: true,
+          timeoutMs: 300_000,
           body: JSON.stringify({
             prompt: userPrompt.trim(),
             includeGatewaySnapshot: includeSnapshot,
@@ -74,9 +78,13 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
               };
 
         if (streamEnabled) {
+          const adminToken = getAdminToken();
           const resp = await fetch('/api/playground/run', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+            },
             body: JSON.stringify({ protocol: mode, payload }),
           });
           setRequestId(resp.headers.get('x-alo-request-id'));
@@ -152,6 +160,8 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
         } else {
           const res = await apiFetch<unknown>('/api/playground/run', {
             method: 'POST',
+            requireAdmin: true,
+            timeoutMs: 300_000,
             body: JSON.stringify({ protocol: mode, payload }),
           });
           setRawResponse(JSON.stringify(res, null, 2));
@@ -169,6 +179,16 @@ export function PlaygroundView({ models, onUpdated }: PlaygroundViewProps) {
 
   return (
     <div className="space-y-6">
+      {!isAdmin && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-200 flex flex-wrap items-center gap-3">
+          <span>Playground, Decisions, and Thinking calls spend server provider quota, so they require an admin session.</span>
+          {onRequireAdmin && (
+            <button type="button" onClick={onRequireAdmin} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-500">
+              Unlock Admin Access
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">

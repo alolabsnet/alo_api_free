@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
   loadState,
@@ -12,6 +13,7 @@ import {
   appendRequestLog,
   appendValidationRun,
   getOrCreateCircuitBreaker,
+  getCircuitBreakerState,
 } from './src/server/store.ts';
 import {
   encryptCredential,
@@ -26,10 +28,14 @@ import {
   verifyUserSession,
   revokeUserSession,
   validateProviderBaseUrl,
+  validateProviderBaseUrlResolved,
   extractAuthKeyFromHeaders,
   checkRateLimit,
   sanitizeLogMessage,
   timingSafeEqualHex,
+  performDummyPasswordVerify,
+  assertEncryptionKeyConfiguredForProduction,
+  hasConfiguredEncryptionKey,
 } from './src/server/security.ts';
 import {
   checkProviderHealth,
@@ -107,8 +113,16 @@ import type {
 
 const PORT = Number(process.env.PORT || 3000);
 const app = express();
-app.set('trust proxy', 1);
+{
+  // TRUST_PROXY: 'true' | hop count (e.g. '1') | comma-separated proxy CIDRs/IPs.
+  // Defaults to 1 (single reverse proxy such as nginx/Caddy in front).
+  const tp = process.env.TRUST_PROXY?.trim();
+  const trustProxyValue: boolean | number | string =
+    tp === undefined || tp === '' ? 1 : tp === 'true' ? true : tp === 'false' ? false : Number.isFinite(Number(tp)) ? Number(tp) : tp;
+  app.set('trust proxy', trustProxyValue);
+}
 app.disable('x-powered-by');
+app.disable('etag');
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
 
@@ -120,18 +134,64 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Safe CORS: allow same-origin and explicit configured origins without wildcard on auth routes
+// Security headers on every response (API + served SPA).
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' data: https:",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join('; ')
+  );
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// Exact-match CORS: parse the Origin and compare origins (scheme+host+port).
+// Prefix matching on strings would let https://ai.alolabs.net.evil.com slip through.
+function allowedCorsOrigins(): string[] {
+  const raw = [
+    process.env.APP_URL,
+    process.env.ALO_APP_URL,
+    process.env.ALO_AI_GATEWAY_URL,
+    ...(process.env.ALO_CORS_ORIGINS ? process.env.ALO_CORS_ORIGINS.split(',') : []),
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ].filter((v): v is string => Boolean(v && v.trim()));
+  const origins = new Set<string>();
+  for (const entry of raw) {
+    try {
+      origins.add(new URL(entry.trim()).origin);
+    } catch {
+      // ignore malformed allowlist entries
+    }
+  }
+  return [...origins];
+}
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
   if (origin) {
-    const allowed = [
-      process.env.APP_URL,
-      process.env.ALO_APP_URL,
-      process.env.ALO_AI_GATEWAY_URL,
-      'http://localhost:3000',
-      'http://127.0.0.1:3000',
-    ].filter(Boolean);
-    if (allowed.some((a) => a && origin.startsWith(a.replace(/\/$/, '')))) {
+    let originValue: string | null = null;
+    try {
+      originValue = new URL(origin).origin;
+    } catch {
+      originValue = null;
+    }
+    if (originValue && allowedCorsOrigins().includes(originValue)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
@@ -144,6 +204,23 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   }
   next();
 });
+
+/**
+ * Express 4 does not forward rejected promises from async handlers to the
+ * error middleware. Wrap every async route so failures become JSON errors
+ * instead of hung requests.
+ */
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+function clientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || 'local';
+}
 
 // Helpers for auth
 function getAdminBearerToken(req: Request): string | null {
@@ -290,7 +367,23 @@ function sanitizeApiKeyForView(k: ApiKeyRecord) {
   };
 }
 
+let metricsCache: { at: number; key: string; value: ReturnType<typeof computeAggregateMetricsUncached> } | null = null;
+
 function computeAggregateMetrics() {
+  const state = loadState();
+  // Short-lived cache: public overview is unauthenticated, so repeated hits
+  // must not re-scan/sort the full log set on every request.
+  const key = `${state.requestLogs.length}|${state.providers.length}|${state.models.length}|${state.apiKeys.length}`;
+  const now = Date.now();
+  if (metricsCache && metricsCache.key === key && now - metricsCache.at < 2000) {
+    return metricsCache.value;
+  }
+  const value = computeAggregateMetricsUncached();
+  metricsCache = { at: now, key, value };
+  return value;
+}
+
+function computeAggregateMetricsUncached() {
   const state = loadState();
   const logs = state.requestLogs;
   const totalRequests = logs.length;
@@ -404,7 +497,7 @@ app.get('/v1/providers', (_req, res) => {
   res.json({
     data: state.providers.map((p) => ({
       ...sanitizeProviderForPublic(p),
-      circuitState: getOrCreateCircuitBreaker(state, p.id).state,
+      circuitState: getCircuitBreakerState(state, p.id),
     })),
   });
 });
@@ -414,7 +507,7 @@ app.get('/v1/models/availability', (_req, res) => {
   res.json({
     timestamp: new Date().toISOString(),
     models: state.models.map((m) => {
-      const cb = getOrCreateCircuitBreaker(state, m.providerId);
+      const cbState = getCircuitBreakerState(state, m.providerId);
       const prov = state.providers.find((p) => p.id === m.providerId);
       return {
         id: m.id,
@@ -423,7 +516,7 @@ app.get('/v1/models/availability', (_req, res) => {
         validationStatus: m.validationStatus,
         availability: m.availability,
         providerHealth: prov?.healthStatus || 'unknown',
-        circuitState: cb.state,
+        circuitState: cbState,
         lastHealthCheckAt: m.lastHealthCheckAt,
         lastSuccessfulInferenceAt: m.lastSuccessfulInferenceAt,
       };
@@ -448,6 +541,76 @@ app.get('/v1/usage', (req, res) => {
 
 // --- Unified Inference Execution Pipeline ---
 
+/**
+ * Single builder for inference request-log records. Previously the same
+ * ~25-field literal was copy-pasted at every exit path of the pipeline and
+ * had already started to drift (credential attribution missing on some
+ * paths). Common fields are derived here; callers pass only what varies.
+ */
+function buildRequestLogRecord(args: {
+  unified: UnifiedInferenceRequest;
+  keyRecord: ApiKeyRecord | null;
+  requestId: string;
+  started: number;
+  resolvedAlias: RouteAlias | null;
+  fields: {
+    selectedProviderId: string | null;
+    selectedModelId: string | null;
+    selectedCredentialId?: string | null;
+    selectedCredentialLabel?: string | null;
+    routingDecision: string;
+    fallbackAttempts: RequestLogRecord['fallbackAttempts'];
+    fallbackReason?: string | null;
+    classification: RequestLogRecord['classification'];
+    isLocal: boolean;
+    streamed: boolean;
+    httpStatus: number;
+    inputTokens: number;
+    outputTokens: number;
+    tokenAccounting: RequestLogRecord['tokenAccounting'];
+    estimatedCostUsd?: number;
+    stopReason: string;
+    diagnosticCategory: RequestLogRecord['diagnosticCategory'];
+    errorMessage: string | null;
+  };
+}): RequestLogRecord {
+  const f = args.fields;
+  return {
+    id: `log_${crypto.randomUUID().slice(0, 8)}`,
+    requestId: args.requestId,
+    timestamp: new Date().toISOString(),
+    protocol: args.unified.protocol,
+    keyId: args.keyRecord?.id || null,
+    keyPrefix: args.keyRecord?.prefix || null,
+    requestedModel: args.unified.requestedModel,
+    resolvedAlias: args.resolvedAlias,
+    selectedProviderId: f.selectedProviderId,
+    selectedModelId: f.selectedModelId,
+    selectedCredentialId: f.selectedCredentialId || null,
+    selectedCredentialLabel: f.selectedCredentialLabel || null,
+    routingDecision: f.routingDecision,
+    fallbackAttempts: f.fallbackAttempts,
+    fallbackReason:
+      f.fallbackReason !== undefined
+        ? f.fallbackReason
+        : f.fallbackAttempts.length > 0
+          ? f.fallbackAttempts[f.fallbackAttempts.length - 1].reason
+          : null,
+    classification: f.classification,
+    isLocal: f.isLocal,
+    streamed: f.streamed,
+    httpStatus: f.httpStatus,
+    latencyMs: Date.now() - args.started,
+    inputTokens: f.inputTokens,
+    outputTokens: f.outputTokens,
+    tokenAccounting: f.tokenAccounting,
+    estimatedCostUsd: f.estimatedCostUsd ?? 0,
+    stopReason: f.stopReason,
+    diagnosticCategory: f.diagnosticCategory,
+    errorMessage: f.errorMessage,
+  };
+}
+
 async function executeUnifiedInference(
   req: Request,
   res: Response,
@@ -457,18 +620,32 @@ async function executeUnifiedInference(
   const state = loadState();
   const started = Date.now();
   const requestId = String(res.locals.requestId || `req_${crypto.randomUUID().slice(0, 12)}`);
+
+  // Client-disconnect propagation: if the downstream client goes away,
+  // abort the upstream provider call instead of burning tokens to completion
+  // while holding a concurrency slot. Swallow EPIPE-style write errors here;
+  // the abort path below handles logging/response decisions.
+  const abortController = new AbortController();
+  let responseFinished = false;
+  const onClientClose = () => {
+    if (!responseFinished && !res.writableEnded) {
+      abortController.abort(new Error('Client disconnected.'));
+    }
+  };
+  req.on('close', onClientClose);
+  res.on('error', () => undefined);
+  res.once('finish', () => {
+    responseFinished = true;
+    req.removeListener('close', onClientClose);
+  });
+  const clientDisconnected = () => abortController.signal.aborted;
+
   const selection = selectRoutingCandidates(state, unified, keyRecord);
 
   if (selection.candidates.length === 0) {
-    const logEntry: RequestLogRecord = {
-      id: `log_${crypto.randomUUID().slice(0, 8)}`,
-      requestId,
-      timestamp: new Date().toISOString(),
-      protocol: unified.protocol,
-      keyId: keyRecord?.id || null,
-      keyPrefix: keyRecord?.prefix || null,
-      requestedModel: unified.requestedModel,
-      resolvedAlias: selection.resolvedAlias,
+    const logEntry = buildRequestLogRecord({
+  unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+  fields: {
       selectedProviderId: null,
       selectedModelId: null,
       routingDecision: 'no_eligible_target',
@@ -478,7 +655,6 @@ async function executeUnifiedInference(
       isLocal: false,
       streamed: unified.stream,
       httpStatus: 503,
-      latencyMs: Date.now() - started,
       inputTokens: 0,
       outputTokens: 0,
       tokenAccounting: 'unavailable',
@@ -489,7 +665,9 @@ async function executeUnifiedInference(
         .slice(0, 3)
         .map((r) => `${r.modelId}: ${r.reason}`)
         .join(' | '),
-    };
+    
+  },
+});
     appendRequestLog(state, logEntry);
     saveState(state);
 
@@ -561,7 +739,8 @@ async function executeUnifiedInference(
           provider,
           model,
           unified,
-          state.routingPolicy.requestTimeoutMs
+          state.routingPolicy.requestTimeoutMs,
+          abortController.signal
         );
         const msgId = `msg_${crypto.randomUUID().slice(0, 12)}`;
         let totalOutputTokens = 0;
@@ -594,6 +773,10 @@ async function executeUnifiedInference(
           }
         }
 
+        if (clientDisconnected()) {
+          throw new Error('Client disconnected.');
+        }
+
         if (!streamedBytesStarted) {
           streamedBytesStarted = true;
           if (unified.protocol === 'anthropic') {
@@ -619,15 +802,9 @@ async function executeUnifiedInference(
           keyRecord.totalTokens += finalUsage.inputTokens + finalUsage.outputTokens;
           keyRecord.lastUsedAt = new Date().toISOString();
         }
-        appendRequestLog(state, {
-          id: `log_${crypto.randomUUID().slice(0, 8)}`,
-          requestId,
-          timestamp: new Date().toISOString(),
-          protocol: unified.protocol,
-          keyId: keyRecord?.id || null,
-          keyPrefix: keyRecord?.prefix || null,
-          requestedModel: unified.requestedModel,
-          resolvedAlias: selection.resolvedAlias,
+        appendRequestLog(state, buildRequestLogRecord({
+          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+          fields: {
           selectedProviderId: provider.id,
           selectedModelId: model.id,
           selectedCredentialId: activePoolCred?.id || null,
@@ -639,7 +816,6 @@ async function executeUnifiedInference(
           isLocal: provider.isLocal,
           streamed: true,
           httpStatus: 200,
-          latencyMs: Date.now() - started,
           inputTokens: finalUsage.inputTokens,
           outputTokens: finalUsage.outputTokens,
           tokenAccounting: finalUsage.source,
@@ -647,7 +823,9 @@ async function executeUnifiedInference(
           stopReason,
           diagnosticCategory: 'none',
           errorMessage: null,
-        });
+        
+          },
+        }));
         saveState(state);
         return;
       }
@@ -661,7 +839,8 @@ async function executeUnifiedInference(
             provider,
             model,
             unified,
-            state.routingPolicy.requestTimeoutMs
+            state.routingPolicy.requestTimeoutMs,
+            abortController.signal
           );
           recordProviderSuccess(state, provider.id, model.id);
           if (activePoolCred) {
@@ -673,15 +852,9 @@ async function executeUnifiedInference(
             keyRecord.totalTokens += output.usage.totalTokens;
             keyRecord.lastUsedAt = new Date().toISOString();
           }
-          appendRequestLog(state, {
-            id: `log_${crypto.randomUUID().slice(0, 8)}`,
-            requestId,
-            timestamp: new Date().toISOString(),
-            protocol: unified.protocol,
-            keyId: keyRecord?.id || null,
-            keyPrefix: keyRecord?.prefix || null,
-            requestedModel: unified.requestedModel,
-            resolvedAlias: selection.resolvedAlias,
+          appendRequestLog(state, buildRequestLogRecord({
+            unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+            fields: {
             selectedProviderId: provider.id,
             selectedModelId: model.id,
             selectedCredentialId: activePoolCred?.id || null,
@@ -693,7 +866,6 @@ async function executeUnifiedInference(
             isLocal: provider.isLocal,
             streamed: false,
             httpStatus: 200,
-            latencyMs: Date.now() - started,
             inputTokens: output.usage.inputTokens,
             outputTokens: output.usage.outputTokens,
             tokenAccounting: output.usage.source,
@@ -701,7 +873,9 @@ async function executeUnifiedInference(
             stopReason: output.stopReason,
             diagnosticCategory: 'none',
             errorMessage: null,
-          });
+          
+            },
+          }));
           saveState(state);
 
           if (unified.protocol === 'anthropic') {
@@ -712,15 +886,48 @@ async function executeUnifiedInference(
           return;
         } catch (err) {
           lastErr = err;
+          if (clientDisconnected()) throw err;
           const normalized = normalizeProviderError(err, provider);
           if (!normalized.retryable || attempt === maxRetries) {
             throw err;
           }
           await sleepMs(computeBackoffMs(attempt));
+          if (clientDisconnected()) throw lastErr;
         }
       }
       throw lastErr;
     } catch (err) {
+      if (clientDisconnected()) {
+        // Downstream client went away: the provider did not fail, so do not
+        // record a circuit-breaker failure or a credential error outcome.
+        releasePool();
+        appendRequestLog(state, buildRequestLogRecord({
+          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+          fields: {
+          selectedProviderId: provider.id,
+          selectedModelId: model.id,
+          selectedCredentialId: activePoolCred?.id || null,
+          selectedCredentialLabel: activePoolCred?.label || null,
+          routingDecision: 'client_disconnected',
+          fallbackAttempts,
+          fallbackReason: 'Client disconnected.',
+          classification: model.classification,
+          isLocal: provider.isLocal,
+          streamed: unified.stream,
+          httpStatus: 499,
+          inputTokens: unified.estimatedInputTokens,
+          outputTokens: 0,
+          tokenAccounting: 'estimated',
+          estimatedCostUsd: 0,
+          stopReason: 'error',
+          diagnosticCategory: 'streaming',
+          errorMessage: 'Client disconnected.',
+        
+          },
+        }));
+        saveState(state);
+        return;
+      }
       const normalized = normalizeProviderError(err, provider);
       recordProviderFailure(state, provider.id, normalized.message);
       if (activePoolCred) {
@@ -741,15 +948,9 @@ async function executeUnifiedInference(
 
       // Streaming safety rule: NEVER restart onto a different model after chunks already started
       if (unified.stream && streamedBytesStarted) {
-        appendRequestLog(state, {
-          id: `log_${crypto.randomUUID().slice(0, 8)}`,
-          requestId,
-          timestamp: new Date().toISOString(),
-          protocol: unified.protocol,
-          keyId: keyRecord?.id || null,
-          keyPrefix: keyRecord?.prefix || null,
-          requestedModel: unified.requestedModel,
-          resolvedAlias: selection.resolvedAlias,
+        appendRequestLog(state, buildRequestLogRecord({
+          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+          fields: {
           selectedProviderId: provider.id,
           selectedModelId: model.id,
           selectedCredentialId: activePoolCred?.id || null,
@@ -761,7 +962,6 @@ async function executeUnifiedInference(
           isLocal: provider.isLocal,
           streamed: true,
           httpStatus: normalized.status,
-          latencyMs: Date.now() - started,
           inputTokens: unified.estimatedInputTokens,
           outputTokens: 0,
           tokenAccounting: 'estimated',
@@ -769,7 +969,9 @@ async function executeUnifiedInference(
           stopReason: 'error',
           diagnosticCategory: 'streaming',
           errorMessage: normalized.message,
-        });
+        
+          },
+        }));
         saveState(state);
         if (unified.protocol === 'anthropic') {
           writeAnthropicSseError(res, `Stream interrupted: ${normalized.message}`);
@@ -782,15 +984,9 @@ async function executeUnifiedInference(
 
       // Otherwise try next compatible candidate before sending response
       if (idx === selection.candidates.length - 1) {
-        appendRequestLog(state, {
-          id: `log_${crypto.randomUUID().slice(0, 8)}`,
-          requestId,
-          timestamp: new Date().toISOString(),
-          protocol: unified.protocol,
-          keyId: keyRecord?.id || null,
-          keyPrefix: keyRecord?.prefix || null,
-          requestedModel: unified.requestedModel,
-          resolvedAlias: selection.resolvedAlias,
+        appendRequestLog(state, buildRequestLogRecord({
+          unified, keyRecord, requestId, started, resolvedAlias: selection.resolvedAlias,
+          fields: {
           selectedProviderId: provider.id,
           selectedModelId: model.id,
           selectedCredentialId: activePoolCred?.id || null,
@@ -802,7 +998,6 @@ async function executeUnifiedInference(
           isLocal: provider.isLocal,
           streamed: unified.stream,
           httpStatus: normalized.status,
-          latencyMs: Date.now() - started,
           inputTokens: 0,
           outputTokens: 0,
           tokenAccounting: 'unavailable',
@@ -810,7 +1005,9 @@ async function executeUnifiedInference(
           stopReason: 'error',
           diagnosticCategory: normalized.category,
           errorMessage: normalized.message,
-        });
+        
+          },
+        }));
         saveState(state);
         res.status(normalized.status).json({
           type: 'error',
@@ -831,12 +1028,12 @@ async function executeUnifiedInference(
   }
 }
 
-app.post('/v1/messages', async (req, res) => {
+app.post('/v1/messages', asyncHandler(async (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
   const unified = parseAnthropicRequest(req.body || {});
   await executeUnifiedInference(req, res, unified, keyRecord);
-});
+}));
 
 app.post('/v1/messages/count_tokens', (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
@@ -849,12 +1046,12 @@ app.post('/v1/messages/count_tokens', (req, res) => {
   });
 });
 
-app.post('/v1/chat/completions', async (req, res) => {
+app.post('/v1/chat/completions', asyncHandler(async (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
   const unified = parseOpenAIRequest(req.body || {});
   await executeUnifiedInference(req, res, unified, keyRecord);
-});
+}));
 
 // --- Dashboard Interactive Preview Endpoints (uses server GEMINI_API_KEY; never leaks secret) ---
 
@@ -864,7 +1061,11 @@ const decisionsSchema = z.object({
   allowPaidFallback: z.boolean().optional(),
 });
 
-app.post('/api/decisions/classify', async (req, res) => {
+app.post('/api/decisions/classify', requireAdmin, asyncHandler(async (req, res) => {
+  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
+    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
+    return;
+  }
   const parsed = decisionsSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid input. Supply a non-empty prompt string.' });
@@ -948,7 +1149,7 @@ app.post('/api/decisions/classify', async (req, res) => {
     saveState(state);
     res.status(status).json({ error: message, status, requestId });
   }
-});
+}));
 
 const thinkingSchema = z.object({
   prompt: z.string().min(1).max(20000),
@@ -956,7 +1157,11 @@ const thinkingSchema = z.object({
   includeGatewaySnapshot: z.boolean().optional(),
 });
 
-app.post('/api/thinking/analyze', async (req, res) => {
+app.post('/api/thinking/analyze', requireAdmin, asyncHandler(async (req, res) => {
+  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
+    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
+    return;
+  }
   const parsed = thinkingSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid input. Supply a non-empty prompt.' });
@@ -1059,16 +1264,20 @@ app.post('/api/thinking/analyze', async (req, res) => {
     saveState(state);
     res.status(status).json({ error: message, status, requestId });
   }
-});
+}));
 
 // Console Playground route testing real protocol translation without exposing secrets
-app.post('/api/playground/run', async (req, res) => {
+app.post('/api/playground/run', requireAdmin, asyncHandler(async (req, res) => {
+  if (!checkRateLimit(`admin_console:${String(res.locals.adminActor || 'admin')}:${clientIp(req)}`, 30).allowed) {
+    res.status(429).json({ error: 'Console rate limit exceeded. Please wait a minute.' });
+    return;
+  }
   const protocol = req.body?.protocol === 'openai' ? 'openai' : 'anthropic';
   const body = req.body?.payload || {};
   const unified = protocol === 'openai' ? parseOpenAIRequest(body) : parseAnthropicRequest(body);
   // Allow explicit console test only against configured gateway policy (keyRecord = null)
   await executeUnifiedInference(req, res, unified, null);
-});
+}));
 
 // --- Admin Authentication Endpoints ---
 
@@ -1093,10 +1302,25 @@ app.get('/api/auth/me', (req, res) => {
 });
 
 app.post('/api/auth/claim-admin', (req, res) => {
+  if (!checkRateLimit(`admin_claim:${clientIp(req)}`, 5).allowed) {
+    res.status(429).json({ error: 'Too many claim attempts. Please wait a minute.' });
+    return;
+  }
   const state = loadState();
   const hasEnvPasscode = Boolean(process.env.ALO_ADMIN_PASSCODE?.trim());
   if (hasEnvPasscode || state.adminAuth) {
     res.status(409).json({ error: 'Admin password is already configured.' });
+    return;
+  }
+  // Production first-claim race hardening: in production the first person to
+  // reach a fresh instance would otherwise become super-admin. Require the
+  // operator to bootstrap via ALO_ADMIN_PASSCODE (set it, log in once, then
+  // optionally claim a durable password).
+  if (process.env.NODE_ENV === 'production') {
+    res.status(403).json({
+      error:
+        'Admin claim is disabled in production. Set ALO_ADMIN_PASSCODE in the server environment, restart, then sign in with it.',
+    });
     return;
   }
   const password = String(req.body?.password || '');
@@ -1113,6 +1337,10 @@ app.post('/api/auth/claim-admin', (req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
+  if (!checkRateLimit(`admin_login:${clientIp(req)}`, 10).allowed) {
+    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+    return;
+  }
   const state = loadState();
   const password = String(req.body?.password || '');
   const envPasscode = process.env.ALO_ADMIN_PASSCODE?.trim();
@@ -1125,6 +1353,8 @@ app.post('/api/auth/login', (req, res) => {
   } else if (state.adminAuth) {
     valid = verifyPassword(password, state.adminAuth.passwordHash, state.adminAuth.salt);
   } else {
+    // Burn equivalent scrypt time so this branch is not a fast-path oracle.
+    performDummyPasswordVerify(password);
     res.status(400).json({ error: 'Admin password has not been claimed yet.' });
     return;
   }
@@ -1143,17 +1373,57 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Public Read-Only Overview (Strictly non-sensitive aggregates & catalog) ---
+// --- Overview payloads: public-safe vs admin-full ---
+// The shapes intentionally match (same field names) so the dashboard can use
+// either payload. The public payload NEVER contains API-key metadata,
+// credential-pool entries, request logs, audit events, routing bindings, or
+// detailed environment/secret-presence flags. Sensitive collections are
+// returned as empty arrays and populated only by the admin payload.
 
-app.get('/api/public/overview', (_req, res) => {
+function buildDetailedEnvStatus() {
+  return {
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    openrouterConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+    ollamaConfigured: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
+    vllmConfigured: Boolean(process.env.VLLM_BASE_URL?.trim()),
+    encryptionKeyConfigured: hasConfiguredEncryptionKey(),
+    canonicalRepoMounted: fs.existsSync('/home/user/alolabs'),
+    githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()),
+    googleOAuthConfigured: Boolean(
+      process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
+    ),
+    detailedEnvStatusAvailable: true,
+  };
+}
+
+function buildPublicEnvStatus() {
+  // OAuth availability is already advertised in the public provider catalog.
+  // Secret-presence flags are an operational fingerprint: admin-only.
+  return {
+    geminiConfigured: false,
+    openrouterConfigured: false,
+    ollamaConfigured: false,
+    vllmConfigured: false,
+    encryptionKeyConfigured: false,
+    canonicalRepoMounted: false,
+    githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()),
+    googleOAuthConfigured: Boolean(
+      process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
+    ),
+    detailedEnvStatusAvailable: false,
+  };
+}
+
+function buildAdminFullOverview() {
   const state = loadState();
-  res.json({
+  return {
+    access: 'admin' as const,
+    isAdmin: true,
     gatewayUrl: process.env.ALO_AI_GATEWAY_URL || process.env.APP_URL || 'https://ai.alolabs.net',
     metrics: computeAggregateMetrics(),
-    providers: state.providers.map((p) => ({
-      ...sanitizeProviderForPublic(p),
-      circuitState: getOrCreateCircuitBreaker(state, p.id).state,
-    })),
+    // Admin payload includes baseUrl (needed to populate edit forms); the
+    // public /v1/providers and public overview use the sanitized form.
+    providers: state.providers.map((p) => ({ ...p, circuitState: getCircuitBreakerState(state, p.id) })),
     models: state.models,
     routingPolicy: state.routingPolicy,
     circuitBreakers: state.circuitBreakers,
@@ -1168,31 +1438,53 @@ app.get('/api/public/overview', (_req, res) => {
     rotationEvents: state.rotationEvents.slice(0, 60),
     rotationSettings: state.rotationSettings,
     ecosystemResources: state.ecosystemResources,
-    envStatus: {
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      openrouterConfigured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-      ollamaConfigured: Boolean(process.env.OLLAMA_BASE_URL?.trim()),
-      vllmConfigured: Boolean(process.env.VLLM_BASE_URL?.trim()),
-      encryptionKeyConfigured: Boolean(process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim()),
-      canonicalRepoMounted: fs.existsSync('/home/user/alolabs'),
-      githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()),
-      googleOAuthConfigured: Boolean(
-        process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() && process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
-      ),
-    },
-  });
+    envStatus: buildDetailedEnvStatus(),
+  };
+}
+
+function buildPublicOverview() {
+  const state = loadState();
+  const publicRoutingPolicy = {
+    ...state.routingPolicy,
+    aliasBindings: Object.fromEntries(
+      (Object.keys(state.routingPolicy.aliasBindings) as RouteAlias[]).map((alias) => [alias, []])
+    ) as unknown as Record<RouteAlias, string[]>,
+  };
+  return {
+    access: 'public' as const,
+    isAdmin: false,
+    gatewayUrl: process.env.ALO_AI_GATEWAY_URL || process.env.APP_URL || 'https://ai.alolabs.net',
+    metrics: computeAggregateMetrics(),
+    providers: state.providers.map((p) => ({
+      ...sanitizeProviderForPublic(p),
+      circuitState: getCircuitBreakerState(state, p.id),
+    })),
+    models: state.models,
+    routingPolicy: publicRoutingPolicy,
+    circuitBreakers: state.circuitBreakers,
+    releaseGates: state.releaseGates,
+    apiKeys: [],
+    recentLogs: [],
+    validationRuns: [],
+    auditEvents: [],
+    providerCatalog: getProviderCatalog(),
+    oauthRedirectUri: getOAuthRedirectUri('/auth/callback'),
+    credentialPool: [],
+    rotationEvents: [],
+    rotationSettings: state.rotationSettings,
+    ecosystemResources: state.ecosystemResources,
+    envStatus: buildPublicEnvStatus(),
+  };
+}
+
+app.get('/api/public/overview', (_req, res) => {
+  res.json(buildPublicOverview());
 });
 
 // --- Admin Endpoints (Protected by requireAdmin Bearer session) ---
 
 app.get('/admin/overview', requireAdmin, (_req, res) => {
-  const state = loadState();
-  res.json({
-    metrics: computeAggregateMetrics(),
-    providers: state.providers,
-    circuitBreakers: state.circuitBreakers,
-    releaseGates: state.releaseGates,
-  });
+  res.json(buildAdminFullOverview());
 });
 
 app.get('/admin/health', requireAdmin, (_req, res) => {
@@ -1392,7 +1684,7 @@ const createProviderSchema = z.object({
   autoProbe: z.boolean().optional(),
 });
 
-app.post('/admin/providers', requireAdmin, async (req, res) => {
+app.post('/admin/providers', requireAdmin, asyncHandler(async (req, res) => {
   const parsed = createProviderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid provider configuration.', issues: parsed.error.issues });
@@ -1407,7 +1699,7 @@ app.post('/admin/providers', requireAdmin, async (req, res) => {
     (parsed.data.type === 'ollama' || parsed.data.type === 'vllm');
   const requiresApiKey = parsed.data.requiresApiKey ?? preset?.requiresApiKey ?? !isLocal;
 
-  const urlCheck = validateProviderBaseUrl(parsed.data.baseUrl, parsed.data.type, {
+  const urlCheck = await validateProviderBaseUrlResolved(parsed.data.baseUrl, parsed.data.type, {
     isLocal,
     allowCustomHost: parsed.data.type === 'openai',
   });
@@ -1509,9 +1801,9 @@ app.post('/admin/providers', requireAdmin, async (req, res) => {
   appendAudit(state, String(res.locals.adminActor), 'provider_created', id, `Added provider ${provider.name}`);
   saveState(state);
   res.status(201).json({ provider, health, discoveredCount, discoveryMessage });
-});
+}));
 
-app.patch('/admin/providers/:id', requireAdmin, (req, res) => {
+app.patch('/admin/providers/:id', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const provider = state.providers.find((p) => p.id === req.params.id);
   if (!provider) {
@@ -1529,7 +1821,7 @@ app.patch('/admin/providers/:id', requireAdmin, (req, res) => {
     provider.cooldownSeconds = Math.round(cooldownSeconds);
   }
   if (typeof baseUrl === 'string' && baseUrl.trim()) {
-    const check = validateProviderBaseUrl(baseUrl, provider.type, {
+    const check = await validateProviderBaseUrlResolved(baseUrl, provider.type, {
       isLocal: provider.isLocal,
       allowCustomHost: provider.type === 'openai',
     });
@@ -1550,7 +1842,7 @@ app.patch('/admin/providers/:id', requireAdmin, (req, res) => {
   appendAudit(state, String(res.locals.adminActor), 'provider_updated', provider.id, `Updated ${provider.name}`);
   saveState(state);
   res.json({ provider });
-});
+}));
 
 app.delete('/admin/providers/:id', requireAdmin, (req, res) => {
   const state = loadState();
@@ -1569,7 +1861,7 @@ app.delete('/admin/providers/:id', requireAdmin, (req, res) => {
   res.json({ deleted: removed.id });
 });
 
-app.post('/admin/providers/:id/test', requireAdmin, async (req, res) => {
+app.post('/admin/providers/:id/test', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const provider = state.providers.find((p) => p.id === req.params.id);
   if (!provider) {
@@ -1619,14 +1911,14 @@ app.post('/admin/providers/:id/test', requireAdmin, async (req, res) => {
   appendAudit(state, String(res.locals.adminActor), 'provider_health_check', provider.id, health.message);
   saveState(state);
   res.json({ provider, health });
-});
+}));
 
 app.get('/admin/models', requireAdmin, (_req, res) => {
   const state = loadState();
   res.json({ models: state.models, validationRuns: state.validationRuns.slice(0, 50) });
 });
 
-app.post('/admin/models/discover', requireAdmin, async (req, res) => {
+app.post('/admin/models/discover', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const targetProviderId = typeof req.body?.providerId === 'string' ? req.body.providerId : null;
   const targets = targetProviderId
@@ -1673,7 +1965,7 @@ app.post('/admin/models/discover', requireAdmin, async (req, res) => {
   );
   saveState(state);
   res.json({ summary, models: state.models });
-});
+}));
 
 app.patch('/admin/models/:id', requireAdmin, (req, res) => {
   const state = loadState();
@@ -1710,7 +2002,7 @@ app.patch('/admin/models/:id', requireAdmin, (req, res) => {
   res.json({ model });
 });
 
-app.post('/admin/models/:id/validate', requireAdmin, async (req, res) => {
+app.post('/admin/models/:id/validate', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const model = state.models.find((m) => m.id === req.params.id);
   if (!model) {
@@ -1820,7 +2112,7 @@ app.post('/admin/models/:id/validate', requireAdmin, async (req, res) => {
     saveState(state);
     res.json({ model, run });
   }
-});
+}));
 
 app.get('/admin/routing', requireAdmin, (_req, res) => {
   const state = loadState();
@@ -2005,7 +2297,7 @@ app.get('/api/oauth/url', requireAdmin, (req, res) => {
   }
 });
 
-app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+app.get(['/auth/callback', '/auth/callback/'], asyncHandler(async (req, res) => {
   res.clearCookie(OAUTH_STATE_COOKIE_NAME, {
     httpOnly: true,
     secure: true,
@@ -2103,7 +2395,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
       .type('html')
       .send(renderOAuthCallbackHtml(false, sanitizeLogMessage((err as Error).message)));
   }
-});
+}));
 
 const deviceStartSchema = z.object({
   label: z.string().min(2).max(80).default('GitHub Device Account'),
@@ -2111,7 +2403,7 @@ const deviceStartSchema = z.object({
   shared: z.boolean().default(false),
 });
 
-app.post('/api/oauth/device/start', requireAdmin, async (req, res) => {
+app.post('/api/oauth/device/start', requireAdmin, asyncHandler(async (req, res) => {
   const parsed = deviceStartSchema.safeParse(req.body || {});
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid device auth parameters.' });
@@ -2128,9 +2420,9 @@ app.post('/api/oauth/device/start', requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: sanitizeLogMessage((err as Error).message) });
   }
-});
+}));
 
-app.post('/api/oauth/device/poll', requireAdmin, async (req, res) => {
+app.post('/api/oauth/device/poll', requireAdmin, asyncHandler(async (req, res) => {
   const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
   if (!sessionId) {
     res.status(400).json({ error: 'Missing sessionId.' });
@@ -2200,7 +2492,7 @@ app.post('/api/oauth/device/poll', requireAdmin, async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: sanitizeLogMessage((err as Error).message) });
   }
-});
+}));
 
 app.post('/api/oauth/device/cancel', requireAdmin, (req, res) => {
   const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
@@ -2500,7 +2792,7 @@ app.delete('/admin/credentials/:id', requireAdmin, (req, res) => {
   res.json({ deleted: removed.id });
 });
 
-app.post('/admin/credentials/:id/refresh', requireAdmin, async (req, res) => {
+app.post('/admin/credentials/:id/refresh', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const cred = state.credentialPool.find((c) => c.id === req.params.id);
   if (!cred) {
@@ -2511,10 +2803,10 @@ app.post('/admin/credentials/:id/refresh', requireAdmin, async (req, res) => {
   appendAudit(state, String(res.locals.adminActor), 'credential_refresh_attempted', cred.id, `${outcome.state}: ${outcome.message}`);
   saveState(state);
   res.json({ outcome, credential: sanitizeCredentialForView(cred) });
-});
+}));
 
 // Post-connect credential validation pipeline (Section 31)
-app.post('/admin/credentials/:id/validate', requireAdmin, async (req, res) => {
+app.post('/admin/credentials/:id/validate', requireAdmin, asyncHandler(async (req, res) => {
   const state = loadState();
   const cred = state.credentialPool.find((c) => c.id === req.params.id);
   if (!cred) {
@@ -2635,7 +2927,7 @@ app.post('/admin/credentials/:id/validate', requireAdmin, async (req, res) => {
     providerHealth,
     discoveredCount,
   });
-});
+}));
 
 app.get('/admin/rotation', requireAdmin, (_req, res) => {
   const state = loadState();
@@ -2922,7 +3214,7 @@ const submissionSchema = z.object({
 });
 
 app.post('/api/account/register', (req, res) => {
-  if (!checkRateLimit(`acct_reg:${req.ip || 'local'}`, 20)) {
+  if (!checkRateLimit(`acct_reg:${clientIp(req)}`, 20).allowed) {
     res.status(429).json({ error: 'Too many signup attempts. Please wait a minute.' });
     return;
   }
@@ -2963,7 +3255,7 @@ app.post('/api/account/register', (req, res) => {
 });
 
 app.post('/api/account/login', (req, res) => {
-  if (!checkRateLimit(`acct_login:${req.ip || 'local'}`, 30)) {
+  if (!checkRateLimit(`acct_login:${clientIp(req)}`, 30).allowed) {
     res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
     return;
   }
@@ -2976,11 +3268,14 @@ app.post('/api/account/login', (req, res) => {
   const normalizedEmail = parsed.data.email.toLowerCase();
   const account = state.ecosystemAccounts.find((a) => a.email === normalizedEmail);
   if (!account) {
+    // Timing parity with the wrong-password path (no enumeration oracle).
+    performDummyPasswordVerify(parsed.data.password);
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
   const [salt, storedHash] = account.passwordHash.split(':');
   if (!salt || !storedHash || !verifyPassword(parsed.data.password, storedHash, salt)) {
+    if (!salt || !storedHash) performDummyPasswordVerify(parsed.data.password);
     res.status(401).json({ error: 'Invalid email or password.' });
     return;
   }
@@ -3265,23 +3560,97 @@ app.post('/admin/backup/verify', requireAdmin, (req, res) => {
   res.status(check.valid ? 200 : 400).json(check);
 });
 
+const restoreRoutingPolicySchema = z.object({
+  mode: z.enum(['free_first', 'local_first', 'lowest_latency', 'manual']),
+  defaultAlias: z.enum(['alo-auto', 'alo-free', 'alo-coding', 'alo-free-coding', 'alo-local', 'alo-fast', 'alo-reasoning']),
+  allowPaidFallback: z.boolean(),
+  enableLocalModels: z.boolean(),
+  enableFreeModels: z.boolean(),
+  enablePaidModels: z.boolean(),
+  maxRetries: z.number().int().min(0).max(10),
+  requestTimeoutMs: z.number().int().min(1000).max(600_000),
+  defaultCooldownSeconds: z.number().int().min(0).max(3600),
+  priorityOrder: z.array(z.enum(['local', 'free_hosted', 'free_restricted', 'paid_hosted'])).min(1),
+  aliasBindings: z.record(
+    z.string(),
+    z.array(z.string().max(200)).max(100)
+  ),
+  updatedAt: z.string(),
+});
+
+const restoreRotationSettingsSchema = z.object({
+  enabled: z.boolean(),
+  strategy: z.enum([
+    'quota_aware_priority',
+    'least_recently_used',
+    'lowest_utilization',
+    'weighted_round_robin',
+    'health_based',
+    'provider_affinity',
+    'cost_aware',
+  ]),
+  sameProviderRotation: z.boolean(),
+  crossProviderFallback: z.boolean(),
+  localFallback: z.boolean(),
+  lowQuotaThresholdPct: z.number().min(0).max(100),
+  defaultCooldownSeconds: z.number().min(0).max(3600),
+  updatedAt: z.string(),
+});
+
+const restoreEcosystemResourceSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(200),
+  url: z.string().url().max(1000),
+  category: z.string().min(1).max(60),
+  kind: z.enum(['repo', 'site', 'docs', 'tool']),
+  status: z.enum(['approved', 'reference', 'needs_review']),
+  notes: z.string().max(2000).default(''),
+  pinned: z.boolean().default(false),
+  tags: z.array(z.string().max(60)).max(30).optional(),
+  addedAt: z.string(),
+});
+
+const restoreEcosystemResourcesSchema = z.array(restoreEcosystemResourceSchema).max(5000);
+
 app.post('/admin/backup/restore', requireAdmin, (req, res) => {
   const check = verifyBackupSnapshotObject(req.body);
   if (!check.valid) {
     res.status(400).json({ error: check.reason || 'Invalid backup snapshot.', ...check });
     return;
   }
-  const state = loadState();
-  const rollback = writeRollbackSnapshotFile('pre-restore', buildRedactedBackupSnapshot(state));
   const data = (req.body as { data: Record<string, unknown> }).data;
 
-  // Safe non-destructive restore: preserves encrypted secrets & adminAuth
-  if (Array.isArray(data.ecosystemResources)) state.ecosystemResources = data.ecosystemResources as typeof state.ecosystemResources;
-  if (data.routingPolicy && typeof data.routingPolicy === 'object') {
-    state.routingPolicy = data.routingPolicy as typeof state.routingPolicy;
+  // Checksum proves integrity, not validity. Validate every restored field
+  // with Zod before touching live state so a malformed (but checksummed)
+  // snapshot cannot poison routing/ecosystem state.
+  const parsedRouting = restoreRoutingPolicySchema.safeParse(data.routingPolicy);
+  const parsedRotation = restoreRotationSettingsSchema.safeParse(data.rotationSettings);
+  const parsedEcosystem = restoreEcosystemResourcesSchema.safeParse(data.ecosystemResources);
+  if (data.routingPolicy !== undefined && !parsedRouting.success) {
+    res.status(400).json({ error: 'Snapshot routingPolicy failed validation.', issues: parsedRouting.error.issues });
+    return;
   }
-  if (data.rotationSettings && typeof data.rotationSettings === 'object') {
-    state.rotationSettings = data.rotationSettings as typeof state.rotationSettings;
+  if (data.rotationSettings !== undefined && !parsedRotation.success) {
+    res.status(400).json({ error: 'Snapshot rotationSettings failed validation.', issues: parsedRotation.error.issues });
+    return;
+  }
+  if (data.ecosystemResources !== undefined && !parsedEcosystem.success) {
+    res.status(400).json({ error: 'Snapshot ecosystemResources failed validation.', issues: parsedEcosystem.error.issues });
+    return;
+  }
+
+  const state = loadState();
+  const rollback = writeRollbackSnapshotFile('pre-restore', buildRedactedBackupSnapshot(state));
+
+  // Safe non-destructive restore: preserves encrypted secrets & adminAuth
+  if (parsedEcosystem.success) {
+    state.ecosystemResources = parsedEcosystem.data as unknown as typeof state.ecosystemResources;
+  }
+  if (parsedRouting.success) {
+    state.routingPolicy = parsedRouting.data as unknown as typeof state.routingPolicy;
+  }
+  if (parsedRotation.success) {
+    state.rotationSettings = parsedRotation.data;
   }
   appendAudit(
     state,
@@ -3316,6 +3685,8 @@ const ALLOWED_DOCS: Record<string, string> = {
   handover: 'ALO_AI_GATEWAY_FINAL_HANDOVER.md',
 };
 
+const docContentCache = new Map<string, { mtimeMs: number; content: string }>();
+
 app.get('/api/docs/:docId', (req, res) => {
   const fileName = ALLOWED_DOCS[req.params.docId];
   if (!fileName) {
@@ -3324,16 +3695,107 @@ app.get('/api/docs/:docId', (req, res) => {
   }
   const rootDir = path.resolve(process.cwd());
   const targetPath = path.resolve(rootDir, fileName);
-  if (!targetPath.startsWith(rootDir + path.sep) || !fs.existsSync(targetPath)) {
+  if (!targetPath.startsWith(rootDir + path.sep)) {
     res.status(404).json({ error: 'Document file not yet generated.' });
     return;
   }
-  res.json({ id: req.params.docId, fileName, content: fs.readFileSync(targetPath, 'utf8') });
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(targetPath);
+  } catch {
+    res.status(404).json({ error: 'Document file not yet generated.' });
+    return;
+  }
+  const cached = docContentCache.get(targetPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) {
+    res.json({ id: req.params.docId, fileName, content: cached.content });
+    return;
+  }
+  const content = fs.readFileSync(targetPath, 'utf8');
+  docContentCache.set(targetPath, { mtimeMs: stat.mtimeMs, content });
+  res.json({ id: req.params.docId, fileName, content });
+});
+
+// --- JSON 404 for unmatched API routes (must precede SPA static fallback) ---
+app.use('/api', (req: Request, res: Response) => {
+  res.status(404).json({
+    type: 'error',
+    error: { type: 'not_found_error', message: `No such API route: ${req.method} ${req.originalUrl}` },
+    request_id: String(res.locals.requestId || ''),
+  });
+});
+function apiPrefixNotFound(req: Request, res: Response) {
+  res.status(404).json({
+    type: 'error',
+    error: { type: 'not_found_error', message: `No such API route: ${req.method} ${req.originalUrl}` },
+    request_id: String(res.locals.requestId || ''),
+  });
+}
+// NOTE: Express 4 app.use() with an array of paths does not prefix-match,
+// so /v1 and /admin are mounted separately. SPA deep-links such as
+// /admin/ai/* must still fall through to index.html.
+app.use('/v1', apiPrefixNotFound);
+app.use('/admin', (req: Request, res: Response, next: NextFunction) => {
+  if (req.path.startsWith('/ai') || req.path.startsWith('/dashboard')) {
+    next();
+    return;
+  }
+  apiPrefixNotFound(req, res);
+});
+
+// --- Central error handler (registered last among API middleware) ---
+// Handles body-parser failures, asyncHandler-forwarded errors, and throws
+// from sync handlers with one consistent JSON shape.
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const e = err as Error & { status?: number; statusCode?: number; type?: string };
+  const requestId = String(res.locals.requestId || `req_${crypto.randomUUID().slice(0, 12)}`);
+
+  // Malformed JSON body (express.json / body-parser)
+  if (e?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in (err as object))) {
+    res.status(400).json({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'Request body is not valid JSON.' },
+      request_id: requestId,
+    });
+    return;
+  }
+  if (e?.type === 'entity.too.large') {
+    res.status(413).json({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'Request body exceeds the 4 MB limit.' },
+      request_id: requestId,
+    });
+    return;
+  }
+
+  const statusCandidate = e?.status || e?.statusCode || 500;
+  const status = Number.isFinite(statusCandidate) && statusCandidate >= 400 && statusCandidate < 600 ? statusCandidate : 500;
+  const message = sanitizeLogMessage(e?.message || 'Internal server error.');
+  console.error(`[ALO Gateway] Request ${requestId} failed (${req.method} ${req.originalUrl}):`, err);
+
+  if (res.headersSent) {
+    // Streaming response already started; nothing safe to send except closing.
+    try {
+      res.end();
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  res.status(status).json({
+    type: 'error',
+    error: {
+      type: status >= 500 ? 'api_error' : 'invalid_request_error',
+      message: status >= 500 && process.env.NODE_ENV === 'production' ? 'Internal server error.' : message,
+    },
+    request_id: requestId,
+  });
 });
 
 // --- Vite Dev Middleware / Production Static Server ---
 
-async function startServer() {
+export async function startServer() {
+  assertEncryptionKeyConfiguredForProduction();
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -3344,19 +3806,67 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+      // SPA deep-links operate under /, /admin/ai/* and /dashboard/ai/*;
+      // everything under the API prefixes was already handled (or 404'd) above.
+      const isApiPath =
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/v1/') ||
+        (req.path.startsWith('/admin/') && !req.path.startsWith('/admin/ai'));
+      if (isApiPath) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
     loadState();
   });
+
+  // Graceful shutdown: stop accepting connections, drain in-flight requests,
+  // then exit. Force-exit after 10s so orchestrators are not held hostage.
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[ALO AI Gateway] Received ${signal}; shutting down gracefully...`);
+    const force = setTimeout(() => {
+      console.error('[ALO AI Gateway] Graceful shutdown timed out; forcing exit.');
+      process.exit(1);
+    }, 10_000);
+    force.unref();
+    server.close((err) => {
+      if (err) {
+        console.error('[ALO AI Gateway] Error while closing server:', err);
+        process.exit(1);
+      }
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  return server;
 }
 
-startServer().catch((err) => {
-  console.error('[ALO AI Gateway] Fatal startup error:', err);
-  process.exit(1);
-});
+export { app };
+
+// Auto-start only when executed as the entrypoint (not when imported by tests).
+const isMainModule = (() => {
+  try {
+    return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+  } catch {
+    return true;
+  }
+})();
+
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error('[ALO AI Gateway] Fatal startup error:', err);
+    process.exit(1);
+  });
+}

@@ -418,6 +418,8 @@ export interface EcosystemProfile {
 }
 
 export interface GatewayOverviewPayload {
+  access?: 'public' | 'admin';
+  isAdmin?: boolean;
   gatewayUrl: string;
   metrics: AggregateMetrics;
   providers: ProviderSummary[];
@@ -444,6 +446,7 @@ export interface GatewayOverviewPayload {
     canonicalRepoMounted: boolean;
     githubOAuthConfigured?: boolean;
     googleOAuthConfigured?: boolean;
+    detailedEnvStatusAvailable?: boolean;
   };
 }
 

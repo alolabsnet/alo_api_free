@@ -9,6 +9,7 @@ import type {
   RotationStrategy,
 } from './types.ts';
 import { encryptCredential, decryptCredential, sanitizeLogMessage } from './security.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 
 // Single-flight refresh lock preventing concurrent workers from refreshing the same credential
 const refreshLocks = new Map<string, Promise<{ refreshed: boolean; state: QuotaState; message: string }>>();
@@ -119,7 +120,8 @@ export async function refreshCredentialWithLock(
         clientSecret = process.env['GITHUB_CLIENT_SECRET']?.trim() || '';
       }
 
-      const resp = await fetch(cred.tokenEndpoint, {
+      const resp = await fetchWithTimeout(cred.tokenEndpoint, {
+        timeoutMs: 15_000,
         method: 'POST',
         headers: {
           Accept: 'application/json',

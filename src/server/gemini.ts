@@ -2,6 +2,20 @@ import { GoogleGenAI } from '@google/genai';
 import type { UnifiedInferenceRequest, UnifiedInferenceResponse, RouteAlias } from './types.ts';
 import { estimateTokenCount, sanitizeLogMessage } from './security.ts';
 
+/** Gemini upstream deadline: GEMINI_TIMEOUT_MS env, else per-call timeoutMs, else 120s. Clamped to [1s, 10m]. */
+export function getGeminiTimeoutMs(overrideMs?: number): number {
+  const fromEnv = Number(process.env.GEMINI_TIMEOUT_MS?.trim() || '');
+  const raw = overrideMs ?? (Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : 120_000);
+  return Math.min(600_000, Math.max(1_000, Math.floor(raw) || 120_000));
+}
+
+function sdkRequestOptions(timeoutMs?: number, signal?: AbortSignal) {
+  return {
+    timeout_ms: getGeminiTimeoutMs(timeoutMs),
+    ...(signal ? { fetchOptions: { signal } } : {}),
+  };
+}
+
 function getInteractionsClient(apiKeyOverride?: string): GoogleGenAI {
   const apiKey = apiKeyOverride || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -12,8 +26,9 @@ function getInteractionsClient(apiKeyOverride?: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: getGeminiTimeoutMs(),
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'alo-ai-gateway',
       },
     },
   });
@@ -31,8 +46,9 @@ function getDecisionsClient(apiKeyOverride?: string): GoogleGenAI {
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
+      timeout: getGeminiTimeoutMs(),
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'alo-ai-gateway',
       },
     },
   });
@@ -340,7 +356,9 @@ function buildInteractionsTools(req: UnifiedInferenceRequest) {
 export async function executeGeminiRequest(
   providerModelId: string,
   req: UnifiedInferenceRequest,
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  timeoutMs?: number,
+  signal?: AbortSignal
 ): Promise<UnifiedInferenceResponse> {
   const ai = getInteractionsClient(apiKeyOverride);
   const input = buildInteractionsInput(req);
@@ -366,7 +384,10 @@ export async function executeGeminiRequest(
     params.response_format = { type: 'text', mime_type: 'application/json' };
   }
 
-  const interaction = await ai.interactions.create(params as unknown as Parameters<typeof ai.interactions.create>[0]);
+  const interaction = await ai.interactions.create(
+    params as unknown as Parameters<typeof ai.interactions.create>[0],
+    sdkRequestOptions(timeoutMs, signal) as unknown as Parameters<typeof ai.interactions.create>[1]
+  );
 
   const thoughts: string[] = [];
   let text = '';
@@ -429,7 +450,9 @@ export async function executeGeminiRequest(
 export async function* executeGeminiStream(
   providerModelId: string,
   req: UnifiedInferenceRequest,
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  timeoutMs?: number,
+  signal?: AbortSignal
 ): AsyncGenerator<
   | { type: 'thought'; text: string }
   | { type: 'text'; text: string }
@@ -463,7 +486,8 @@ export async function* executeGeminiStream(
   }
 
   const stream = (await ai.interactions.create(
-    params as unknown as Parameters<typeof ai.interactions.create>[0]
+    params as unknown as Parameters<typeof ai.interactions.create>[0],
+    sdkRequestOptions(timeoutMs, signal) as unknown as Parameters<typeof ai.interactions.create>[1]
   )) as unknown as AsyncIterable<Record<string, unknown>>;
 
   let totalText = '';
@@ -524,11 +548,14 @@ export async function probeGeminiHealth(apiKeyOverride?: string): Promise<{
   const started = Date.now();
   try {
     const ai = getInteractionsClient(apiKeyOverride);
-    const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      input: 'Reply with OK',
-      store: false,
-    });
+    const interaction = await ai.interactions.create(
+      {
+        model: 'gemini-3.5-flash-lite',
+        input: 'Reply with OK',
+        store: false,
+      },
+      sdkRequestOptions(15_000) as unknown as Parameters<typeof ai.interactions.create>[1]
+    );
     const text = interaction.output_text || '';
     return {
       healthy: true,

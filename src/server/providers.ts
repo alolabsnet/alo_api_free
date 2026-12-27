@@ -8,6 +8,7 @@ import type {
 } from './types.ts';
 import { decryptCredential, estimateTokenCount, sanitizeLogMessage } from './security.ts';
 import { executeGeminiRequest, executeGeminiStream, probeGeminiHealth } from './gemini.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 
 export interface NormalizedProviderError {
   status: number;
@@ -63,6 +64,15 @@ export function normalizeProviderError(
       message: rawMessage,
       retryable: true,
       quotaExhausted: true,
+    };
+  }
+  if (/timed out|timeout/i.test(rawMessage)) {
+    return {
+      status: 504,
+      category: provider.isLocal ? 'local_inference' : 'provider_availability',
+      message: rawMessage,
+      retryable: true,
+      quotaExhausted: false,
     };
   }
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|abort/i.test(rawMessage)) {
@@ -132,8 +142,6 @@ export async function checkProviderHealth(
   }
 
   const started = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
   try {
     let url = '';
     const headers: Record<string, string> = {};
@@ -154,7 +162,12 @@ export async function checkProviderHealth(
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     }
 
-    const resp = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+    const resp = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers,
+      timeoutMs: 8000,
+      allowPrivateHosts: provider.isLocal,
+    });
     const latencyMs = Date.now() - started;
     if (!resp.ok) {
       return {
@@ -177,8 +190,6 @@ export async function checkProviderHealth(
       latencyMs: Date.now() - started,
       httpStatus: 503,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -332,13 +343,15 @@ export async function discoverModelsFromProvider(
     return { discovered: candidates, message: `Refreshed ${candidates.length} Gemini catalog entries (pending live validation).` };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
   try {
     if (provider.type === 'openrouter') {
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const resp = await fetch(`${provider.baseUrl}/models`, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(`${provider.baseUrl}/models`, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`OpenRouter /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         data?: Array<{
@@ -404,7 +417,10 @@ export async function discoverModelsFromProvider(
     }
 
     if (provider.type === 'ollama') {
-      const resp = await fetch(`${provider.baseUrl}/api/tags`, { signal: controller.signal });
+      const resp = await fetchWithTimeout(`${provider.baseUrl}/api/tags`, {
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`Ollama /api/tags returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         models?: Array<{ name: string; size?: number; details?: { parameter_size?: string; family?: string } }>;
@@ -445,7 +461,11 @@ export async function discoverModelsFromProvider(
     if (provider.type === 'vllm') {
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-      const resp = await fetch(`${provider.baseUrl}/v1/models`, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(`${provider.baseUrl}/v1/models`, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`vLLM /v1/models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as { data?: Array<{ id: string; max_model_len?: number }> };
       const now = new Date().toISOString();
@@ -490,7 +510,11 @@ export async function discoverModelsFromProvider(
         provider.type === 'anthropic' && !provider.baseUrl.endsWith('/v1')
           ? `${provider.baseUrl}/v1/models`
           : `${provider.baseUrl}/models`;
-      const resp = await fetch(modelsUrl, { headers, signal: controller.signal });
+      const resp = await fetchWithTimeout(modelsUrl, {
+        headers,
+        timeoutMs: 12000,
+        allowPrivateHosts: provider.isLocal,
+      });
       if (!resp.ok) throw new Error(`${provider.name} /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         data?: Array<{ id: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;
@@ -550,8 +574,9 @@ export async function discoverModelsFromProvider(
     }
 
     return { discovered: [], message: `Discovery not yet implemented for provider type ${provider.type}.` };
-  } finally {
-    clearTimeout(timer);
+  } catch (err) {
+    const msg = sanitizeLogMessage((err as Error).message || 'Provider discovery failed.');
+    throw new Error(msg);
   }
 }
 
@@ -560,10 +585,9 @@ export async function executeOpenAICompatibleRequest(
   model: ModelRecord,
   req: UnifiedInferenceRequest,
   apiKey: string | null,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<UnifiedInferenceResponse> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const endpoint =
       provider.type === 'ollama' || provider.type === 'vllm'
@@ -629,11 +653,13 @@ export async function executeOpenAICompatibleRequest(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: controller.signal,
+      timeoutMs,
+      allowPrivateHosts: provider.isLocal,
+      signal,
     });
 
     if (!resp.ok) {
@@ -700,8 +726,10 @@ export async function executeOpenAICompatibleRequest(
       },
       estimatedCostUsd,
     };
-  } finally {
-    clearTimeout(timer);
+  } catch (err) {
+    // fetchWithTimeout already enforces the deadline; rethrow unwrapped so
+    // normalizeProviderError can classify timeouts/aborts accurately.
+    throw err;
   }
 }
 
@@ -710,7 +738,8 @@ export async function executeProviderModelRequest(
   provider: ProviderRecord,
   model: ModelRecord,
   req: UnifiedInferenceRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<UnifiedInferenceResponse> {
   const apiKey = resolveProviderApiKey(state, provider);
   if (provider.requiresApiKey && !apiKey) {
@@ -720,9 +749,9 @@ export async function executeProviderModelRequest(
   }
 
   if (provider.type === 'gemini') {
-    return executeGeminiRequest(model.providerModelId, req, apiKey || undefined);
+    return executeGeminiRequest(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
   }
-  return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs);
+  return executeOpenAICompatibleRequest(provider, model, req, apiKey, timeoutMs, signal);
 }
 
 export async function* executeProviderModelStream(
@@ -730,7 +759,8 @@ export async function* executeProviderModelStream(
   provider: ProviderRecord,
   model: ModelRecord,
   req: UnifiedInferenceRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): AsyncGenerator<
   | { type: 'thought'; text: string }
   | { type: 'text'; text: string }
@@ -747,13 +777,14 @@ export async function* executeProviderModelStream(
   }
 
   if (provider.type === 'gemini') {
-    yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined);
+    yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
     return;
   }
 
-  // Fallback non-Gemini OpenAI-compatible SSE stream
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Fallback non-Gemini OpenAI-compatible SSE stream.
+  // Overall deadline covers the whole stream; fetchWithTimeout covers the
+  // initial response. Caller disconnect (signal) cancels the upstream read.
+  const startedAt = Date.now();
   try {
     const cleanBase = provider.baseUrl.replace(/\/+$/, '');
     const endpoint =
@@ -774,11 +805,13 @@ export async function* executeProviderModelStream(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({ model: model.providerModelId, messages, stream: true }),
-      signal: controller.signal,
+      timeoutMs,
+      allowPrivateHosts: provider.isLocal,
+      signal,
     });
 
     if (!resp.ok || !resp.body) {
@@ -794,6 +827,14 @@ export async function* executeProviderModelStream(
     let totalText = '';
 
     while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => undefined);
+        throw signal.reason instanceof Error ? signal.reason : new Error('Stream aborted by client.');
+      }
+      if (Date.now() - startedAt > timeoutMs) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`${provider.name} stream timed out after ${timeoutMs}ms.`);
+      }
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -830,7 +871,7 @@ export async function* executeProviderModelStream(
         source: 'estimated',
       },
     };
-  } finally {
-    clearTimeout(timer);
+  } catch (err) {
+    throw err;
   }
 }

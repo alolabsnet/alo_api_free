@@ -20,11 +20,13 @@ export function getUserToken(): string | null {
   return userToken;
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 60_000;
+
 export async function apiFetch<T = unknown>(
   url: string,
-  options: RequestInit & { requireAdmin?: boolean; requireUser?: boolean } = {}
+  options: RequestInit & { requireAdmin?: boolean; requireUser?: boolean; timeoutMs?: number } = {}
 ): Promise<T> {
-  const { requireAdmin, requireUser, headers, ...rest } = options;
+  const { requireAdmin, requireUser, headers, timeoutMs = DEFAULT_API_TIMEOUT_MS, ...rest } = options;
   const mergedHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((headers as Record<string, string>) || {}),
@@ -34,7 +36,40 @@ export async function apiFetch<T = unknown>(
   } else if (requireUser && userToken) {
     mergedHeaders['Authorization'] = `Bearer ${userToken}`;
   }
-  const resp = await fetch(url, { ...rest, headers: mergedHeaders });
+
+  // Hard client-side timeout (combinable with a caller signal) so hung
+  // requests surface an error instead of spinning forever.
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(new Error('Request timed out.')), timeoutMs);
+  const callerSignal = rest.signal;
+  const onCallerAbort = () => timeoutController.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      clearTimeout(timer);
+      throw callerSignal.reason instanceof Error ? callerSignal.reason : new Error('Request aborted.');
+    }
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  let resp: Response;
+  try {
+    resp = await fetch(url, { ...rest, headers: mergedHeaders, signal: timeoutController.signal });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError' || timeoutController.signal.aborted) {
+      const reason = timeoutController.signal.reason as Error | undefined;
+      throw new Error(
+        reason instanceof Error && reason.message.includes('timed out')
+          ? `Request to ${url} timed out after ${timeoutMs}ms.`
+          : reason instanceof Error
+            ? reason.message
+            : 'Request aborted.'
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+  }
   const text = await resp.text();
   let json: unknown = {};
   try {
@@ -56,7 +91,25 @@ export async function apiFetch<T = unknown>(
   return json as T;
 }
 
+/**
+ * Loads the dashboard payload. Anonymous visitors get the public-safe
+ * overview; with an admin session the full admin payload (API-key metadata,
+ * logs, credential pool, detailed env status) is fetched from the guarded
+ * /admin/overview endpoint instead.
+ */
 export async function fetchOverview(): Promise<GatewayOverviewPayload> {
+  if (adminToken) {
+    try {
+      return await apiFetch<GatewayOverviewPayload>('/admin/overview', { requireAdmin: true });
+    } catch (err) {
+      // Expired/revoked admin session: fall back to the public payload.
+      if ((err as Error & { status?: number }).status === 401 || (err as Error & { status?: number }).status === 403) {
+        adminToken = null;
+      } else {
+        throw err;
+      }
+    }
+  }
   return apiFetch<GatewayOverviewPayload>('/api/public/overview');
 }
 

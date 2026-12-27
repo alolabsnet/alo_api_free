@@ -112,6 +112,17 @@ export default function App() {
     loadData(false);
   }, [loadData]);
 
+  // Refetch whenever admin auth changes so the dashboard swaps between the
+  // public-safe payload and the full admin payload (keys/logs/pool/env).
+  const didMountAuthRef = React.useRef(false);
+  useEffect(() => {
+    if (!didMountAuthRef.current) {
+      didMountAuthRef.current = true;
+      return;
+    }
+    void loadData(true);
+  }, [adminActor, loadData]);
+
   useEffect(() => {
     function handlePopState() {
       setSection(resolveInitialSection());
@@ -388,6 +399,8 @@ export default function App() {
                   <PlaygroundView
                     models={data.models}
                     onUpdated={() => loadData(true)}
+                    isAdmin={Boolean(adminActor)}
+                    onRequireAdmin={() => setAuthModalOpen(true)}
                   />
                 )}
                 {section === 'logs' && (

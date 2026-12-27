@@ -14,8 +14,27 @@ import type {
   ModelValidationRun,
 } from './types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const STATE_FILE = path.join(DATA_DIR, 'gateway-state.json');
+/**
+ * Data directory resolution (evaluated per load, not cached at import time,
+ * so tests and operators can redirect state via ALO_GATEWAY_DATA_DIR
+ * without a code change). Default: <cwd>/data.
+ */
+export function getDataDir(): string {
+  const override = process.env.ALO_GATEWAY_DATA_DIR?.trim() || process.env.GATEWAY_DATA_DIR?.trim();
+  return override ? path.resolve(override) : path.resolve(process.cwd(), 'data');
+}
+
+export function getStateFilePath(): string {
+  return path.join(getDataDir(), 'gateway-state.json');
+}
+
+export function getBackupStateFilePath(): string {
+  return `${getStateFilePath()}.bak`;
+}
+
+function stateFilePath(): string {
+  return getStateFilePath();
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -454,8 +473,89 @@ function buildSeedState(): GatewayDatabaseState {
 let cachedState: GatewayDatabaseState | null = null;
 
 function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  const dir = getDataDir();
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+}
+
+/** Backfill collections added in later versions for older state files. */
+function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseState {
+  // Backfill new Sections 32-34 collections for existing state files
+  if (!Array.isArray(parsed.credentialPool)) parsed.credentialPool = [];
+  if (!Array.isArray(parsed.rotationEvents)) parsed.rotationEvents = [];
+  if (!parsed.rotationSettings) {
+    parsed.rotationSettings = {
+      enabled: true,
+      strategy: 'quota_aware_priority',
+      sameProviderRotation: true,
+      crossProviderFallback: true,
+      localFallback: true,
+      lowQuotaThresholdPct: 15,
+      defaultCooldownSeconds: 45,
+      updatedAt: nowIso(),
+    };
+  }
+  if (!Array.isArray(parsed.ecosystemResources)) {
+    parsed.ecosystemResources = buildSeedEcosystemResources(nowIso());
+  } else {
+    // Merge any newly added curated seed items without overwriting admin edits
+    const existingUrls = new Set(
+      parsed.ecosystemResources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase())
+    );
+    const seedAll = buildSeedEcosystemResources(nowIso());
+    for (const seedItem of seedAll) {
+      const norm = seedItem.url.trim().replace(/\/+$/, '').toLowerCase();
+      if (!existingUrls.has(norm)) {
+        parsed.ecosystemResources.push(seedItem);
+        existingUrls.add(norm);
+      } else {
+        const match = parsed.ecosystemResources.find(
+          (r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm
+        );
+        if (match && (!match.tags || match.tags.length === 0)) {
+          match.tags = seedItem.tags;
+        }
+      }
+    }
+  }
+  if (!Array.isArray(parsed.ecosystemAccounts)) parsed.ecosystemAccounts = [];
+  if (!Array.isArray(parsed.ecosystemSubmissions)) parsed.ecosystemSubmissions = [];
+  if (!Array.isArray(parsed.providers)) parsed.providers = [];
+  if (!Array.isArray(parsed.models)) parsed.models = [];
+  if (!Array.isArray(parsed.apiKeys)) parsed.apiKeys = [];
+  if (!Array.isArray(parsed.providerCredentials)) parsed.providerCredentials = [];
+  if (!Array.isArray(parsed.circuitBreakers)) parsed.circuitBreakers = [];
+  if (!Array.isArray(parsed.requestLogs)) parsed.requestLogs = [];
+  if (!Array.isArray(parsed.validationRuns)) parsed.validationRuns = [];
+  if (!Array.isArray(parsed.auditEvents)) parsed.auditEvents = [];
+  if (!Array.isArray(parsed.releaseGates)) parsed.releaseGates = [];
+  if (parsed.routingPolicy?.aliasBindings && !Array.isArray(parsed.routingPolicy.aliasBindings['alo-free-coding'])) {
+    parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
+  }
+  return parsed;
+}
+
+function tryParseStateFile(filePath: string): GatewayDatabaseState | null {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as GatewayDatabaseState;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.providers)) return null;
+    return normalizeLoadedState(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function quarantineCorruptStateFile(filePath: string): string | null {
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const quarantined = `${filePath}.corrupt-${stamp}`;
+    fs.copyFileSync(filePath, quarantined);
+    fs.rmSync(filePath);
+    return quarantined;
+  } catch {
+    return null;
   }
 }
 
@@ -466,59 +566,30 @@ export function loadState(): GatewayDatabaseState {
   }
 
   ensureDataDir();
-  if (fs.existsSync(STATE_FILE)) {
-    try {
-      const raw = fs.readFileSync(STATE_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as GatewayDatabaseState;
-      // Backfill new Sections 32-34 collections for existing state files
-      if (!Array.isArray(parsed.credentialPool)) parsed.credentialPool = [];
-      if (!Array.isArray(parsed.rotationEvents)) parsed.rotationEvents = [];
-      if (!parsed.rotationSettings) {
-        parsed.rotationSettings = {
-          enabled: true,
-          strategy: 'quota_aware_priority',
-          sameProviderRotation: true,
-          crossProviderFallback: true,
-          localFallback: true,
-          lowQuotaThresholdPct: 15,
-          defaultCooldownSeconds: 45,
-          updatedAt: nowIso(),
-        };
-      }
-      if (!Array.isArray(parsed.ecosystemResources)) {
-        parsed.ecosystemResources = buildSeedEcosystemResources(nowIso());
-      } else {
-        // Merge any newly added curated seed items without overwriting admin edits
-        const existingUrls = new Set(
-          parsed.ecosystemResources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase())
-        );
-        const seedAll = buildSeedEcosystemResources(nowIso());
-        for (const seedItem of seedAll) {
-          const norm = seedItem.url.trim().replace(/\/+$/, '').toLowerCase();
-          if (!existingUrls.has(norm)) {
-            parsed.ecosystemResources.push(seedItem);
-            existingUrls.add(norm);
-          } else {
-            const match = parsed.ecosystemResources.find(
-              (r) => r.url.trim().replace(/\/+$/, '').toLowerCase() === norm
-            );
-            if (match && (!match.tags || match.tags.length === 0)) {
-              match.tags = seedItem.tags;
-            }
-          }
-        }
-      }
-      if (!Array.isArray(parsed.ecosystemAccounts)) parsed.ecosystemAccounts = [];
-      if (!Array.isArray(parsed.ecosystemSubmissions)) parsed.ecosystemSubmissions = [];
-      if (parsed.routingPolicy?.aliasBindings && !Array.isArray(parsed.routingPolicy.aliasBindings['alo-free-coding'])) {
-        parsed.routingPolicy.aliasBindings['alo-free-coding'] = ['gemini:gemini-helium', 'gemini:gemini-3.5-flash-lite'];
-      }
+  const file = stateFilePath();
+  if (fs.existsSync(file)) {
+    const parsed = tryParseStateFile(file);
+    if (parsed) {
       cachedState = parsed;
       syncEnvProviderFlags(cachedState);
       return cachedState;
-    } catch (err) {
-      console.error('[ALO Store] Failed to parse state file, reinitializing:', err);
     }
+    // Corrupt primary file: never silently overwrite it. Preserve the bytes
+    // for manual recovery, then try the last-good backup written by saveState.
+    console.error('[ALO Store] State file is corrupt or unreadable; quarantining it before recovery.');
+    const quarantined = quarantineCorruptStateFile(file);
+    if (quarantined) {
+      console.error(`[ALO Store] Corrupt state preserved at: ${quarantined}`);
+    }
+    const backup = tryParseStateFile(getBackupStateFilePath());
+    if (backup) {
+      console.error('[ALO Store] Recovered gateway state from gateway-state.json.bak (last good snapshot).');
+      cachedState = backup;
+      syncEnvProviderFlags(cachedState);
+      saveState(cachedState);
+      return cachedState;
+    }
+    console.error('[ALO Store] No valid backup found; initializing a fresh seeded state. Corrupt file was quarantined, not overwritten.');
   }
 
   cachedState = buildSeedState();
@@ -549,9 +620,25 @@ function syncEnvProviderFlags(state: GatewayDatabaseState): void {
 export function saveState(state: GatewayDatabaseState): void {
   ensureDataDir();
   cachedState = state;
-  const tempFile = `${STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tempFile, STATE_FILE);
+  const file = stateFilePath();
+  const tempFile = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const serialized = JSON.stringify(state, null, 2);
+  // Write to a temp file, fsync, then atomically rename over the live file.
+  const fd = fs.openSync(tempFile, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, serialized, { encoding: 'utf8' });
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  // Keep the previous good file as .bak before replacing it, so a corrupt
+  // primary can be recovered on next boot (see loadState).
+  try {
+    if (fs.existsSync(file)) fs.copyFileSync(file, getBackupStateFilePath());
+  } catch {
+    // Backup copy is best-effort; the atomic rename below is the real write.
+  }
+  fs.renameSync(tempFile, file);
 }
 
 export function appendAudit(
@@ -581,6 +668,21 @@ export function appendRequestLog(state: GatewayDatabaseState, log: RequestLogRec
 export function appendValidationRun(state: GatewayDatabaseState, run: ModelValidationRun): void {
   state.validationRuns.unshift(run);
   if (state.validationRuns.length > 300) state.validationRuns.length = 300;
+}
+
+/** Non-mutating lookup for read-only (public/GET) paths. */
+export function peekCircuitBreaker(
+  state: GatewayDatabaseState,
+  providerId: string
+): CircuitBreakerRecord | null {
+  return state.circuitBreakers.find((c) => c.providerId === providerId) || null;
+}
+
+export function getCircuitBreakerState(
+  state: GatewayDatabaseState,
+  providerId: string
+): CircuitBreakerRecord['state'] {
+  return peekCircuitBreaker(state, providerId)?.state || 'CLOSED';
 }
 
 export function getOrCreateCircuitBreaker(

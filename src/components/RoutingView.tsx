@@ -62,6 +62,8 @@ export function RoutingView({
     try {
       const res = await apiFetch<DecisionClassificationResult>('/api/decisions/classify', {
         method: 'POST',
+        requireAdmin: true,
+        timeoutMs: 120_000,
         body: JSON.stringify({
           prompt: prompt.trim(),
           hasTools,
