@@ -100,6 +100,9 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full model and threat notes.
   health checks, CI deployment.
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — backups, restore, key rotation,
   quota incidents, rollback.
+- [docs/engineering/AUTOMATED_FREE_ROTATION_LOOP.md](docs/engineering/AUTOMATED_FREE_ROTATION_LOOP.md)
+  — feature-flagged health-checking / rotation loop, guard rails, reason codes,
+  admin API and rollback.
 
 Back up the store **and** its encryption key together:
 

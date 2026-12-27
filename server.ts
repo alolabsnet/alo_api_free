@@ -11,6 +11,7 @@ import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import { ZipArchive } from "archiver";
 import { createUnifiedGatewayV1Router, createGatewayControlRouter } from "./src/core/gateway/gatewayRouter";
+import { startRotationLoop, stopRotationLoop } from "./src/core/gateway/rotationLoop";
 import { resolveRequestId } from "./src/core/security/requestContext";
 import { LoginThrottle } from "./src/core/security/loginThrottle";
 import { strictTransportSecurityValue } from "./src/core/security/headers";
@@ -4658,6 +4659,19 @@ async function startServer() {
 
   const httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`ALO AI Server running on http://0.0.0.0:${PORT}`);
+    // Automated free-endpoint rotation loop. Feature-flagged: it only starts
+    // when ALO_ROTATION_LOOP_ENABLED is true, and operators can start/stop it
+    // from the admin control plane (/api/gateway/rotation/*).
+    const loop = startRotationLoop();
+    if (!loop.started) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          evt: "rotation.loop_skipped",
+          reason: loop.reason || "unknown"
+        })
+      );
+    }
   });
 
   // Controlled failure handling: fatal process errors are logged (structured,
@@ -4666,8 +4680,14 @@ async function startServer() {
   // so orchestrator restarts never kill in-flight requests mid-response.
   const shutdown = createGracefulShutdown(httpServer);
   installProcessGuards({ shutdown });
-  process.on("SIGTERM", () => shutdown("SIGTERM", 0));
-  process.on("SIGINT", () => shutdown("SIGINT", 0));
+  process.on("SIGTERM", () => {
+    stopRotationLoop();
+    shutdown("SIGTERM", 0);
+  });
+  process.on("SIGINT", () => {
+    stopRotationLoop();
+    shutdown("SIGINT", 0);
+  });
 }
 
 startServer();

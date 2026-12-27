@@ -6,6 +6,7 @@ import {
   CompressionMode,
   ConfirmedProviderQuota,
   ProviderAccount,
+  RotationReasonCode,
   ServiceKind,
   SmartCombo
 } from "../../types";
@@ -22,14 +23,18 @@ import { providerAllowsPrivate, OUTBOUND_LIMITS } from "../security/securityPoli
 export { checkUpstreamUrlSyntax, checkUpstreamUrl };
 import {
   appendAuditLog,
+  diagnoseAccountShortfall,
   getCandidateAccountsForProvider,
   getStoredAccountSecret,
+  hasProviderAccounts,
   loadGatewayStore,
   recordAccountOutcome,
   recordQuotaLedgerEntry,
   redactSecretsInText,
   updateAccountVerification
 } from "./gatewayStore";
+import { classifyUpstreamOutcome } from "./rotationPolicy";
+import { accountGuardFlags, consumeAccountRateLimit, reserveAccountTokens } from "./accountGuard";
 
 export interface GatewayExecutionRequest {
   model: string;
@@ -379,6 +384,8 @@ async function dispatchUpstreamCall(params: {
   inputTokens?: number;
   outputTokens?: number;
   rateLimitQuota?: Partial<ConfirmedProviderQuota>;
+  /** Raw Retry-After header from a failed upstream response, if any. */
+  retryAfterHeader?: string | null;
   error?: string;
 }> {
   const { provider, model, apiKey, baseUrl, messages, temperature = 0.6, maxTokens = 4096, timeoutMs = 45000 } = params;
@@ -472,9 +479,17 @@ async function dispatchUpstreamCall(params: {
       });
 
       const rlQuota = extractRateLimitHeaders(r.headers);
+      const retryAfterHeader = r.headers.get("retry-after");
       const txt = await r.text();
       if (!r.ok) {
-        return { ok: false, status: r.status, content: "", rateLimitQuota: rlQuota, error: redactSecretsInText(txt).slice(0, 220) };
+        return {
+          ok: false,
+          status: r.status,
+          content: "",
+          rateLimitQuota: rlQuota,
+          retryAfterHeader,
+          error: redactSecretsInText(txt).slice(0, 220)
+        };
       }
       const data = JSON.parse(txt);
       const content = Array.isArray(data.content)
@@ -525,6 +540,7 @@ async function dispatchUpstreamCall(params: {
     });
 
     const rlQuota = extractRateLimitHeaders(r.headers);
+    const retryAfterHeader = r.headers.get("retry-after");
     const txt = await r.text();
     if (!r.ok) {
       let msg = txt;
@@ -537,6 +553,7 @@ async function dispatchUpstreamCall(params: {
         status: r.status,
         content: "",
         rateLimitQuota: rlQuota,
+        retryAfterHeader,
         error: redactSecretsInText(String(msg)).slice(0, 240)
       };
     }
@@ -559,6 +576,7 @@ async function dispatchUpstreamCall(params: {
       ok: false,
       status: 502,
       content: "",
+      retryAfterHeader: null,
       error: redactSecretsInText(err?.message || "Upstream network failure")
     };
   }
@@ -570,6 +588,8 @@ export async function verifyAccountConnection(accountId: string): Promise<{
   discoveredModels: string[];
   providerQuota: ConfirmedProviderQuota;
   latencyMs: number;
+  statusCode?: number;
+  retryAfterMs?: number;
   error?: string;
 }> {
   const { account, apiKey } = getStoredAccountSecret(accountId);
@@ -655,12 +675,14 @@ export async function verifyAccountConnection(accountId: string): Promise<{
         exposure: rlHeaders?.exposure || "unexposed",
         rawNote: cleanErr
       };
+      const probeLatencyMs = Date.now() - start;
       await updateAccountVerification(accountId, {
         healthStatus,
         lastVerifiedAt: nowIso,
         needsReauth,
         providerQuota: quota,
-        lastError: cleanErr
+        lastError: cleanErr,
+        lastProbeLatencyMs: probeLatencyMs
       });
       await appendAuditLog({
         action: "account.verify",
@@ -675,7 +697,13 @@ export async function verifyAccountConnection(accountId: string): Promise<{
         healthStatus,
         discoveredModels: [],
         providerQuota: quota,
-        latencyMs: Date.now() - start,
+        latencyMs: probeLatencyMs,
+        statusCode: r.status,
+        retryAfterMs: classifyUpstreamOutcome({
+          statusCode: r.status,
+          errorMessage: rawText,
+          retryAfterHeader: r.headers.get("retry-after")
+        }).retryAfterMs,
         error: cleanErr
       };
     }
@@ -752,12 +780,14 @@ export async function verifyAccountConnection(accountId: string): Promise<{
       } catch {}
     }
 
+    const probeLatencyMs = Date.now() - start;
     await updateAccountVerification(accountId, {
       healthStatus: "healthy",
       lastVerifiedAt: nowIso,
       discoveredModels,
       providerQuota: quota,
-      needsReauth: false
+      needsReauth: false,
+      lastProbeLatencyMs: probeLatencyMs
     });
 
     await appendAuditLog({
@@ -774,19 +804,22 @@ export async function verifyAccountConnection(accountId: string): Promise<{
       healthStatus: "healthy",
       discoveredModels: discoveredModels.slice(0, 100),
       providerQuota: quota,
-      latencyMs: Date.now() - start
+      latencyMs: probeLatencyMs,
+      statusCode: 200
     };
   } catch (err: any) {
     const cleanErr = redactSecretsInText(err?.message || "Connection test failed");
     const needsReauth = cleanErr.includes("401") || cleanErr.includes("403");
     const healthStatus: AccountHealthStatus = needsReauth ? "needs_reauth" : "unhealthy";
     const quota: ConfirmedProviderQuota = { exposure: "unexposed", rawNote: cleanErr };
+    const probeLatencyMs = Date.now() - start;
     await updateAccountVerification(accountId, {
       healthStatus,
       lastVerifiedAt: nowIso,
       needsReauth,
       providerQuota: quota,
-      lastError: cleanErr
+      lastError: cleanErr,
+      lastProbeLatencyMs: probeLatencyMs
     });
     await appendAuditLog({
       action: "account.verify",
@@ -801,7 +834,8 @@ export async function verifyAccountConnection(accountId: string): Promise<{
       healthStatus,
       discoveredModels: [],
       providerQuota: quota,
-      latencyMs: Date.now() - start,
+      latencyMs: probeLatencyMs,
+      statusCode: 0,
       error: cleanErr
     };
   }
@@ -865,6 +899,7 @@ function estimateReservation(req: GatewayExecutionRequest): CapacityEstimate {
 }
 
 async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExecutionResponse> {
+  type DispatchResult = Awaited<ReturnType<typeof dispatchUpstreamCall>>;
   const startTime = Date.now();
   const store = loadGatewayStore();
   const matchedCombo: SmartCombo | undefined = store.combos.find(
@@ -889,6 +924,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
 
   const trace: AttemptTrace[] = [];
   let failoverAttempts = 0;
+  const guards = accountGuardFlags();
 
   for (const target of targets) {
     const spec = findProviderSpec(target.provider);
@@ -899,6 +935,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
         accountLabel: `${target.provider} (Registry Disabled)`,
         status: "error",
         statusCode: 403,
+        reasonCode: "invalid_request",
         detail: `Provider "${target.provider}" is disabled in Central Provider Registry`,
         latencyMs: 0
       });
@@ -907,46 +944,129 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
     }
 
     const candidates = getCandidateAccountsForProvider(target.provider, strategy, target.accountId);
+    // A keyless attempt is only legitimate when the provider has NO configured
+    // account. If accounts exist but every one is cooling down, rate-limited or
+    // out of known quota, silently falling back to an unauthenticated call would
+    // bypass both the quota guard and the rotation ledger.
     const attemptList =
       candidates.length > 0
         ? candidates
-        : [
-            {
-              account: {
-                id: `keyless-${target.provider}`,
-                provider: target.provider,
-                label: `${target.provider} (Direct/Unconfigured)`,
-                authType: "keyless",
-                keyPreview: "keyless",
-                priority: 99,
-                weight: 10,
-                rpmLimit: 60,
-                dailyTokenQuota: 1000000,
-                usedTokensToday: 0,
-                requestsToday: 0,
-                successCount: 0,
-                errorCount: 0,
-                consecutiveErrors: 0,
-                isActive: true,
-                createdAt: new Date().toISOString()
-              } as ProviderAccount,
-              apiKey: "",
-              baseUrl: spec?.defaultBaseUrl
-            }
-          ];
+        : !hasProviderAccounts(target.provider)
+          ? [
+              {
+                account: {
+                  id: `keyless-${target.provider}`,
+                  provider: target.provider,
+                  label: `${target.provider} (Direct/Unconfigured)`,
+                  authType: "keyless",
+                  keyPreview: "keyless",
+                  priority: 99,
+                  weight: 10,
+                  rpmLimit: 60,
+                  dailyTokenQuota: 1000000,
+                  usedTokensToday: 0,
+                  requestsToday: 0,
+                  successCount: 0,
+                  errorCount: 0,
+                  consecutiveErrors: 0,
+                  isActive: true,
+                  createdAt: new Date().toISOString()
+                } as ProviderAccount,
+                apiKey: "",
+                baseUrl: spec?.defaultBaseUrl
+              }
+            ]
+          : [];
 
-    for (const candidate of attemptList) {
-      const attemptStart = Date.now();
-      const res = await dispatchUpstreamCall({
+    if (attemptList.length === 0) {
+      const shortfall = diagnoseAccountShortfall(target.provider);
+      trace.push({
         provider: target.provider,
         model: target.model,
-        apiKey: candidate.apiKey,
-        baseUrl: candidate.baseUrl,
-        messages: compressed.messages,
-        temperature: req.temperature,
-        maxTokens: req.maxTokens,
-        timeoutMs: target.timeoutMs || 45000
+        accountLabel: `${target.provider} (no eligible account)`,
+        status: "error",
+        statusCode: shortfall.reasonCode === "auth_revoked" ? 401 : 429,
+        reasonCode: shortfall.reasonCode,
+        detail: `${shortfall.detail} No unauthenticated fallback was attempted.`,
+        latencyMs: 0
       });
+      failoverAttempts += 1;
+      continue;
+    }
+
+    for (const candidate of attemptList) {
+      const account = candidate.account;
+      const guarded = Boolean(
+        account?.id && !account.id.startsWith("env-") && !account.id.startsWith("keyless-")
+      );
+
+      // 1) Reserve the estimated token spend so concurrent requests cannot
+      //    overspend a known daily quota.
+      const reservation =
+        guards.quotaReservation && guarded && account
+          ? reserveAccountTokens({
+              accountId: account.id,
+              estimatedTokens: compressed.tokensAfter + Math.max(1, req.maxTokens ?? 4096),
+              dailyTokenQuota: account.dailyTokenQuota,
+              usedTokensToday: account.usedTokensToday
+            })
+          : undefined;
+
+      if (reservation && !reservation.ok) {
+        trace.push({
+          provider: target.provider,
+          model: target.model,
+          accountId: account?.id,
+          accountLabel: account?.label || target.provider,
+          status: "error",
+          statusCode: 429,
+          reasonCode: "quota_exhausted",
+          detail: reservation.error || "Account quota reservation rejected.",
+          latencyMs: 0
+        });
+        continue;
+      }
+
+      // 2) Consume one RPM slot immediately before dispatching.
+      if (guards.rpmGuard && guarded && account) {
+        const rpm = consumeAccountRateLimit(account.id, account.rpmLimit);
+        if (!rpm.allowed) {
+          reservation?.release();
+          trace.push({
+            provider: target.provider,
+            model: target.model,
+            accountId: account.id,
+            accountLabel: account.label || target.provider,
+            status: "error",
+            statusCode: 429,
+            reasonCode: "rate_limited",
+            detail: `Local RPM guard blocked this attempt (${rpm.used}/${rpm.limit} in the last 60s); retry in ${Math.ceil(
+              (rpm.retryAfterMs ?? 0) / 1000
+            )}s.`,
+            latencyMs: 0
+          });
+          continue;
+        }
+      }
+
+      const attemptStart = Date.now();
+      let res: DispatchResult;
+      try {
+        res = await dispatchUpstreamCall({
+          provider: target.provider,
+          model: target.model,
+          apiKey: candidate.apiKey,
+          baseUrl: candidate.baseUrl,
+          messages: compressed.messages,
+          temperature: req.temperature,
+          maxTokens: req.maxTokens,
+          timeoutMs: target.timeoutMs || 45000
+        });
+      } finally {
+        // Completed usage is recorded below; the in-flight estimate is released
+        // however the call ends so capacity is never leaked.
+        reservation?.release();
+      }
 
       const attemptLatency = Date.now() - attemptStart;
 
@@ -974,7 +1094,8 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
           accountId: candidate.account?.id,
           success: true,
           tokensUsed: inputTokens + outputTokens,
-          rateLimitQuota: res.rateLimitQuota
+          rateLimitQuota: res.rateLimitQuota,
+          reasonCode: "success"
         });
 
         trace.push({
@@ -984,6 +1105,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
           accountLabel: candidate.account?.label || target.provider,
           status: "ok",
           statusCode: res.status,
+          reasonCode: "success",
           latencyMs: attemptLatency
         });
 
@@ -1042,16 +1164,22 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
       }
 
       failoverAttempts += 1;
+      const classified = classifyUpstreamOutcome({
+        statusCode: res.status,
+        errorMessage: res.error,
+        retryAfterHeader: res.retryAfterHeader
+      });
       await recordAccountOutcome({
         accountId: candidate.account?.id,
         success: false,
         tokensUsed: 0,
         statusCode: res.status,
         errorMsg: res.error,
-        rateLimitQuota: res.rateLimitQuota
+        rateLimitQuota: res.rateLimitQuota,
+        reasonCode: classified.reasonCode,
+        retryAfterMs: classified.retryAfterMs,
+        accountFault: classified.accountFault
       });
-      // A failed attempt may still have consumed quota upstream (e.g. mid-stream
-      // timeout). Track it so the ledger reflects real spend rather than zero.
 
       trace.push({
         provider: target.provider,
@@ -1060,6 +1188,7 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
         accountLabel: candidate.account?.label || target.provider,
         status: "error",
         statusCode: res.status,
+        reasonCode: classified.reasonCode,
         detail: res.error || `HTTP ${res.status}`,
         latencyMs: attemptLatency
       });
@@ -1070,6 +1199,21 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
   const lastError =
     trace[trace.length - 1]?.detail ||
     "All gateway targets failed or have no authorized accounts.";
+
+  // Map the terminal rotation reason onto the outward HTTP status: a quota or
+  // rate limit is a 429, everything else stays the historical 502.
+  const terminalReason = [...trace]
+    .reverse()
+    .map((t) => t.reasonCode)
+    .find((code): code is RotationReasonCode => Boolean(code));
+  const finalStatus =
+    terminalReason === "auth_revoked"
+      ? 401
+      : terminalReason === "quota_exhausted" ||
+          terminalReason === "rate_limited" ||
+          terminalReason === "cooldown_active"
+        ? 429
+        : 502;
 
   await recordQuotaLedgerEntry({
     id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
@@ -1114,6 +1258,6 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
     failoverAttempts,
     trace,
     error: lastError,
-    statusCode: 502
+    statusCode: finalStatus
   };
 }

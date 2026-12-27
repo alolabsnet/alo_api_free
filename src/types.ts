@@ -474,7 +474,13 @@ export type AccountRotationStrategy =
   | "round_robin"
   | "least_used"
   | "priority_failover"
-  | "weighted";
+  | "weighted"
+  /** Ranks by observed trust (success ratio, consecutive errors, reauth state). */
+  | "health_based"
+  /** Prefers known free-tier providers (free tier / local GPU) before paid ones. */
+  | "free_first"
+  /** Prefers accounts with the most remaining daily quota before UNKNOWN quota. */
+  | "quota_aware_priority";
 
 export type AccountHealthStatus =
   | "healthy"
@@ -482,6 +488,83 @@ export type AccountHealthStatus =
   | "unhealthy"
   | "needs_reauth"
   | "unverified";
+
+/**
+ * Normalized failure classification for an upstream attempt. The rotation
+ * engine keys every cooldown, retry and fallback decision off this value
+ * instead of treating every non-2xx response as interchangeable.
+ */
+export type RotationReasonCode =
+  | "success"
+  | "quota_exhausted"
+  | "rate_limited"
+  | "auth_revoked"
+  | "provider_offline"
+  | "network_error"
+  | "timeout"
+  | "model_unavailable"
+  | "invalid_request"
+  | "blocked_upstream"
+  | "cooldown_active"
+  | "health_stale"
+  | "unknown_error";
+
+/** Action the health agent applies to a provider account / free endpoint. */
+export type HealthAction =
+  | "keep"
+  | "recover"
+  | "cool_down"
+  | "require_reauth"
+  | "quarantine"
+  | "recheck";
+
+export interface RotationEventRecord {
+  id: string;
+  timestamp: string;
+  provider: string;
+  accountId?: string;
+  accountLabel?: string;
+  action: HealthAction;
+  reasonCode: RotationReasonCode;
+  healthStatus: AccountHealthStatus;
+  previousHealthStatus?: AccountHealthStatus;
+  cooldownUntil?: number;
+  retryAfterMs?: number;
+  confidence: number;
+  rationale: string;
+  detail?: string;
+  source: "scheduled_sweep" | "request_outcome" | "manual" | "startup";
+}
+
+/** Persisted health of a keyless/local "free model endpoint" (no account row). */
+export interface FreeEndpointHealth {
+  providerId: string;
+  name: string;
+  category: string;
+  status: AccountHealthStatus;
+  reasonCode: RotationReasonCode;
+  lastCheckedAt: string;
+  latencyMs?: number;
+  modelCount?: number;
+  detail?: string;
+}
+
+export interface RotationSweepSummary {
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  accountsConsidered: number;
+  accountsChecked: number;
+  accountsRecovered: number;
+  accountsCooledDown: number;
+  accountsRequiringReauth: number;
+  accountsUnchanged: number;
+  endpointsChecked: number;
+  endpointsHealthy: number;
+  endpointsUnreachable: number;
+  probesFailed: number;
+  errors: string[];
+}
 
 export interface ConfirmedProviderQuota {
   exposure: "provider_reported" | "rate_limit_headers" | "unexposed";
@@ -526,6 +609,10 @@ export interface ProviderAccount {
   disabledReason?: string;
   discoveredModels?: string[];
   providerQuota?: ConfirmedProviderQuota;
+  /** Latency of the most recent scheduled/agentic health probe (ms). */
+  lastProbeLatencyMs?: number;
+  /** 0..100 derived trust score (computed for views, never persisted). */
+  trustScore?: number;
   isActive: boolean;
   createdAt: string;
   /** Last credential/config rotation or edit. Additive field; absent on legacy records. */
@@ -619,6 +706,8 @@ export interface AttemptTrace {
   accountLabel: string;
   status: "ok" | "error";
   statusCode?: number;
+  /** Normalized reason for the attempt outcome (failure semantics, not HTTP alone). */
+  reasonCode?: RotationReasonCode;
   detail?: string;
   latencyMs: number;
 }
@@ -740,6 +829,13 @@ export interface TunnelBridgeConfig {
   loopGuardEnabled: boolean;
 }
 
+export interface RotationStateView {
+  lastSweepAt?: string;
+  lastSweepSummary?: RotationSweepSummary;
+  events: RotationEventRecord[];
+  endpointHealth: FreeEndpointHealth[];
+}
+
 export interface GatewayStateSnapshot {
   canonicalBaseUrl: string;
   providers: ProviderRegistryEntry[];
@@ -752,6 +848,8 @@ export interface GatewayStateSnapshot {
   auditLogs: AdminAuditLogEntry[];
   videoJobs: VideoJobRecord[];
   summary: QuotaSummary;
+  /** Automated free-endpoint rotation loop state (persisted part). */
+  rotation: RotationStateView;
   securityStatus?: GatewaySecurityStatus;
   serviceKinds: Array<{
     kind: ServiceKind;

@@ -35,6 +35,13 @@ const GATES = [
   { file: "src/core/security/auth.ts", min: 63 },
   { file: "src/core/gateway/gatewayStore.ts", min: 52 },
   { file: "src/core/gateway/gatewayEngine.ts", min: 38 },
+  // Added with the automated free-endpoint rotation loop. Measured 2026-12-27
+  // after adding the rotation/guard/loop suites; thresholds sit below that
+  // baseline so the gate is green today and red on regression.
+  { file: "src/core/gateway/rotationPolicy.ts", min: 80 },
+  { file: "src/core/gateway/accountGuard.ts", min: 65 },
+  { file: "src/core/gateway/healthAgent.ts", min: 43 },
+  { file: "src/core/gateway/rotationLoop.ts", min: 85 },
   { file: "src/core/models/modelResolution.ts", min: 61 },
   { file: "src/core/tools/toolRegistry.ts", min: 0 }
 ];
@@ -42,6 +49,21 @@ const GATES = [
 if (!fs.existsSync(rawDir)) {
   console.error(`Coverage gate FAILED: no coverage data at ${rawDir}. Run "npm run test:unit:coverage" first.`);
   process.exit(1);
+}
+
+/**
+ * Multiple V8 coverage files can contain the same module: one process executes
+ * the module, another only parses it lazily (an import that is never called).
+ * Picking an entry by function count or by filesystem order made the gate
+ * nondeterministic — it could select a lazily-parsed snapshot with zero executed
+ * ranges and report 0% for a well-covered module. Score by executed ranges
+ * instead, with function count only as a tie-breaker.
+ */
+function executedRangeScore(entry) {
+  return (entry.functions || []).reduce(
+    (sum, fn) => sum + (fn.ranges || []).filter((range) => range.count > 0).length,
+    0
+  );
 }
 
 const byUrl = new Map();
@@ -56,7 +78,17 @@ for (const name of fs.readdirSync(rawDir)) {
   for (const entry of data.result || []) {
     if (!entry.url?.startsWith("file://")) continue;
     const prev = byUrl.get(entry.url);
-    if (!prev || entry.functions?.length > prev.functions?.length) byUrl.set(entry.url, entry);
+    if (!prev) {
+      byUrl.set(entry.url, entry);
+      continue;
+    }
+    const nextScore = executedRangeScore(entry);
+    const prevScore = executedRangeScore(prev);
+    const nextFunctions = entry.functions?.length || 0;
+    const prevFunctions = prev.functions?.length || 0;
+    if (nextScore > prevScore || (nextScore === prevScore && nextFunctions > prevFunctions)) {
+      byUrl.set(entry.url, entry);
+    }
   }
 }
 
