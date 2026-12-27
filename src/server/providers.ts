@@ -18,26 +18,65 @@ export interface NormalizedProviderError {
   quotaExhausted: boolean;
 }
 
+const HOST_ENV_KEY_MAP: Record<string, string> = {
+  'generativelanguage.googleapis.com': 'GEMINI_API_KEY',
+  'openrouter.ai': 'OPENROUTER_API_KEY',
+  'api.anthropic.com': 'ANTHROPIC_API_KEY',
+  'api.openai.com': 'OPENAI_API_KEY',
+  'api.groq.com': 'GROQ_API_KEY',
+  'api.cerebras.ai': 'CEREBRAS_API_KEY',
+  'models.inference.ai.azure.com': 'GITHUB_MODELS_TOKEN',
+  'api.mistral.ai': 'MISTRAL_API_KEY',
+  'api.cohere.ai': 'COHERE_API_KEY',
+  'integrate.api.nvidia.com': 'NVIDIA_API_KEY',
+  'router.huggingface.co': 'HF_TOKEN',
+  'api.sambanova.ai': 'SAMBANOVA_API_KEY',
+  'api.siliconflow.cn': 'SILICONFLOW_API_KEY',
+  'llm.chutes.ai': 'CHUTES_API_KEY',
+  'api.cloudflare.com': 'CLOUDFLARE_API_TOKEN',
+  'api.together.xyz': 'TOGETHER_API_KEY',
+  'api.fireworks.ai': 'FIREWORKS_API_KEY',
+  'api.deepseek.com': 'DEEPSEEK_API_KEY',
+  'api.x.ai': 'XAI_API_KEY',
+  'api-inference.modelscope.cn': 'MODELSCOPE_API_KEY',
+  'api.scaleway.ai': 'SCW_SECRET_KEY',
+  'api.kilo.ai': 'KILO_API_KEY',
+  'api.unorouter.com': 'UNOROUTER_API_KEY',
+  'api.novita.ai': 'NOVITA_API_KEY',
+  'api.tokenfactory.nebius.com': 'NEBIUS_API_KEY',
+};
+
+export function resolveEnvKeyNameForProvider(provider: ProviderRecord): string | null {
+  try {
+    const host = new URL(provider.baseUrl).hostname.toLowerCase();
+    return HOST_ENV_KEY_MAP[host] || null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveProviderApiKey(
   state: GatewayDatabaseState,
   provider: ProviderRecord
 ): string | null {
-  if (provider.type === 'gemini' && process.env.GEMINI_API_KEY?.trim()) {
-    return process.env.GEMINI_API_KEY.trim();
-  }
-  if (provider.type === 'openrouter' && process.env.OPENROUTER_API_KEY?.trim()) {
-    return process.env.OPENROUTER_API_KEY.trim();
-  }
-  if (provider.type === 'anthropic' && process.env.ANTHROPIC_API_KEY?.trim()) {
-    return process.env.ANTHROPIC_API_KEY.trim();
-  }
-  if (provider.type === 'openai' && process.env.OPENAI_API_KEY?.trim()) {
-    return process.env.OPENAI_API_KEY.trim();
+  // Prefer an explicitly stored per-provider credential first, then strictly host-matched env secret
+  const cred = state.providerCredentials.find((c) => c.providerId === provider.id);
+  if (cred) {
+    const decrypted = decryptCredential(cred);
+    if (decrypted) return decrypted;
   }
 
-  const cred = state.providerCredentials.find((c) => c.providerId === provider.id);
-  if (!cred) return null;
-  return decryptCredential(cred);
+  const envName = resolveEnvKeyNameForProvider(provider);
+  if (envName) {
+    const envVal = process.env[envName]?.trim();
+    if (envVal) return envVal;
+  }
+
+  return null;
+}
+
+function normalizeCleanBase(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '');
 }
 
 export function normalizeProviderError(
@@ -145,20 +184,21 @@ export async function checkProviderHealth(
   try {
     let url = '';
     const headers: Record<string, string> = {};
+    const cleanBase = normalizeCleanBase(provider.baseUrl);
     if (provider.type === 'openrouter') {
-      url = `${provider.baseUrl}/models`;
+      url = `${cleanBase}/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     } else if (provider.type === 'ollama') {
-      url = `${provider.baseUrl}/api/tags`;
+      url = `${cleanBase}/api/tags`;
     } else if (provider.type === 'vllm') {
-      url = provider.baseUrl.endsWith('/v1') ? `${provider.baseUrl}/models` : `${provider.baseUrl}/v1/models`;
+      url = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     } else if (provider.type === 'anthropic') {
-      url = provider.baseUrl.endsWith('/v1') ? `${provider.baseUrl}/models` : `${provider.baseUrl}/v1/models`;
+      url = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`;
       if (apiKey) headers['x-api-key'] = apiKey;
       headers['anthropic-version'] = '2023-06-01';
     } else {
-      url = `${provider.baseUrl}/models`;
+      url = `${cleanBase}/models`;
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     }
 
@@ -345,6 +385,7 @@ export async function discoverModelsFromProvider(
 
   try {
     if (provider.type === 'openrouter') {
+      const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
       const resp = await fetchWithTimeout(`${provider.baseUrl}/models`, {
@@ -459,6 +500,7 @@ export async function discoverModelsFromProvider(
     }
 
     if (provider.type === 'vllm') {
+      const cleanBase = normalizeCleanBase(provider.baseUrl);
       const headers: Record<string, string> = {};
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
       const resp = await fetchWithTimeout(`${provider.baseUrl}/v1/models`, {
@@ -506,6 +548,7 @@ export async function discoverModelsFromProvider(
       } else if (apiKey) {
         headers['Authorization'] = `Bearer ${apiKey}`;
       }
+      const cleanBase = normalizeCleanBase(provider.baseUrl);
       const modelsUrl =
         provider.type === 'anthropic' && !provider.baseUrl.endsWith('/v1')
           ? `${provider.baseUrl}/v1/models`
@@ -517,10 +560,10 @@ export async function discoverModelsFromProvider(
       });
       if (!resp.ok) throw new Error(`${provider.name} /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
-        data?: Array<{ id: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;
-        models?: Array<{ id: string; name?: string; display_name?: string }>;
+        data?: Array<{ id?: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;
+        models?: Array<{ id?: string; name?: string; display_name?: string }>;
       };
-      const rawItems = json.data || json.models || [];
+      const rawItems = (json.data || json.models || []).filter((m) => typeof m.id === 'string' && m.id.trim().length > 0);
       const capped = rawItems.slice(0, 40);
       const now = new Date().toISOString();
       const slug = provider.id.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -589,12 +632,11 @@ export async function executeOpenAICompatibleRequest(
   signal?: AbortSignal
 ): Promise<UnifiedInferenceResponse> {
   try {
+    const cleanBase = normalizeCleanBase(provider.baseUrl);
     const endpoint =
-      provider.type === 'ollama' || provider.type === 'vllm'
-        ? provider.baseUrl.endsWith('/v1')
-          ? `${provider.baseUrl}/chat/completions`
-          : `${provider.baseUrl}/v1/chat/completions`
-        : `${provider.baseUrl}/chat/completions`;
+      (provider.type === 'ollama' || provider.type === 'vllm') && !cleanBase.endsWith('/v1')
+        ? `${cleanBase}/v1/chat/completions`
+        : `${cleanBase}/chat/completions`;
 
     const messages: Array<Record<string, unknown>> = [];
     if (req.systemInstruction) {
@@ -778,6 +820,10 @@ export async function* executeProviderModelStream(
 
   if (provider.type === 'gemini') {
     yield* executeGeminiStream(model.providerModelId, req, apiKey || undefined, timeoutMs, signal);
+    return;
+  }
+  if (provider.type === 'anthropic') {
+    yield* executeAnthropicStream(provider, model, req, apiKey, timeoutMs);
     return;
   }
 

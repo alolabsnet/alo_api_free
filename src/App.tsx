@@ -70,16 +70,30 @@ const PATH_TO_SECTION: Record<string, NavSection> = {
   '/': 'overview',
   '/admin/ai': 'overview',
   '/admin/ai/providers': 'auth',
+  '/admin/ai/catalog': 'providers',
   '/admin/ai/pool': 'pool',
   '/admin/ai/ecosystem': 'ecosystem',
+  '/admin/ai/models': 'models',
+  '/admin/ai/routing': 'routing',
+  '/admin/ai/keys': 'keys',
+  '/admin/ai/playground': 'playground',
+  '/admin/ai/logs': 'logs',
+  '/admin/ai/docs': 'docs',
   '/dashboard/ai': 'user',
 };
 
 const SECTION_TO_PATH: Partial<Record<NavSection, string>> = {
   overview: '/',
   auth: '/admin/ai/providers',
+  providers: '/admin/ai/catalog',
   pool: '/admin/ai/pool',
   ecosystem: '/admin/ai/ecosystem',
+  models: '/admin/ai/models',
+  routing: '/admin/ai/routing',
+  keys: '/admin/ai/keys',
+  playground: '/admin/ai/playground',
+  logs: '/admin/ai/logs',
+  docs: '/admin/ai/docs',
   user: '/dashboard/ai',
 };
 
