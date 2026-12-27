@@ -11,3 +11,7 @@ server_audit.log
 *.log
 .env*
 !.env.example
+
+# ALO operator CLI runtime state and backups (backups contain the encrypted credential store)
+.alo-gateway/
+/backups/

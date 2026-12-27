@@ -1,0 +1,550 @@
+openapi: 3.1.0
+info:
+  title: ALO AI Gateway API
+  version: 1.0.0
+  description: |
+    ALO AI unified AI gateway: OpenAI-compatible inference and capability
+    endpoints, account APIs, and the admin platform (organizations, quota
+    ledger, jobs, approvals, AgentOS, Code Agent, integration registry).
+
+    Capability endpoints advertise availability honestly: they return 503
+    until an enabled model of the matching capability kind is registered
+    and eligible for the calling key. Transcription returns 501.
+servers:
+  - url: https://api.alolabs.net
+    description: Canonical production origin (deployment-configured)
+  - url: http://localhost:3000
+    description: Local development
+tags:
+  - name: Ops
+  - name: Inference
+  - name: Capabilities
+  - name: Account
+  - name: Admin
+  - name: Platform
+  - name: Code Agent
+components:
+  securitySchemes:
+    ApiKey:
+      type: http
+      scheme: bearer
+      description: ALO API key (sk-alo-ai-...) for /v1/* inference and capability endpoints.
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: Admin session token (alo_sess_...) from POST /api/auth/login.
+    UserBearer:
+      type: http
+      scheme: bearer
+      description: Account session token from /api/account/login or /register.
+  schemas:
+    OpenAiError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string }
+            type: { type: string }
+            param: { type: [string, "null"] }
+            code: { type: integer }
+    GatewayError:
+      type: object
+      properties:
+        error: { type: string }
+        issues:
+          type: array
+          items: { type: object, additionalProperties: true }
+        request_id: { type: string }
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [system, user, assistant, tool] }
+        content: { type: string }
+    ChatCompletionRequest:
+      type: object
+      properties:
+        model: { type: string, description: "Alias (alo-auto default) or model id/providerModelId. alo/<name> namespace supported.", default: alo-auto }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        stream: { type: boolean, default: false }
+        temperature: { type: number }
+        max_tokens: { type: integer }
+    EmbeddingRequest:
+      type: object
+      properties:
+        model: { type: string, description: "Model id of kind embeddings, or omitted for first eligible." }
+        input: { description: "String or string array to embed" }
+        encoding_format: { type: string }
+        dimensions: { type: integer }
+    ImageGenerationRequest:
+      type: object
+      properties:
+        model: { type: string, description: "Model id, or alias alo-image, or omitted." }
+        prompt: { type: string }
+        n: { type: integer }
+        size: { type: string }
+        response_format: { type: string }
+    VideoGenerationRequest:
+      type: object
+      properties:
+        model: { type: string, description: "Model id, or alias alo-video, or omitted." }
+        prompt: { type: string }
+        duration: { type: integer }
+        aspect_ratio: { type: string }
+    SpeechRequest:
+      type: object
+      properties:
+        model: { type: string, description: "Model id, or alias alo-audio, or omitted." }
+        input: { type: string, description: "Text to synthesize" }
+        voice: { type: string, default: alloy }
+        response_format: { type: string }
+    Health:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+        service: { type: string, example: alo-ai-gateway }
+  parameters:
+    AdminPathId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+paths:
+  /health:
+    get:
+      tags: [Ops]
+      summary: Liveness probe
+      security: []
+      responses:
+        '200': { description: Alive, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+  /ready:
+    get:
+      tags: [Ops]
+      summary: Readiness probe (providers configured)
+      security: []
+      responses:
+        '200': { description: Ready }
+        '503': { description: Not ready (no provider configured) }
+  /v1/models:
+    get:
+      tags: [Inference]
+      summary: Model discovery
+      security: [{ ApiKey: [] }]
+      responses:
+        '200': { description: Model list }
+        '401': { description: Missing/invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/chat/completions:
+    post:
+      tags: [Inference]
+      summary: Chat completions (streaming supported)
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ChatCompletionRequest' } } }
+      responses:
+        '200': { description: "Completion JSON, or SSE stream when stream=true (ends with data: [DONE])" }
+        '401': { description: Unauthorized }
+        '429': { description: Rate limited }
+        '499': { description: Client disconnected (logged, no quota/circuit penalty) }
+  /v1/messages:
+    post:
+      tags: [Inference]
+      summary: Anthropic-shaped messages (protocol-converted)
+      security: [{ ApiKey: [] }]
+      responses: { '200': { description: Anthropic-shaped response }, '401': { description: Unauthorized } }
+  /v1/embeddings:
+    post:
+      tags: [Capabilities]
+      summary: Embeddings (requires kind=embeddings model; else 503)
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EmbeddingRequest' } } }
+      responses:
+        '200': { description: Embedding response (upstream pass-through) }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible embeddings model registered, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/images/generations:
+    post:
+      tags: [Capabilities]
+      summary: Image generation (kinds image-generation/image-editing; model accepts alo-image)
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ImageGenerationRequest' } } }
+      responses:
+        '200': { description: Image generation response }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible image model registered }
+  /v1/video/generations:
+    post:
+      tags: [Capabilities]
+      summary: Video generation (kinds video-generation/video-understanding; model accepts alo-video)
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/VideoGenerationRequest' } } }
+      responses:
+        '200': { description: Video generation job response }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible video model registered }
+  /v1/audio/speech:
+    post:
+      tags: [Capabilities]
+      summary: Speech synthesis (kinds tts/stt/dictation; model accepts alo-audio) — returns audio bytes
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SpeechRequest' } } }
+      responses:
+        '200': { description: Audio bytes (content-type preserved from upstream), content: { audio/mpeg: { schema: { type: string, format: binary } } } }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible speech model registered }
+  /v1/audio/transcriptions:
+    post:
+      tags: [Capabilities]
+      summary: "Audio transcription — multipart upload forwarded to an enabled stt-kind model (verified against mock upstream only)"
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: { type: string, format: binary, description: 'Audio file, max 25 MB' }
+                model: { type: string, description: 'Exact model id or alo-audio alias' }
+                language: { type: string }
+                prompt: { type: string }
+                response_format: { type: string }
+                temperature: { type: number }
+      responses:
+        '200': { description: Upstream transcription body (JSON or text) }
+        '400': { description: Not multipart or missing file part, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '413': { description: Upload exceeds 25 MB }
+        '503': { description: No eligible stt model registered, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/search:
+    post:
+      tags: [Capabilities]
+      summary: "Web search via a Tavily provider (kind search). Dedicated adapter; request fields are whitelisted; the gateway credential is never taken from the body."
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, maxLength: 400 }
+                model: { type: string, description: 'Optional exact model id of a search-kind model' }
+                search_depth: { type: string, enum: [basic, advanced, fast, ultra-fast] }
+                topic: { type: string, enum: [general, news, finance] }
+                time_range: { type: string, enum: [day, week, month, year, d, w, m, y] }
+                max_results: { type: integer, minimum: 0, maximum: 20 }
+                chunks_per_source: { type: integer, minimum: 1, maximum: 3 }
+                include_answer: { oneOf: [{ type: boolean }, { type: string, enum: [basic, advanced] }] }
+                include_domains: { type: array, maxItems: 20, items: { type: string } }
+                exclude_domains: { type: array, maxItems: 20, items: { type: string } }
+      responses:
+        '200': { description: Upstream Tavily search JSON (query, results, answer, response_time, usage) }
+        '400': { description: Invalid field, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible search model or credential, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+  /v1/usage:
+    get:
+      tags: [Inference]
+      summary: Usage for the authenticated key
+      security: [{ ApiKey: [] }]
+      responses: { '200': { description: Usage summary }, '401': { description: Unauthorized } }
+  /api/auth/login:
+    post:
+      tags: [Account]
+      summary: Admin login (passcode) — rate limited 10/min/IP
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { password: { type: string } } } } }
+      responses:
+        '200': { description: "{ token, actor }" }
+        '401': { description: Wrong password }
+        '429': { description: Too many attempts }
+  /api/auth/logout:
+    post:
+      tags: [Account]
+      summary: Invalidate admin session
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: Logged out } }
+  /api/auth/status:
+    get:
+      tags: [Account]
+      summary: Authentication status (public-safe)
+      security: []
+      responses: { '200': { description: Auth status payload } }
+  /api/account/register:
+    post:
+      tags: [Account]
+      summary: Register account
+      security: []
+      responses: { '201': { description: Created + session }, '409': { description: Already exists } }
+  /api/account/login:
+    post:
+      tags: [Account]
+      summary: Account login
+      security: []
+      responses: { '200': { description: Session issued }, '401': { description: Invalid credentials } }
+  /api/account/me:
+    get:
+      tags: [Account]
+      summary: Current account
+      security: [{ UserBearer: [] }]
+      responses: { '200': { description: Account }, '401': { description: Unauthorized } }
+  /api/public/overview:
+    get:
+      tags: [Admin]
+      summary: Public overview (redacted; sensitive collections empty by design)
+      security: []
+      responses: { '200': { description: Public-safe overview } }
+  /admin/overview:
+    get:
+      tags: [Admin]
+      summary: Full admin overview (models, providers, logs, routing policy)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: Full overview }, '401': { description: Unauthorized } }
+  /admin/platform/overview:
+    get:
+      tags: [Platform]
+      summary: Platform counters (orgs, jobs, approvals, integrations, quota)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: Platform overview }, '401': { description: Unauthorized } }
+  /admin/platform/metrics:
+    get:
+      tags: [Platform]
+      summary: Bounded observability aggregates over the request-log window
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ window, statusClasses, errorRate, streamed, avgLatencyMs, p95LatencyMs, tokens, quotaEntries, jobs, pendingApprovals }" } }
+  /admin/alerts:
+    get:
+      tags: [Admin]
+      summary: Alert rules, persisted history, current conditions, notification channels
+      description: Rules are read from persisted state. currentConditions are computed on request from bounded signal counters (process-local, single instance). Channel names are reported; webhook URLs and secrets are never returned.
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ rules, categories, events (latest 100), firing, currentConditions[], lastEvaluatedAt, channels[{name, configured}], evaluationIntervalSeconds, note }" }
+        '401': { description: Unauthorized }
+  /admin/alerts/rules:
+    put:
+      tags: [Admin]
+      summary: Partially update alert rules (strict schema; unknown categories or fields rejected)
+      description: Audited as alert_rules_updated. Error-rate threshold must be a ratio; latency and rate thresholds must be non-negative.
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, description: 'Map of category to partial rule { enabled, threshold, windowMinutes, severity }' }
+      responses:
+        '200': { description: "{ rules, changed[] }" }
+        '400': { description: Validation error }
+        '401': { description: Unauthorized }
+  /admin/alerts/evaluate:
+    post:
+      tags: [Admin]
+      summary: Run one alert evaluation now (opens, reminds, resolves; delivers to configured channels)
+      security: [{ AdminBearer: [] }]
+      responses:
+        '200': { description: "{ summary: { evaluatedAt, conditions, opened, reminded, resolved, deliveries, failedDeliveries, firing }, conditions[] }" }
+        '401': { description: Unauthorized }
+        '500': { description: Evaluation failed (error body, no secrets) }
+  /admin/platform/organizations:
+    get:
+      tags: [Platform]
+      summary: List organizations
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ organizations }" } }
+    post:
+      tags: [Platform]
+      summary: Create organization (unique slug generated)
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, ownerEmail: { type: string, format: email } } } } }
+      responses: { '201': { description: Created } }
+  /admin/platform/projects:
+    get:
+      tags: [Platform]
+      summary: List projects (optional ?organizationId=)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ projects }" } }
+    post:
+      tags: [Platform]
+      summary: Create project
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Created }, '400': { description: Unknown organizationId } }
+  /admin/platform/quota:
+    get:
+      tags: [Platform]
+      summary: Quota balances + latest ledger entries
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ balances, entries, totalEntries }" } }
+  /admin/platform/quota/adjust:
+    post:
+      tags: [Platform]
+      summary: Record a signed quota adjustment (auditable ledger entry)
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [apiKeyId, deltaTokens, reason], properties: { apiKeyId: { type: string }, deltaTokens: { type: integer, description: "Non-zero, |v| <= 100000000" }, reason: { type: string } } } } }
+      responses: { '201': { description: "{ entry, balance }" }, '404': { description: API key not found } }
+  /admin/platform/jobs:
+    get:
+      tags: [Platform]
+      summary: List jobs (optional ?status=)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ jobs }" } }
+    post:
+      tags: [Platform]
+      summary: Enqueue a platform job (integration-healthcheck | codeagent-verify | agentos-run; payload may include scheduledAt ISO)
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Job queued } }
+  /admin/platform/approvals:
+    get:
+      tags: [Platform]
+      summary: List approvals (optional ?status=pending)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ approvals }" } }
+    post:
+      tags: [Platform]
+      summary: Create a generic approval request
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Created } }
+  /admin/platform/approvals/{id}/decide:
+    post:
+      tags: [Platform]
+      summary: Approve/reject (terminal; approving a linked run queues it)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approved, rejected] }, note: { type: string } } } } }
+      responses: { '200': { description: "{ result }" }, '400': { description: Invalid transition } }
+  /admin/platform/tools:
+    get:
+      tags: [Platform]
+      summary: Tool registry
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ tools }" } }
+    post:
+      tags: [Platform]
+      summary: Register a tool/MCP endpoint (unique name)
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Registered }, '409': { description: Duplicate name } }
+  /admin/platform/tools/{id}/test:
+    post:
+      tags: [Platform]
+      summary: Reachability test (builtin = in-process; http/mcp = safe-fetch probe)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ reachable, detail }" } }
+  /admin/platform/agents:
+    get:
+      tags: [Platform]
+      summary: Agents
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ agents }" } }
+    post:
+      tags: [Platform]
+      summary: Create agent (modelAlias, toolIds, requiresApproval, maxRuntimeMs)
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Created } }
+  /admin/platform/runs:
+    get:
+      tags: [Platform]
+      summary: AgentOS runs (optional ?status=)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ runs }" } }
+    post:
+      tags: [Platform]
+      summary: Create AgentOS run (approval-gated when tools/agent require it)
+      security: [{ AdminBearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [task, steps], properties: { agentId: { type: [string, "null"] }, task: { type: string }, steps: { type: array, minItems: 1, maxItems: 20, items: { type: object, required: [tool], properties: { tool: { type: string }, args: { type: object, additionalProperties: true } } } } } } } }
+      responses: { '201': { description: "{ run, approvalRequired }" } }
+  /admin/platform/runs/{id}:
+    get:
+      tags: [Platform]
+      summary: Get one run
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ run }" }, '404': { description: Not found } }
+  /admin/platform/runs/{id}/cancel:
+    post:
+      tags: [Platform]
+      summary: Cancel a run (immediate if queued/awaiting; cooperative if running)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ run }" }, '400': { description: Terminal run cannot be cancelled } }
+  /admin/platform/integrations:
+    get:
+      tags: [Platform]
+      summary: Integration registry (7 mandatory OSS projects with evidence status)
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ integrations }" } }
+  /admin/platform/integrations/{id}:
+    patch:
+      tags: [Platform]
+      summary: Update endpoint/enabled (verification status is evidence-driven, never set here)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: Updated } }
+  /admin/code-agent/workspaces:
+    get:
+      tags: [Code Agent]
+      summary: List code workspaces
+      security: [{ AdminBearer: [] }]
+      responses: { '200': { description: "{ workspaces }" } }
+    post:
+      tags: [Code Agent]
+      summary: Create workspace (contained directory)
+      security: [{ AdminBearer: [] }]
+      responses: { '201': { description: Created } }
+  /admin/code-agent/workspaces/{id}/files:
+    get:
+      tags: [Code Agent]
+      summary: List workspace files (?path= optional subdir)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ files }" } }
+    post:
+      tags: [Code Agent]
+      summary: Write a workspace file (path-contained, 1 MiB cap)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '201': { description: Written }, '400': { description: Path escape/size } }
+  /admin/code-agent/workspaces/{id}/files/content:
+    get:
+      tags: [Code Agent]
+      summary: Read a workspace file (?path= required)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ path, content }" } }
+  /admin/code-agent/workspaces/{id}/run:
+    post:
+      tags: [Code Agent]
+      summary: Run an allowlisted command (node-version|git-init|git-status|git-diff|npm-test|npm-lint|npm-build) — fixed argv, no shell
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: Structured run evidence }, '400': { description: Not on allowlist } }
+  /admin/code-agent/workspaces/{id}/verify:
+    post:
+      tags: [Code Agent]
+      summary: Independent verification (npm test + lint re-run with evidence)
+      security: [{ AdminBearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/AdminPathId' }]
+      responses: { '200': { description: "{ evidence }" } }

@@ -26,6 +26,6 @@ jobs:
       - name: Build
         run: npm run build
       - name: Artifact validation
-        run: test -s dist/server.js && test -s dist/index.html
+        run: test -s dist/server.cjs && test -s dist/index.html
       - name: Dependency audit (high+)
         run: npm audit --omit=dev --audit-level=high

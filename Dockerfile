@@ -12,9 +12,9 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000
+ENV NODE_ENV=production PORT=3000 ALO_GATEWAY_DATA_DIR=/app/data
 # Tini-like init not required: Node is PID 1 and handles SIGTERM gracefully
-# (server.close drain implemented in server.ts).
+# (graceful shutdown implemented in server.ts).
 RUN apk add --no-cache wget \
  && addgroup -S alo && adduser -S alo -G alo \
  && mkdir -p /app/data && chown -R alo:alo /app
@@ -27,5 +27,5 @@ USER alo
 VOLUME ["/app/data"]
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/health >/dev/null 2>&1 || exit 1
-CMD ["node", "dist/server.js"]
+  CMD wget -qO- http://127.0.0.1:3000/healthz >/dev/null 2>&1 || exit 1
+CMD ["node", "dist/server.cjs"]
