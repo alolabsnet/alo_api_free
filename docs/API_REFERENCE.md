@@ -11,12 +11,14 @@ your ALO API key (`sk-alo-ai-…`).
 | `POST /v1/chat/completions` | OpenAI-compatible; `model` may be a real id or alias (`alo-auto`, `alo-free`, `alo-vision`, …); streaming SSE supported |
 | `POST /v1/messages` | Anthropic-compatible (Claude Code: `ANTHROPIC_BASE_URL=https://ai.alolabs.net`, `ANTHROPIC_AUTH_TOKEN=<ALO key>`) |
 | `POST /v1/embeddings` | Capability route (`alo-*` embedding models) |
-| `POST /v1/images/generations`, `POST /v1/video/generations`, `POST /v1/audio/speech` | Capability routes; honest 503/501 until a matching-kind model is registered |
+| `POST /v1/images/generations`, `POST /v1/video/generations`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions` | Capability routes; honest 503 until a matching-kind model is registered |
 | `GET /v1/models`, `GET /v1/providers` | Public catalogs (no key needed; secret-free) |
 | `GET /health` | Public liveness/readiness probe |
 
-Transcription is honestly unavailable (501) until an upstream with real
-transcription semantics is registered — the gateway never fakes it.
+Transcription (`POST /v1/audio/transcriptions`, multipart `file` + `model`) forwards
+the audio to an enabled `stt`-kind model. Without one it returns 503; uploads over
+25 MB return 413. Verified against a mock upstream only — live STT providers are
+NOT TESTED (no credentials in this environment).
 
 ## Admin (admin session via `POST /api/auth/login`)
 

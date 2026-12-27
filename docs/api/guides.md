@@ -46,10 +46,9 @@ OpenAI-shaped errors on capability/inference endpoints:
 | 400 | `invalid_request_error`-family | Validation failure (Zod issues included on admin APIs) |
 | 401 | — | Missing/invalid API key, admin session, or account session |
 | 404 | — | Unknown model/route; unknown API paths return JSON (never HTML) |
-| 413 | — | Body over the 4 MB limit |
+| 413 | — | JSON body over the 4 MB limit; transcription uploads over 25 MB |
 | 429 | — | Rate limited (login 10/min/IP; console 30/min; per-key RPM) |
 | 499 | — | Client disconnected (logged; no quota/circuit penalty) |
-| 501 | `not_implemented` | Capability endpoint exists but is not implemented (transcriptions) |
 | 502 | `upstream_error` | Upstream provider unreachable/invalid/non-JSON |
 | 503 | `service_unavailable` | No eligible model for the capability/route, or not ready |
 

@@ -78,7 +78,7 @@ const CAPABILITY_ENDPOINTS: [string, string, string][] = [
   ['POST', '/v1/images/generations', 'Image generation — kind "image-generation" / "image-editing"'],
   ['POST', '/v1/video/generations', 'Video generation — kind "video-generation" / "video-understanding"'],
   ['POST', '/v1/audio/speech', 'Speech synthesis — kind "tts" / "stt" / "dictation"'],
-  ['POST', '/v1/audio/transcriptions', 'Transcription — currently 501 (not implemented, see docs)'],
+  ['POST', '/v1/audio/transcriptions', 'Transcription (multipart) — needs a registered stt model; 503 otherwise'],
   ['GET', '/v1/usage', 'Usage reporting for the authenticated key'],
 ];
 

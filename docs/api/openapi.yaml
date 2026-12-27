@@ -206,10 +206,28 @@ paths:
   /v1/audio/transcriptions:
     post:
       tags: [Capabilities]
-      summary: "Transcription — NOT IMPLEMENTED (501 by design; needs multipart parser + stt kind model)"
+      summary: "Audio transcription — multipart upload forwarded to an enabled stt-kind model (verified against mock upstream only)"
       security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, model]
+              properties:
+                file: { type: string, format: binary, description: 'Audio file, max 25 MB' }
+                model: { type: string, description: 'Exact model id or alo-audio alias' }
+                language: { type: string }
+                prompt: { type: string }
+                response_format: { type: string }
+                temperature: { type: number }
       responses:
-        '501': { description: Not implemented, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '200': { description: Upstream transcription body (JSON or text) }
+        '400': { description: Not multipart or missing file part, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
+        '401': { description: Unauthorized }
+        '413': { description: Upload exceeds 25 MB }
+        '503': { description: No eligible stt model registered, content: { application/json: { schema: { $ref: '#/components/schemas/OpenAiError' } } } }
   /v1/usage:
     get:
       tags: [Inference]

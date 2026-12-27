@@ -19,7 +19,7 @@ carries a next action.
 | GW-05 | Embeddings where supported | IMPLEMENTED | `mediaRoutes.ts` kind=`embeddings` (503 until registered) | media.test loopback pass-through | IMPLEMENTED (idle until a kind=embeddings model is registered) |
 | GW-06 | Image generation where supported | IMPLEMENTED | `mediaRoutes.ts` (kinds image-generation/editing; `alo-image`) | media.test | IMPLEMENTED (idle until registered) |
 | GW-07 | Audio generation (speech) | IMPLEMENTED | `mediaRoutes.ts` (kinds tts/stt/dictation; `alo-audio`) | media.test byte pass-through | IMPLEMENTED (idle until registered) |
-| GW-08 | Audio transcription | MISSING | `POST /v1/audio/transcriptions` → honest 501 | media.test asserts 501 | MISSING — needs multipart parser dependency + an `stt` model; add when an STT upstream is onboarded |
+| GW-08 | Audio transcription | PARTIAL | `POST /v1/audio/transcriptions`: dependency-free multipart parser (`src/server/multipart.ts`), 25 MB cap (413), requires API key, forwards `file` bytes byte-for-byte to an enabled `stt` model (`alo-audio` alias or exact model id), replaces `model` with the provider model id, 503 when no eligible `stt` model | `tests/media.test.ts` (forwarding, 400/401/413/503 paths), `tests/multipart.test.ts` (round-trip incl. binary CRLF payloads, boundary validation, byte cap) | Mock upstream verified (107/107). NOT TESTED against a real STT provider (no credentials). Next: onboard a real STT provider (e.g. Groq Whisper preset) under owner-authorized credentials and record live evidence. |
 | GW-09 | Video generation where supported | IMPLEMENTED | `mediaRoutes.ts` (kinds video-*; `alo-video`) | media.test 503→registered→200 | IMPLEMENTED (idle until registered) |
 | GW-10 | Usage reporting | IMPLEMENTED | `/v1/usage`; quota ledger | platform tests | IMPLEMENTED |
 | GW-11 | Health & readiness | IMPLEMENTED | `/health`, `/ready` | HTTP tests assert split semantics | IMPLEMENTED |
@@ -282,7 +282,7 @@ contract tests + empty/loading/lock states rendered from real fetches.
 
 ## Gates (§23) — honest roll-up
 
-A PASSED · B Security: verified except F-18/F-19 open (not PASSED) · C Gateway: PASSED for implemented surface (transcription excluded, GW-08) · D Providers/Routing: PARTIAL (live providers NOT TESTED) · E AgentOS: PARTIAL (AOS-MEM/USAGE/RECOVER/HEALTH/TTOK/CONC partials) · F Coding Agent: PARTIAL (plan/PR/browser/security-scan gaps) · G Integrations: PARTIAL (2 BLOCKED, rest runtime-unverified) · H Control Center: PARTIAL (frontend tests absent) · I Reliability: PASSED within single-instance scope (limits documented) · J Release: PARTIAL (Docker unverified; deploy APPROVAL REQUIRED).
+A PASSED · B Security: verified except F-18/F-19 open (not PASSED) · C Gateway: PASSED for implemented surface; transcription (GW-08) implemented and mock-verified, live STT NOT TESTED · D Providers/Routing: PARTIAL (live providers NOT TESTED) · E AgentOS: PARTIAL (AOS-MEM/USAGE/RECOVER/HEALTH/TTOK/CONC partials) · F Coding Agent: PARTIAL (plan/PR/browser/security-scan gaps) · G Integrations: PARTIAL (2 BLOCKED, rest runtime-unverified) · H Control Center: PARTIAL (frontend tests absent) · I Reliability: PASSED within single-instance scope (limits documented) · J Release: PARTIAL (Docker unverified; deploy APPROVAL REQUIRED).
 
 ## Addendum — Master Directive (2026-12-27, commits 7e85c3d, 27f0e4b, ddb9ed8)
 

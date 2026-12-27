@@ -4,9 +4,8 @@
  * - POST /v1/images/generations    (kinds 'image-generation' | 'image-editing')
  * - POST /v1/video/generations     (kinds 'video-generation' | 'video-understanding')
  * - POST /v1/audio/speech          (kinds 'tts' | 'stt' | 'dictation')
- * - POST /v1/audio/transcriptions  (501 — deliberately not implemented; no
- *   multipart parser is bundled and no STT model kind is registered by
- *   default, so this fails honestly instead of pretending to work)
+ * - POST /v1/audio/transcriptions  (multipart upload forwarded to an enabled
+ *   'stt' model; 503 if none is registered, 413 above 25 MB)
  *
  * A capability is advertised only when an enabled, policy-eligible model of
  * the matching kind is registered; otherwise the endpoint returns a 503
@@ -32,6 +31,9 @@ import type {
 import { appendRequestLog, loadState, saveState } from './store.ts';
 import { fetchWithTimeout } from './httpClient.ts';
 import { resolveProviderApiKey } from './providers.ts';
+import { buildMultipart, parseMultipart, readRawBodyCapped, type MultipartPart } from './multipart.ts';
+
+const MAX_TRANSCRIPTION_UPLOAD_BYTES = 25_000_000;
 
 type AuthenticateApiKey = (req: Request, res: Response) => ApiKeyRecord | null;
 type RouteHandler = (req: Request, res: Response) => Promise<void> | void;
@@ -323,22 +325,114 @@ export function registerMediaRoutes(app: Express, authenticateApiKey: Authentica
     }),
   }));
 
-  // Honest 501: transcription needs multipart parsing + an STT model. Neither
-  // is bundled today, so the endpoint refuses clearly instead of faking it.
+  // POST /v1/audio/transcriptions — OpenAI-compatible multipart upload
+  // (fields: file, model, optional language/prompt/response_format/temperature).
+  // Routed to an enabled model of kind 'stt'. Without a registered STT model
+  // it returns an honest 503 instead of fabricating a transcript.
   app.post('/v1/audio/transcriptions', asyncHandler(async (req, res) => {
     const keyRecord = authenticateApiKey(req, res);
     if (!keyRecord) return;
+    const started = Date.now();
+    const contentType = req.headers['content-type'];
+    if (typeof contentType !== 'string' || !/^multipart\/form-data/i.test(contentType)) {
+      sendOpenAiError(res, 400, 'Content-Type must be multipart/form-data with a "file" part.', 'invalid_request_error');
+      return;
+    }
+    let raw: Buffer;
+    try {
+      raw = await readRawBodyCapped(req, MAX_TRANSCRIPTION_UPLOAD_BYTES);
+    } catch {
+      res.setHeader('Connection', 'close');
+      sendOpenAiError(res, 413, `Audio upload exceeds the ${MAX_TRANSCRIPTION_UPLOAD_BYTES} byte limit.`, 'invalid_request_error');
+      return;
+    }
+    const parts = parseMultipart(raw, contentType);
+    const filePart = parts.find((p) => p.name === 'file' && p.filename !== undefined);
+    if (!filePart || filePart.data.byteLength === 0) {
+      sendOpenAiError(res, 400, 'Missing required multipart "file" part containing audio.', 'invalid_request_error');
+      return;
+    }
+    const modelPart = parts.find((p) => p.name === 'model');
+    const requestedRaw = modelPart ? modelPart.data.toString('utf8').trim() || null : null;
+    const isMediaAlias = requestedRaw !== null && requestedRaw in MEDIA_ALIAS_KINDS;
+    const kinds: ProviderCapabilityKind[] = isMediaAlias ? MEDIA_ALIAS_KINDS[requestedRaw as string] : ['stt'];
+    const exactModel = requestedRaw && !isMediaAlias ? requestedRaw : null;
+
     const state = loadState();
+    const resolved = resolveCapabilityModel(state, kinds, exactModel, keyRecord);
+    if (!resolved) {
+      logCapabilityRequest(state, {
+        apiKey: keyRecord, requestedModel: requestedRaw,
+        resolvedAlias: isMediaAlias ? requestedRaw : null,
+        resolved: null, httpStatus: 503, latencyMs: Date.now() - started,
+      });
+      sendOpenAiError(
+        res, 503,
+        `No transcription model is currently registered and eligible. Register an enabled model with capability kind ${kinds.join(' or ')} (allowed for this API key and routing policy) to use this endpoint.`,
+        'service_unavailable',
+      );
+      return;
+    }
+
+    // Forward every field unchanged except `model`, which is replaced with the
+    // provider-specific model id resolved by the gateway.
+    const forwardParts: MultipartPart[] = parts.filter((p) => p.name !== 'model');
+    forwardParts.push({ name: 'model', data: Buffer.from(resolved.model.providerModelId, 'utf8') });
+    const boundary = `alo${crypto.randomUUID().replace(/-/g, '')}`;
+    const multipart = buildMultipart(forwardParts, boundary);
+
+    const upstreamKey = resolveProviderApiKey(state, resolved.provider);
+    const headers: Record<string, string> = { 'Content-Type': multipart.contentType };
+    if (upstreamKey) headers.Authorization = `Bearer ${upstreamKey}`;
+
+    let upstreamResponse: Awaited<ReturnType<typeof fetchWithTimeout>>;
+    try {
+      upstreamResponse = await fetchWithTimeout(joinUrl(resolved.provider.baseUrl, '/audio/transcriptions'), {
+        method: 'POST',
+        headers,
+        body: new Blob([new Uint8Array(multipart.body)], { type: multipart.contentType }),
+        timeoutMs: 120_000,
+        allowPrivateHosts: resolved.provider.isLocal,
+      });
+    } catch (err) {
+      logCapabilityRequest(state, {
+        apiKey: keyRecord, requestedModel: requestedRaw,
+        resolvedAlias: isMediaAlias ? requestedRaw : null,
+        resolved, httpStatus: 502, latencyMs: Date.now() - started,
+      });
+      const message = err instanceof Error ? err.message : 'Upstream request failed.';
+      sendOpenAiError(res, 502, `Upstream transcription request failed: ${message.slice(0, 200)}`, 'upstream_error');
+      return;
+    }
+
+    const text = await upstreamResponse.text();
+    if (text.length > MAX_JSON_RESPONSE_CHARS) {
+      logCapabilityRequest(state, {
+        apiKey: keyRecord, requestedModel: requestedRaw,
+        resolvedAlias: isMediaAlias ? requestedRaw : null,
+        resolved, httpStatus: 502, latencyMs: Date.now() - started,
+      });
+      sendOpenAiError(res, 502, 'Upstream response exceeded the gateway size limit.', 'upstream_error');
+      return;
+    }
     logCapabilityRequest(state, {
-      apiKey: keyRecord, requestedModel: typeof req.body?.model === 'string' ? req.body.model : null,
-      resolvedAlias: null, resolved: null, httpStatus: 501, latencyMs: 0,
+      apiKey: keyRecord, requestedModel: requestedRaw,
+      resolvedAlias: isMediaAlias ? requestedRaw : null,
+      resolved, httpStatus: upstreamResponse.status, latencyMs: Date.now() - started,
     });
-    sendOpenAiError(
-      res, 501,
-      'Audio transcription is not implemented in this gateway build. ' +
-      'It requires a multipart upload parser and a registered model with capability kind "stt". ' +
-      'Speech synthesis is available via POST /v1/audio/speech.',
-      'not_implemented',
-    );
+    if (!upstreamResponse.ok) {
+      let upstreamMessage: string | undefined;
+      try { upstreamMessage = (JSON.parse(text) as { error?: { message?: string } })?.error?.message; } catch { /* non-JSON */ }
+      sendOpenAiError(
+        res, upstreamResponse.status,
+        upstreamMessage ? String(upstreamMessage).slice(0, 300) : `Upstream transcription provider returned HTTP ${upstreamResponse.status}.`,
+        'upstream_error',
+      );
+      return;
+    }
+    // Transcription responses may be JSON or plain text; pass the upstream body through.
+    res.status(upstreamResponse.status);
+    res.setHeader('Content-Type', upstreamResponse.headers.get('content-type') || 'application/json');
+    res.send(text);
   }));
 }
