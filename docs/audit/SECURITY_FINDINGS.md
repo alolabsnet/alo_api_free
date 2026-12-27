@@ -1,0 +1,41 @@
+# Security Findings Register (Directive §3/§9 input)
+
+Scope tested: authentication/session handling, CORS/headers, SSRF/DNS/
+redirects, IP classification (IPv4/IPv6/mapped/CGNAT/link-local), request-
+size limits, error sanitization, public/admin separation, path traversal,
+command-injection surface, quota/approval integrity — via 88 automated
+tests (incl. `tests/security.test.ts`, `tests/modules.test.ts`,
+`tests/http.test.ts`, `tests/platform.test.ts`) plus production-bundle
+smoke. No penetration test by an external party has been performed; claims
+below are bounded to this tested scope.
+
+Severity: C=critical H=high M=medium L=low I=info. Status: FIXED (in this
+program, commit-referenced) / ACCEPTED (documented residual) / OPEN.
+
+| ID | Sev | Finding | Status | Evidence / remediation |
+|---|---|---|---|---|
+| F-01 | H | Console inference endpoints (`playground`, `decisions`, `thinking`) were unauthenticated — anyone could burn provider quota | FIXED `97ed1f9` | `requireAdmin` + 30/min limiter; frontend sends admin token incl. streaming; HTTP tests assert 401 anon |
+| F-02 | H | Public overview leaked provider/accounts/bindings/env posture | FIXED `97ed1f9` | Split public (safe-empty/redacted) vs admin overview; tests assert no `keyHash`/`passwordHash`/`baseUrl` in public payload |
+| F-03 | H | Account rate-limit check used numeric truthiness (`limiter(...)` object always truthy) — limits were no-ops | FIXED `97ed1f9` | `.allowed` + `clientIp()`; login 429 test-asserted |
+| F-04 | H | Production encryption key fell back to ephemeral random — stored credentials unrecoverable after restart | FIXED `97ed1f9` | Boot throws without `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` in production; smoke-verified exit 1 |
+| F-05 | H | CORS allowed prefix-lookalike origins (`ai.alolabs.net.evil…`) | FIXED `97ed1f9` | Exact-match origin set; lookalike rejection test-asserted |
+| F-06 | M | Missing browser hardening headers; `X-Powered-By` disclosure | FIXED `97ed1f9` | CSP `frame-ancestors 'none'`, HSTS (prod), nosniff, DENY, Referrer/Permissions-Policy; header tests |
+| F-07 | M | Async route handlers could hang on rejection; errors leaked HTML/stack shapes | FIXED `97ed1f9` | `asyncHandler` everywhere + central sanitized error middleware (400/413/500 + `request_id`); JSON 404s incl. fixed Express array-mount bug |
+| F-08 | M | Outbound provider fetches had no timeouts; DNS-rebinding/redirect SSRF possible at fetch time | FIXED `97ed1f9` | `httpClient.ts`: timeouts, connect-time DNS re-check, ≤3 manual redirects revalidated, auth stripped cross-origin; module tests |
+| F-09 | M | Corrupt state file could be silently overwritten (data-loss path) | FIXED `97ed1f9` | Quarantine to `.corrupt-<ts>` (bytes preserved), `.bak` recovery, fsync+atomic `0600` writes; recovery test |
+| F-10 | M | Admin login/claim brute-force surface; timing oracle on unknown accounts | FIXED `97ed1f9` | 10/min login, 5/min claim, prod-claim lockout once passcode set, dummy scrypt verify |
+| F-11 | L | Backup restore accepted unvalidated payloads | FIXED `97ed1f9` | Zod schemas validate before applying; encrypted secrets survive restore by design |
+| F-12 | M | Capability aliases absent; non-chat models could be selected for chat | FIXED `fe6b25e` | `ModelRecord.kind` + router guard; media aliases rejected from chat with actionable errors; media endpoints 503/501-honest |
+| F-13 | M | AgentOS had no execution limits or cancellation | FIXED `fe6b25e` | `maxRuntimeMs` deadlines, cooperative cancel, depth-bounded delegation; unit tests |
+| F-14 | L | Jobs stuck `running` forever after a crash | FIXED `fe6b25e` | Sweep-start recovery requeues (≤3 attempts → failed) |
+| F-15 | M | Single-instance JSON store; in-memory sessions/rate buckets | ACCEPTED | Documented limit; PG/Redis evaluation + triggers in ARCHITECTURE_MAP; no horizontal-scale claim made |
+| F-16 | M | Code Agent `npm test/lint/build` executes workspace-defined scripts | ACCEPTED (by design) | Admin-only; AgentOS path approval-gated; no shell; contained FS; every run audit-logged with evidence. Residual risk stated in `docs/security/security-baseline.md` |
+| F-17 | L | Integration probes may target loopback workers | ACCEPTED (controlled) | Admin-configured endpoints only; loopback allowed by explicit hostname check; metadata/private still blocked by httpClient |
+| F-18 | L | No frontend DOM/component tests (no harness in repo) | OPEN | Mitigated by production build + backend contract tests; adding a harness is future work (REQ-TST-FE) |
+| F-19 | L | Docker image build unverified (no daemon in sandbox) | OPEN | CI on GitHub exercises it; Dockerfile standard multi-stage; do not claim success until CI green (Gate J) |
+| F-20 | I | Admin session tokens held in browser memory only (never localStorage) | POSITIVE | Reduces token-theft persistence; session-lifetime XSS still possible in principle → CSP mitigates; logout invalidation test-verified |
+| F-21 | I | CSRF surface | POSITIVE/minimal | Auth is `Authorization: Bearer` header (not cookies); exact-match CORS; no cookie session to ride. Documented in THREAT_MODEL |
+| F-22 | L | Request logs capped at 1,000 / ledger 5,000 rows (in-state windows) | ACCEPTED | Bounds memory/CPU (anti-amplification); long-term retention needs external store (see F-15 triggers) |
+
+No critical findings remain open. High findings F-01…F-05 are fixed with
+tests. This register is the input to `docs/security/REMEDIATION_REGISTER.md`.

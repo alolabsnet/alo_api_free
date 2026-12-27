@@ -161,3 +161,16 @@ Engineering records: [`docs/engineering/stage-0-baseline.md`](docs/engineering/s
 [`docs/verification/stage-7-report.md`](docs/verification/stage-7-report.md) ·
 [`docs/operations/release-readiness.md`](docs/operations/release-readiness.md) ·
 [`docs/engineering/final-report.md`](docs/engineering/final-report.md)
+
+Audit & API reference (Master Directive completion set):
+
+- [`docs/audit/FULL_REPOSITORY_AUDIT.md`](docs/audit/FULL_REPOSITORY_AUDIT.md) ·
+  [`docs/audit/ARCHITECTURE_MAP.md`](docs/audit/ARCHITECTURE_MAP.md) ·
+  [`docs/audit/SECURITY_FINDINGS.md`](docs/audit/SECURITY_FINDINGS.md) ·
+  [`docs/audit/FEATURE_COMPLETION_MATRIX.md`](docs/audit/FEATURE_COMPLETION_MATRIX.md)
+- [`docs/security/ALO_AI_SECURITY_BASELINE.md`](docs/security/ALO_AI_SECURITY_BASELINE.md) ·
+  [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) ·
+  [`docs/security/REMEDIATION_REGISTER.md`](docs/security/REMEDIATION_REGISTER.md)
+- [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · [`docs/api/guides.md`](docs/api/guides.md) ·
+  [`docs/operations/ENVIRONMENT_CONTRACT.md`](docs/operations/ENVIRONMENT_CONTRACT.md) ·
+  [`docs/reports/ALO_AI_FINAL_COMPLETION_REPORT.md`](docs/reports/ALO_AI_FINAL_COMPLETION_REPORT.md)

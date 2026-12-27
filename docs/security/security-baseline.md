@@ -1,3 +1,5 @@
+> **Superseded 2026-12-27** by `docs/security/ALO_AI_SECURITY_BASELINE.md` (canonical, Directive §9). Kept for history; prefer the canonical baseline + `SECURITY_FINDINGS.md`.
+
 # Security Baseline & Threat Model (Stage 1)
 
 ## Control inventory (implemented and tested unless noted)
