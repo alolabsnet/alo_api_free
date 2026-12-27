@@ -4,6 +4,7 @@ import {
   Globe, Image as ImageIcon, Loader2, Mic, Play, Radio, Settings, ShieldCheck, XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../api';
+import { AlertsPanel } from './AlertsPanel';
 
 /**
  * Control Center completion views (Directive §14). Every view renders data
@@ -309,6 +310,7 @@ export function SecurityCenterView({ isAdmin, onRequireAdmin }: ViewProps) {
           </ul>
           <p className="text-[11px] text-slate-500 mt-3">Full control inventory and residual risks: docs/security/.</p>
         </section>
+        <AlertsPanel isAdmin={isAdmin} onRequireAdmin={onRequireAdmin} />
       </div>
     </div>
   );

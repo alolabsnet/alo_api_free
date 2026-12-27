@@ -193,6 +193,8 @@ function allowedCorsOrigins(): string[] {
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
+  // Always vary on Origin so shared caches never serve one origin's CORS decision to another.
+  res.setHeader('Vary', 'Origin');
   if (origin) {
     let originValue: string | null = null;
     try {
@@ -202,7 +204,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     }
     if (originValue && allowedCorsOrigins().includes(originValue)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     }
