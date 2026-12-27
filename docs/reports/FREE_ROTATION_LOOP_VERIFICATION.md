@@ -8,6 +8,13 @@ health-checking for free model endpoints.
 Everything below was executed in this workspace. Nothing in this report is a
 production deployment, a production claim or a live-provider claim.
 
+> **Superseded measurements.** This report records the first implementation pass.
+> Two concurrency defects found in the independent review (reservation released
+> before usage commit; stale committed usage on late failover) and the audit-flood
+> fix, the Control Center UI and the final coverage numbers are documented in
+> `docs/reports/ROTATION_ACCEPTANCE_REPORT.md`, which is the authoritative
+> acceptance record.
+
 ## 1. Implemented
 
 ### Request path (always on, individually switchable)

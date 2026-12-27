@@ -98,6 +98,58 @@ describe("account guard — token reservations", () => {
     reservation.release();
     assert.equal(getReservedAccountTokens("acct-ttl", 7_000), 100);
   });
+
+  it("re-reads committed usage at reservation time instead of trusting a stale snapshot", () => {
+    // Regression: a late failover attempt carried the account object loaded
+    // before earlier attempts completed, so it reserved against usage that was
+    // already spent and overspent the daily quota.
+    const staleSnapshotUsed = 0;
+    const liveCommitted = 900;
+    const decision = reserveAccountTokens({
+      accountId: "acct-stale-snapshot",
+      estimatedTokens: 200,
+      dailyTokenQuota: 1000,
+      usedTokensToday: staleSnapshotUsed,
+      committedTokens: () => liveCommitted
+    });
+    assert.equal(decision.ok, false);
+    assert.equal(decision.committed, 900, "rejection must report live usage");
+    assert.equal(decision.reasonCode, "quota_exhausted");
+    assert.deepEqual(getOutstandingAccountReservations(), {});
+  });
+
+  it("re-evaluates the committed getter for every attempt", () => {
+    let committed = 0;
+    const input = {
+      accountId: "acct-live-getter",
+      estimatedTokens: 50,
+      dailyTokenQuota: 1000,
+      usedTokensToday: 0,
+      committedTokens: () => committed
+    };
+    const first = reserveAccountTokens(input);
+    assert.equal(first.ok, true);
+    assert.equal(first.committed, 0);
+    committed = 960;
+    const second = reserveAccountTokens(input);
+    assert.equal(second.ok, false, "live committed usage must be respected on retry");
+    first.release();
+    assert.equal(getReservedAccountTokens("acct-live-getter"), 0);
+  });
+
+  it("fails safe to the provided usage when the committed read throws", () => {
+    const decision = reserveAccountTokens({
+      accountId: "acct-getter-throws",
+      estimatedTokens: 300,
+      dailyTokenQuota: 1000,
+      usedTokensToday: 800,
+      committedTokens: () => {
+        throw new Error("store unavailable");
+      }
+    });
+    assert.equal(decision.ok, false);
+    assert.equal(decision.committed, 800);
+  });
 });
 
 describe("account guard — RPM window", () => {

@@ -510,7 +510,8 @@ export function validateStoreShape(value: unknown): string | null {
   for (const field of ["keys", "accounts", "combos", "ledger", "auditLogs", "videoJobs"]) {
     if (v[field] !== undefined && !Array.isArray(v[field])) return `"${field}" must be an array`;
   }
-  if (v.tunnel !== undefined && (typeof v.tunnel !== "object" || v.tunnel === null)) return '"tunnel" must be an object';
+  if (v.tunnel !== undefined && (typeof v.tunnel !== "object" || v.tunnel === null))
+    return '"tunnel" must be an object';
   if (v.rotation !== undefined) {
     if (typeof v.rotation !== "object" || v.rotation === null || Array.isArray(v.rotation)) {
       return '"rotation" must be an object';
@@ -521,7 +522,9 @@ export function validateStoreShape(value: unknown): string | null {
     }
     if (
       rotation.endpointHealth !== undefined &&
-      (typeof rotation.endpointHealth !== "object" || rotation.endpointHealth === null || Array.isArray(rotation.endpointHealth))
+      (typeof rotation.endpointHealth !== "object" ||
+        rotation.endpointHealth === null ||
+        Array.isArray(rotation.endpointHealth))
     ) {
       return '"rotation.endpointHealth" must be an object';
     }
@@ -588,7 +591,9 @@ export function loadGatewayStore(): GatewayStoreFile {
     rotation: {
       events: Array.isArray(rotation.events) ? rotation.events : [],
       endpointHealth:
-        rotation.endpointHealth && typeof rotation.endpointHealth === "object" && !Array.isArray(rotation.endpointHealth)
+        rotation.endpointHealth &&
+        typeof rotation.endpointHealth === "object" &&
+        !Array.isArray(rotation.endpointHealth)
           ? rotation.endpointHealth
           : {},
       lastSweepAt: rotation.lastSweepAt,
@@ -794,12 +799,20 @@ export function getPublicGatewaySnapshot(): GatewayStateSnapshot {
   const accounts: ProviderAccount[] = store.accounts.map(({ encryptedSecret: _sec, ...rest }) => {
     const expired = rest.expiresAt ? new Date(rest.expiresAt).getTime() <= now : false;
     const healthStatus = expired ? "needs_reauth" : rest.healthStatus || "unverified";
+    const guards = accountGuardFlags();
     return {
       ...rest,
       needsReauth: Boolean(rest.needsReauth || expired),
       healthStatus,
       cooldownUntil: rest.cooldownUntil && rest.cooldownUntil > now ? rest.cooldownUntil : undefined,
-      trustScore: computeTrustScore({ ...rest, healthStatus, needsReauth: Boolean(rest.needsReauth || expired) }, now)
+      // Derived, read-only guard telemetry for the Control Center. Both are
+      // process-local observations, never persisted or exposed to /v1 callers.
+      rpmUsedLastMinute: guards.rpmGuard ? peekAccountRateLimit(rest.id, rest.rpmLimit, now).used : undefined,
+      reservedTokensToday: guards.quotaReservation ? getReservedAccountTokens(rest.id, now) : undefined,
+      trustScore: computeTrustScore(
+        { ...rest, healthStatus, needsReauth: Boolean(rest.needsReauth || expired) },
+        now
+      )
     };
   });
 
@@ -1002,8 +1015,7 @@ export function diagnoseAccountShortfall(provider: string): {
   if (accounts.length === 0) {
     return { reasonCode: "cooldown_active", detail: "No account is configured for this provider." };
   }
-  const expired = (a: ProviderAccount) =>
-    Boolean(a.expiresAt && new Date(a.expiresAt).getTime() <= now);
+  const expired = (a: ProviderAccount) => Boolean(a.expiresAt && new Date(a.expiresAt).getTime() <= now);
   if (accounts.some((a) => a.needsReauth || a.healthStatus === "needs_reauth" || expired(a))) {
     return {
       reasonCode: "auth_revoked",
@@ -1020,8 +1032,7 @@ export function diagnoseAccountShortfall(provider: string): {
   if (
     accounts.some(
       (a) =>
-        a.dailyTokenQuota > 0 &&
-        a.usedTokensToday + getReservedAccountTokens(a.id, now) >= a.dailyTokenQuota
+        a.dailyTokenQuota > 0 && a.usedTokensToday + getReservedAccountTokens(a.id, now) >= a.dailyTokenQuota
     )
   ) {
     return {
@@ -1030,7 +1041,10 @@ export function diagnoseAccountShortfall(provider: string): {
         "The known daily token quota is exhausted for every configured account (including in-flight reservations)."
     };
   }
-  if (accountGuardFlags().rpmGuard && accounts.some((a) => !peekAccountRateLimit(a.id, a.rpmLimit, now).allowed)) {
+  if (
+    accountGuardFlags().rpmGuard &&
+    accounts.some((a) => !peekAccountRateLimit(a.id, a.rpmLimit, now).allowed)
+  ) {
     return {
       reasonCode: "rate_limited",
       detail: "Every configured account has reached its per-minute request limit."
@@ -1079,6 +1093,34 @@ export function rollDailyUsageWindow<T extends { usedTokensToday: number; usageD
   record.usedTokensToday = 0;
   record.usageDayKey = today;
   return record;
+}
+
+/**
+ * Read-only usage view for the account guards and the rotation UI.
+ *
+ * Returns completed usage rolled to the current UTC day (without persisting the
+ * roll — a read must not write) plus the configured limits, so a caller can
+ * decide on the *current* numbers rather than a snapshot taken before a long
+ * upstream call. `found:false` means the account id is unknown (env/keyless
+ * credentials, or a record deleted mid-request).
+ */
+export function getAccountUsageSnapshot(accountId: string): {
+  found: boolean;
+  usedTokensToday: number;
+  dailyTokenQuota: number;
+  rpmLimit: number;
+} {
+  const store = loadGatewayStore();
+  const acct = store.accounts.find((a) => a.id === accountId);
+  if (!acct) return { found: false, usedTokensToday: 0, dailyTokenQuota: 0, rpmLimit: 0 };
+  const today = currentUtcDayKey();
+  const usedTokensToday = acct.usageDayKey && acct.usageDayKey !== today ? 0 : acct.usedTokensToday || 0;
+  return {
+    found: true,
+    usedTokensToday,
+    dailyTokenQuota: acct.dailyTokenQuota || 0,
+    rpmLimit: acct.rpmLimit || 0
+  };
 }
 
 /**
@@ -1145,7 +1187,10 @@ export function reserveAloKeyCapacity(keyId: string, estimate: CapacityEstimate)
       released = true;
       const current = keyReservations.get(keyId);
       if (!current) return;
-      const remaining = { tokens: Math.max(0, current.tokens - estimate.tokens), usd: Math.max(0, current.usd - estimate.usd) };
+      const remaining = {
+        tokens: Math.max(0, current.tokens - estimate.tokens),
+        usd: Math.max(0, current.usd - estimate.usd)
+      };
       if (remaining.tokens === 0 && remaining.usd === 0) keyReservations.delete(keyId);
       else keyReservations.set(keyId, remaining);
     }
@@ -1650,12 +1695,17 @@ export function getCandidateAccountsForProvider(
       // across candidates; keyless/local accounts are preferred within it.
       const freeA = providerIsFree || a.authType === "keyless" || a.authType === "custom_gpu" ? 0 : 1;
       const freeB = providerIsFree || b.authType === "keyless" || b.authType === "custom_gpu" ? 0 : 1;
-      return freeA - freeB || computeTrustScore(b, now) - computeTrustScore(a, now) || a.priority - b.priority;
+      return (
+        freeA - freeB || computeTrustScore(b, now) - computeTrustScore(a, now) || a.priority - b.priority
+      );
     });
   } else if (strategy === "quota_aware_priority") {
     const rank = (a: ProviderAccount) => {
       if (a.dailyTokenQuota <= 0) return { bucket: 1, ratio: 0 };
-      const remaining = Math.max(0, a.dailyTokenQuota - a.usedTokensToday - getReservedAccountTokens(a.id, now));
+      const remaining = Math.max(
+        0,
+        a.dailyTokenQuota - a.usedTokensToday - getReservedAccountTokens(a.id, now)
+      );
       const ratio = remaining / a.dailyTokenQuota;
       return { bucket: ratio > 0.15 ? 0 : 2, ratio };
     };
@@ -1795,6 +1845,10 @@ export async function recordAccountOutcome(params: {
       acct.cooldownUntil = undefined;
       acct.lastError = undefined;
       acct.healthStatus = "healthy";
+      // A successful authenticated call proves the credential is valid again,
+      // so a stale re-auth flag must not keep the account out of rotation
+      // forever after the operator replaced the key.
+      acct.needsReauth = false;
       acct.usedTokensToday += Math.max(0, params.tokensUsed);
       if (previousHealth !== "healthy") {
         store.rotation.events.unshift({
@@ -1852,7 +1906,12 @@ export async function recordAccountOutcome(params: {
     acct.consecutiveErrors = (acct.consecutiveErrors || 0) + 1;
     const nextHealth = decision.healthStatus;
     if (decision.cooldownUntil !== undefined) acct.cooldownUntil = decision.cooldownUntil;
-    if (nextHealth === "needs_reauth") acct.needsReauth = true;
+    if (nextHealth === "needs_reauth") {
+      acct.needsReauth = true;
+      // A revoked credential cannot recover by waiting: clear any cooldown so
+      // the account reports exactly one actionable state (re-auth required).
+      acct.cooldownUntil = undefined;
+    }
     if (nextHealth === "healthy") acct.cooldownUntil = undefined;
     acct.healthStatus = nextHealth;
 

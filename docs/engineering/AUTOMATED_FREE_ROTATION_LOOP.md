@@ -104,8 +104,19 @@ Consequences that matter operationally:
 `reserveAccountTokens()` adds the estimated token spend of each in-flight request
 (prompt estimate + requested `max_tokens`) to completed usage before admitting
 the request. The check and the insert happen in one synchronous block, so two
-concurrent requests cannot both pass when only one fits. Reservations are
-released in `finally` and expire after 180s if a request dies.
+concurrent requests cannot both pass when only one fits. They expire after 180s
+if a request dies.
+
+Two ordering rules make the guard exact under failover (both regression-tested):
+
+1. **Live committed usage.** An attempt reserves against a *re-read* of the
+   account's committed usage (`getAccountUsageSnapshot()`), not the candidate
+   object loaded before earlier attempts ran. Without this, a late failover
+   attempt reserved against a stale counter and could overspend the quota.
+2. **Commit before release.** The reservation is held until
+   `recordAccountOutcome()` has written the completed tokens (or the attempt was
+   abandoned). Releasing before the write opened a window in which a concurrent
+   request saw neither the in-flight estimate nor the committed usage.
 
 Consequence: a burst of N concurrent requests against an account with a known
 daily quota can never record more completed usage than that quota. Requests that
@@ -160,7 +171,15 @@ a credential is deliberately deleted.
    last error, probe latency) plus a `RotationEventRecord` with the rationale
    and confidence. Endpoint state is persisted separately; an endpoint event is
    only emitted when its status **changes** (no event flood).
-5. **Summary.** Bounded counts are persisted as `RotationSweepSummary`
+5. **Credential lifecycle.** A successful authenticated call clears a stale
+   `needsReauth` flag (the operator may have replaced the key); a
+   `require_reauth` decision clears any cooldown, so a revoked credential reports
+   exactly one actionable state instead of "cooling down until tomorrow".
+   A scheduled sweep does **not** write `account.verify` admin audit entries —
+   unattended probes would evict real operator actions from the bounded audit
+   log. Their decisions are recorded as rotation events
+   (`source: "scheduled_sweep"`); an interactive admin verification still audits.
+6. **Summary.** Bounded counts are persisted as `RotationSweepSummary`
    (accounts/endpoints checked, recovered, cooled down, reauth, failures) and
    logged as one structured line. The full report is available in-process via
    `GET /api/gateway/rotation/agent-report`.
@@ -176,7 +195,12 @@ process alive):
 
 - single-flight: overlapping ticks share one in-flight sweep;
 - failures are caught, counted (`failureCount`), logged with redaction and
-  retried next tick; the loop never dies;
+  retried next tick; the loop never dies, and a later successful tick clears
+  `lastError` while preserving the failure count (verified by a read-only-store
+  test);
+- `start` is idempotent (`already_running`), `stop` clears the timer and the
+  next-tick marker, and a restart begins with a clean tick counter — no timers
+  are stacked;
 - jitter on the interval to avoid synchronised sweeps across replicas;
 - `start` / `stop` / `tick` are idempotent and admin-audited.
 
@@ -223,11 +247,20 @@ rotation events only contain redacted error text.
 | Scheduled health loop | **off** | `ALO_ROTATION_LOOP_ENABLED` or admin `start` |
 | Keyless endpoint probes | on when loop runs | `ALO_ROTATION_MAX_ENDPOINTS=0` |
 
+The Control Center panel lives under **Observability → Rotation Control** in the
+gateway console. It renders the flag/loop state, interval and next tick, account
+health, effective strategy, RPM window, daily quota (including in-flight
+reservations), cooldown countdown, re-auth flags, trust score, persisted keyless
+endpoint health, the last sweep's per-account decisions with rationale and
+confidence, and the rotation history. Its controls (run sweep, include re-auth
+accounts, start, stop, refresh, auto-refresh) call the audited admin routes; the
+panel renders no credential material.
+
 ## 8. How to verify (no live provider credentials required)
 
 ```bash
 npm run lint
-npm run test:unit          # includes rotationPolicy / rotationLoop / rotationStore
+npm run test:unit          # rotationPolicy / rotationLoop / rotationStore / rotationRecovery / rotationUi
 npm run build
 npm run test:integration   # includes rotationApi control-plane + autostart
 npm run check:coverage
@@ -241,8 +274,18 @@ Contract/mock coverage (real assertions, mock upstream):
   cooldown, a revoked credential is not retried;
 - 404 leaves the account healthy/unverified with zero consecutive errors;
 - sweep decisions: recover, cool down, require reauth, quarantine, restore;
-- scheduler: single-flight, start/stop, feature flag default off;
-- control plane: 401 without admin token, real sweep summary persisted, audit
+- scheduler: single-flight, start/stop/restart, failure containment and recovery,
+  feature flag default off;
+- decisions: every reason code maps to an explicit action/health/cooldown, and all
+  six actions are producible;
+- probes: SSRF-blocked targets never reach the network; a throwing probe is a
+  failed probe, not a failed sweep;
+- recovery: rotation events and the last sweep summary survive a corrupt primary
+  store via the last good backup;
+- UI: server-rendered panel exposes controls, guard telemetry and strategy, and
+  never renders credential previews;
+- control plane: 401 without admin token, 401 for ALO API keys (even admin
+  scoped), session-cookie access allowed, real sweep summary persisted, audit
   entries written, autostart only with the flag enabled.
 
 ## 9. Honest limitations
@@ -263,9 +306,22 @@ Contract/mock coverage (real assertions, mock upstream):
 - **Remaining report is in-process.** After a restart the last full agent report
   is empty until the next sweep; the persisted summary, events and endpoint
   health survive.
-- **No UI panel yet.** The state is exposed through the admin API and
-  `GET /api/gateway/state`; the console's account table already shows health,
-  cooldown and trust score from the snapshot.
+- **Single-process scheduler.** There is no cross-process election: if two Node
+  processes share one data directory, both run their own loop. Probes would be
+  duplicated (the store is not multi-process safe at all — see
+  `docs/operations/SCALABILITY.md`). Run one gateway replica per data directory,
+  or wait for the shared-store decision (DB-PG).
+- **CSRF posture.** The console authenticates with an HMAC-signed
+  `HttpOnly; SameSite=Strict` cookie; scripts and the OpenAI-compatible API use
+  the admin token header or API keys. No separate CSRF token exists: strict
+  same-site cookies block cross-site form posts, and a custom header cannot be
+  set cross-origin. Same-site subdomain attacks remain a residual risk and would
+  need an Origin allowlist / CSRF token before multi-subdomain deployment.
+- **Cross-site probe endpoints** are restricted to the registry's local/self
+  hosted providers via the outbound policy; an operator-supplied arbitrary URL is
+  still subject to SSRF validation (syntax + DNS re-resolution).
+- **No automatic reauthorization** and no automatic paid upgrade: the agent
+  reports, it does not spend money or bypass provider terms.
 
 ## 10. Rollback
 

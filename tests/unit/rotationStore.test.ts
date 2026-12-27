@@ -235,3 +235,121 @@ describe("rotation store — account health decisions", () => {
     assert.equal(store.diagnoseAccountShortfall(provider).reasonCode, "auth_revoked");
   });
 });
+
+describe("rotation store — guard lifecycle and usage accounting", () => {
+  it("clears a stale re-auth flag after a successful authenticated call", async () => {
+    const account = await store.upsertProviderAccount({
+      provider: "custom",
+      label: "reauth-clears",
+      secretKey: "sk-reauth-clears"
+    });
+    await store.applyAccountHealthDecision({
+      accountId: account.id,
+      healthStatus: "needs_reauth",
+      needsReauth: true,
+      action: "require_reauth",
+      reasonCode: "auth_revoked",
+      confidence: 0.99,
+      rationale: "revoked"
+    });
+    assert.equal(store.loadGatewayStore().accounts.find((a) => a.id === account.id)!.needsReauth, true);
+
+    await store.recordAccountOutcome({ accountId: account.id, success: true, tokensUsed: 12 });
+    const stored = store.loadGatewayStore().accounts.find((a) => a.id === account.id)!;
+    assert.equal(stored.needsReauth, false, "a successful call proves the credential works");
+    assert.equal(stored.healthStatus, "healthy");
+    assert.equal(stored.usedTokensToday, 12);
+  });
+
+  it("reports exactly one actionable state for a revoked credential", async () => {
+    const account = await store.upsertProviderAccount({
+      provider: "custom",
+      label: "revoked-no-cooldown",
+      secretKey: "sk-revoked"
+    });
+    await store.applyAccountHealthDecision({
+      accountId: account.id,
+      healthStatus: "degraded",
+      cooldownUntil: Date.now() + 60_000,
+      action: "cool_down",
+      reasonCode: "provider_offline",
+      confidence: 0.8,
+      rationale: "offline"
+    });
+    await store.recordAccountOutcome({
+      accountId: account.id,
+      success: false,
+      tokensUsed: 0,
+      statusCode: 401,
+      errorMsg: "invalid api key",
+      reasonCode: "auth_revoked"
+    });
+    const stored = store.loadGatewayStore().accounts.find((a) => a.id === account.id)!;
+    assert.equal(stored.healthStatus, "needs_reauth");
+    assert.equal(stored.needsReauth, true);
+    assert.equal(stored.cooldownUntil, undefined, "waiting cannot fix a revoked key");
+  });
+
+  it("reads committed usage rolled to the current UTC day without writing", async () => {
+    const account = await store.upsertProviderAccount({
+      provider: "custom",
+      label: "usage-snapshot",
+      secretKey: "sk-usage",
+      dailyTokenQuota: 5_000,
+      rpmLimit: 11
+    });
+    await store.mutateGatewayStore((current) => {
+      const record = current.accounts.find((a) => a.id === account.id)!;
+      record.usedTokensToday = 1_234;
+      record.usageDayKey = "2000-01-01";
+      return undefined;
+    });
+
+    const snapshot = store.getAccountUsageSnapshot(account.id);
+    assert.deepEqual(snapshot, {
+      found: true,
+      usedTokensToday: 0,
+      dailyTokenQuota: 5_000,
+      rpmLimit: 11
+    });
+    // A read must not persist the roll.
+    const stored = store.loadGatewayStore().accounts.find((a) => a.id === account.id)!;
+    assert.equal(stored.usedTokensToday, 1_234);
+    assert.equal(stored.usageDayKey, "2000-01-01");
+    assert.deepEqual(store.getAccountUsageSnapshot("missing-account"), {
+      found: false,
+      usedTokensToday: 0,
+      dailyTokenQuota: 0,
+      rpmLimit: 0
+    });
+  });
+
+  it("exposes live guard telemetry in the public snapshot", async () => {
+    guard.resetAccountGuardState();
+    const account = await store.upsertProviderAccount({
+      provider: "custom",
+      label: "telemetry",
+      secretKey: "sk-telemetry",
+      dailyTokenQuota: 10_000,
+      rpmLimit: 7
+    });
+    guard.consumeAccountRateLimit(account.id, 7);
+    guard.consumeAccountRateLimit(account.id, 7);
+    const reservation = guard.reserveAccountTokens({
+      accountId: account.id,
+      estimatedTokens: 55,
+      dailyTokenQuota: 10_000,
+      usedTokensToday: 0
+    });
+    assert.equal(reservation.ok, true);
+
+    const view = store.getPublicGatewaySnapshot().accounts.find((a) => a.id === account.id)!;
+    assert.equal(view.rpmUsedLastMinute, 2);
+    assert.equal(view.reservedTokensToday, 55);
+    reservation.release();
+    assert.equal(
+      store.getPublicGatewaySnapshot().accounts.find((a) => a.id === account.id)!.reservedTokensToday,
+      0
+    );
+  });
+});

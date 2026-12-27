@@ -265,7 +265,9 @@ export function selectKeylessFreeEndpoints(
 }
 
 function defaultProbeAccount(accountId: string): Promise<HealthProbeResult> {
-  return verifyAccountConnection(accountId).then((res) => ({
+  // Scheduled sweeps are not operator actions: record their decisions as
+  // rotation events (source: "scheduled_sweep"), not as admin audit entries.
+  return verifyAccountConnection(accountId, { audit: false }).then((res) => ({
     ok: res.ok,
     statusCode: res.statusCode,
     latencyMs: res.latencyMs,

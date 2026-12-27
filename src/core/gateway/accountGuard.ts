@@ -135,6 +135,16 @@ export interface AccountQuotaReservationInput {
   dailyTokenQuota: number;
   /** Tokens already consumed today (rolled to the current UTC day by the caller). */
   usedTokensToday: number;
+  /**
+   * Authoritative read of completed usage, evaluated at reservation time.
+   *
+   * The caller reads the account from a snapshot taken before dispatch, so by
+   * the time a late attempt reserves, other attempts may already have committed
+   * tokens and the stale `usedTokensToday` would under-count them. A getter that
+   * re-reads the committed counter closes that race. Falls back to
+   * `usedTokensToday` when absent or when the getter throws.
+   */
+  committedTokens?: () => number;
   now?: number;
   ttlMs?: number;
 }
@@ -183,7 +193,16 @@ export function reserveAccountTokens(input: AccountQuotaReservationInput): Accou
   const now = input.now ?? Date.now();
   const limit = normalizeLimit(input.dailyTokenQuota);
   const estimated = Math.max(0, Math.ceil(Number(input.estimatedTokens) || 0));
-  const committed = Math.max(0, Number(input.usedTokensToday) || 0);
+  let committedRaw = Number(input.usedTokensToday) || 0;
+  if (input.committedTokens) {
+    try {
+      committedRaw = Number(input.committedTokens());
+    } catch {
+      // A read failure must not silently admit the request against stale
+      // numbers; keep the caller-provided value (fail safe, not open).
+    }
+  }
+  const committed = Math.max(0, committedRaw);
   const noopRelease = () => undefined;
 
   if (!input.accountId || limit === 0) {

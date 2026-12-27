@@ -21,7 +21,7 @@ let loop: Loop;
 
 let upstream: http.Server;
 let baseUrl = "";
-let mode: "ok" | "429" | "401" | "500" | "404" = "ok";
+let mode: "ok" | "slow" | "429" | "401" | "500" | "404" = "ok";
 const calls: Array<{ path: string; auth?: string }> = [];
 
 before(async () => {
@@ -42,6 +42,16 @@ before(async () => {
         res.end(JSON.stringify(payload));
       };
 
+      if (mode === "slow") {
+        return setTimeout(
+          () =>
+            send(200, {
+              choices: [{ message: { role: "assistant", content: "slow-rotation-ok" } }],
+              usage: { prompt_tokens: 11, completion_tokens: 7 }
+            }),
+          150
+        );
+      }
       if (mode === "429") {
         return send(429, { error: { message: "rate limit exceeded" } }, { "retry-after": "2" });
       }
@@ -534,5 +544,348 @@ describe("rotation loop — forced manual tick", () => {
       else process.env.ALO_ROTATION_MAX_ENDPOINTS = previous;
       loop.resetRotationLoopForTests();
     }
+  });
+});
+
+describe("rotation loop — reservation lifecycle during a live attempt", () => {
+  it("holds the estimate until completed usage is committed, then releases it", async () => {
+    useIsolatedDataDir("hold");
+    mode = "slow";
+    try {
+      const account = await makeAccount({ label: "hold-reservation", quota: 100_000, rpm: 100 });
+      const keyId = await makeKey("rotation-hold");
+
+      const pending = chat(keyId, 100);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.ok(
+        guard.getReservedAccountTokens(account.id) > 0,
+        "in-flight attempt must hold a quota reservation"
+      );
+      assert.equal(findAccount(account.id).usedTokensToday, 0, "nothing is committed before the call ends");
+
+      const result = await pending;
+      assert.equal(result.success, true, result.error);
+      assert.equal(guard.getReservedAccountTokens(account.id), 0, "reservation released after commit");
+      assert.equal(findAccount(account.id).usedTokensToday, 18, "provider-reported usage committed");
+    } finally {
+      mode = "ok";
+    }
+  });
+});
+
+describe("rotation loop — scheduler failure containment and lifecycle", () => {
+  it("counts a failed sweep, keeps ticking, and clears the failure on recovery", async () => {
+    useIsolatedDataDir("tick-failure");
+    loop.resetRotationLoopForTests();
+    const dir = process.env.ALO_GATEWAY_DATA_DIR!;
+    assert.ok(dir, "isolated data dir");
+
+    fs.chmodSync(dir, 0o500);
+    try {
+      const failed = await loop.runRotationTickNow({ force: true });
+      assert.equal(failed.ok, false, "a write failure must surface as a failed tick");
+      assert.ok(failed.error, "failure is explained");
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+
+    const afterFailure = loop.getRotationLoopStatus();
+    assert.equal(afterFailure.failureCount, 1);
+    assert.equal(afterFailure.tickCount, 1);
+    assert.equal(afterFailure.history[0].ok, false);
+    assert.ok(afterFailure.lastError);
+
+    const recovered = await loop.runRotationTickNow({ force: true });
+    assert.equal(recovered.ok, true, recovered.error);
+    const afterRecovery = loop.getRotationLoopStatus();
+    assert.equal(afterRecovery.failureCount, 1, "failure history is preserved");
+    assert.equal(afterRecovery.tickCount, 2);
+    assert.equal(afterRecovery.lastError, undefined, "a good tick clears the error");
+  });
+
+  it("coalesces concurrent ticks instead of running overlapping sweeps", async () => {
+    useIsolatedDataDir("single-flight");
+    loop.resetRotationLoopForTests();
+
+    const first = loop.runRotationTickNow({ force: true });
+    const second = loop.runRotationTickNow({ force: true });
+    assert.equal(first, second, "the second caller receives the in-flight promise");
+
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.accepted, true);
+    assert.equal(a.ok, b.ok);
+    assert.equal(loop.getRotationLoopStatus().tickCount, 1, "one sweep, not two");
+    assert.equal(loop.getRotationLoopStatus().inFlight, false);
+  });
+
+  it("starts, refuses a duplicate start, stops and restarts without stacking timers", () => {
+    useIsolatedDataDir("lifecycle");
+    loop.resetRotationLoopForTests();
+
+    const started = loop.startRotationLoop({
+      force: true,
+      config: { initialDelayMs: 120_000, intervalMs: 120_000 }
+    });
+    assert.equal(started.started, true);
+    assert.equal(started.status.running, true);
+    assert.ok(started.status.nextTickAt, "a next tick is scheduled");
+
+    const duplicate = loop.startRotationLoop({ force: true });
+    assert.equal(duplicate.started, false);
+    assert.equal(duplicate.reason, "already_running");
+    const onceStopped = loop.stopRotationLoop();
+    assert.equal(onceStopped.running, false);
+    assert.equal(onceStopped.nextTickAt, undefined);
+
+    const restarted = loop.startRotationLoop({
+      force: true,
+      config: { initialDelayMs: 120_000, intervalMs: 120_000 }
+    });
+    assert.equal(restarted.started, true);
+    assert.equal(restarted.status.tickCount, 0, "a restart starts from a clean tick counter");
+    loop.stopRotationLoop();
+    assert.equal(loop.getRotationLoopStatus().running, false);
+  });
+
+  it("keeps a revoked account out of rotation without flooding the audit log", async () => {
+    useIsolatedDataDir("revoked-audit");
+    mode = "401";
+    try {
+      const account = await makeAccount({ label: "revoked-scheduled" });
+      const auditBefore = store.loadGatewayStore().auditLogs.length;
+
+      const report = await health.runHealthSweep({
+        source: "scheduled_sweep",
+        maxAccounts: 5,
+        maxEndpoints: 0,
+        concurrency: 1
+      });
+      assert.equal(report.summary.accountsChecked, 1);
+      assert.equal(report.summary.accountsRequiringReauth, 1);
+      assert.equal(findAccount(account.id).needsReauth, true);
+      assert.equal(
+        store.loadGatewayStore().auditLogs.length,
+        auditBefore,
+        "an unattended sweep must not write admin audit entries"
+      );
+      assert.equal(store.getCandidateAccountsForProvider("custom", "round_robin").length, 0);
+
+      const recheck = await health.runHealthSweep({
+        source: "manual",
+        maxAccounts: 5,
+        maxEndpoints: 0,
+        concurrency: 1,
+        includeNeedsReauth: true
+      });
+      assert.equal(recheck.summary.accountsChecked, 1, "explicit recheck includes revoked accounts");
+      assert.equal(findAccount(account.id).needsReauth, true);
+    } finally {
+      mode = "ok";
+    }
+  });
+});
+
+describe("health agent — endpoint classification matrix", () => {
+  it("classifies every endpoint outcome and emits events only when the state changes", async () => {
+    useIsolatedDataDir("endpoint-matrix");
+    const expected: Record<string, { status: string; probe: () => Promise<any> }> = {
+      "9router": {
+        status: "healthy",
+        probe: async () => ({ ok: true, statusCode: 200, latencyMs: 2, modelCount: 3 })
+      },
+      omniroute: {
+        status: "unverified",
+        probe: async () => ({ ok: false, statusCode: 401, latencyMs: 2, error: "invalid api key" })
+      },
+      ollama: {
+        status: "degraded",
+        probe: async () => ({ ok: false, statusCode: 402, latencyMs: 2, error: "insufficient quota" })
+      },
+      vllm: {
+        status: "unverified",
+        probe: async () => ({ ok: false, statusCode: 404, latencyMs: 2, error: "not found" })
+      },
+      lmstudio: {
+        status: "unhealthy",
+        probe: async () => ({ ok: false, statusCode: 503, latencyMs: 2, error: "unavailable" })
+      },
+      custom: {
+        status: "unhealthy",
+        probe: async () => ({ ok: false, statusCode: 0, latencyMs: 2, error: "ECONNREFUSED" })
+      }
+    };
+    const probeEndpoint = async (target: { providerId: string }) => {
+      const entry = expected[target.providerId];
+      assert.ok(entry, `unexpected endpoint candidate ${target.providerId}`);
+      return entry.probe();
+    };
+
+    const first = await health.runHealthSweep({
+      source: "manual",
+      maxAccounts: 0,
+      maxEndpoints: 6,
+      concurrency: 2,
+      probeEndpoint
+    });
+    assert.equal(first.summary.endpointsChecked, 6);
+    assert.equal(first.summary.endpointsHealthy, 1);
+    assert.equal(first.summary.endpointsUnreachable, 2, "unavailable + network failures");
+    const statusById = new Map(first.endpoints.map((e) => [e.providerId, e.status]));
+    for (const [providerId, entry] of Object.entries(expected)) {
+      assert.equal(statusById.get(providerId), entry.status, `${providerId} status`);
+    }
+
+    const endpointEvents = () =>
+      store.loadGatewayStore().rotation.events.filter((e) => e.accountId === undefined).length;
+    const eventsAfterFirst = endpointEvents();
+    assert.ok(eventsAfterFirst >= 6, "each first-time endpoint decision is recorded");
+
+    const second = await health.runHealthSweep({
+      source: "manual",
+      maxAccounts: 0,
+      maxEndpoints: 6,
+      concurrency: 2,
+      probeEndpoint
+    });
+    assert.equal(second.summary.endpointsChecked, 6);
+    assert.equal(endpointEvents(), eventsAfterFirst, "unchanged endpoints do not spam rotation history");
+  });
+});
+
+describe("health agent — sweep selection boundaries", () => {
+  it("skips a cooling account until the cooldown expires and never probes an inactive account", async () => {
+    useIsolatedDataDir("cooldown-boundary");
+    const cooling = await makeAccount({ label: "cooling-boundary" });
+    const inactive = await store.upsertProviderAccount({
+      provider: "custom",
+      label: "inactive-boundary",
+      secretKey: "sk-inactive-boundary",
+      baseUrl,
+      isActive: false
+    });
+    await store.applyAccountHealthDecision({
+      accountId: cooling.id,
+      healthStatus: "degraded",
+      cooldownUntil: 10_000,
+      action: "cool_down",
+      reasonCode: "rate_limited",
+      confidence: 0.9,
+      rationale: "test cooldown"
+    });
+
+    const probed: string[] = [];
+    const probeAccount = async (accountId: string) => {
+      probed.push(accountId);
+      return { ok: true, statusCode: 200, latencyMs: 1 };
+    };
+
+    const duringCooldown = await health.runHealthSweep({
+      source: "manual",
+      accountIds: [cooling.id, inactive.id],
+      maxAccounts: 5,
+      maxEndpoints: 0,
+      concurrency: 1,
+      now: () => 5_000,
+      probeAccount
+    });
+    assert.equal(duringCooldown.summary.accountsChecked, 0);
+    assert.deepEqual(probed, []);
+
+    const afterCooldown = await health.runHealthSweep({
+      source: "manual",
+      accountIds: [cooling.id, inactive.id],
+      maxAccounts: 5,
+      maxEndpoints: 0,
+      concurrency: 1,
+      now: () => 20_000,
+      probeAccount
+    });
+    assert.equal(afterCooldown.summary.accountsChecked, 1);
+    assert.deepEqual(probed, [cooling.id], "inactive account is never probed");
+  });
+
+  it("caps a sweep at maxAccounts while reporting the backlog it considered", async () => {
+    useIsolatedDataDir("sweep-cap");
+    const accounts = [
+      await makeAccount({ label: "cap-1" }),
+      await makeAccount({ label: "cap-2" }),
+      await makeAccount({ label: "cap-3" })
+    ];
+    const report = await health.runHealthSweep({
+      source: "manual",
+      accountIds: accounts.map((a) => a.id),
+      maxAccounts: 2,
+      maxEndpoints: 0,
+      concurrency: 2,
+      probeAccount: async () => ({ ok: true, statusCode: 200, latencyMs: 1 })
+    });
+    assert.equal(report.summary.accountsConsidered, 3);
+    assert.equal(report.summary.accountsChecked, 2);
+
+    // The remaining account is picked up on the next sweep (no starvation).
+    const next = await health.runHealthSweep({
+      source: "manual",
+      accountIds: accounts.map((a) => a.id),
+      maxAccounts: 5,
+      maxEndpoints: 0,
+      concurrency: 2,
+      probeAccount: async () => ({ ok: true, statusCode: 200, latencyMs: 1 })
+    });
+    assert.equal(next.summary.accountsChecked, 1);
+  });
+
+  it("contains a throwing probe as a failed probe instead of failing the sweep", async () => {
+    useIsolatedDataDir("probe-throws");
+    const account = await makeAccount({ label: "probe-throws" });
+    const report = await health.runHealthSweep({
+      source: "manual",
+      accountIds: [account.id],
+      maxAccounts: 5,
+      maxEndpoints: 0,
+      concurrency: 1,
+      probeAccount: async () => {
+        throw new Error("socket hang up");
+      }
+    });
+    assert.equal(report.summary.accountsChecked, 1);
+    assert.equal(report.summary.probesFailed, 1);
+    assert.equal(report.accounts[0].action, "cool_down");
+    assert.equal(findAccount(account.id).healthStatus, "unhealthy");
+  });
+});
+
+describe("health agent — probe target safety", () => {
+  it("refuses unsafe endpoint probe targets before any network call", async () => {
+    const targets = [
+      "http://169.254.169.254/latest/meta-data/",
+      "file:///etc/passwd",
+      "http://127.0.0.1:11434/v1/models",
+      "http://[::1]:8080/v1/models"
+    ];
+    for (const modelsEndpoint of targets) {
+      const result = await health.defaultProbeFreeEndpoint({
+        providerId: "unsafe",
+        name: "unsafe",
+        category: "test",
+        modelsEndpoint,
+        allowPrivate: false
+      });
+      assert.equal(result.ok, false, `${modelsEndpoint} must not be probed`);
+      assert.match(String(result.error), /Blocked|unsafe|Invalid/i, `${modelsEndpoint} is explained`);
+    }
+  });
+
+  it("allows an explicitly registered local endpoint only when private access is granted", async () => {
+    // The registry marks the local/self-hosted runners as allowPrivate; the
+    // same loopback target is rejected for every other provider (asserted above).
+    const target = new URL(baseUrl);
+    const result = await health.defaultProbeFreeEndpoint({
+      providerId: "custom",
+      name: "loopback",
+      category: "local_gpu",
+      modelsEndpoint: `${target.origin}/v1/models`,
+      allowPrivate: true
+    });
+    assert.equal(result.ok, true, result.error);
   });
 });

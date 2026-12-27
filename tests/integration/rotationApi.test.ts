@@ -108,6 +108,46 @@ describe("rotation loop control plane", () => {
     assert.ok(actions.includes("rotation.loop_start"), "loop start is audited");
     assert.ok(actions.includes("rotation.loop_stop"), "loop stop is audited");
   });
+
+  it("is reachable with the browser session cookie and returns no credential material", async () => {
+    const exchange = await fetch(url("/api/session"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ adminToken: server.adminToken })
+    });
+    const cookie = (exchange.headers.get("set-cookie") || "").split(";")[0];
+    assert.ok(cookie.includes("alo_admin_session="));
+
+    const statusRes = await fetch(url("/api/gateway/rotation/status"), { headers: { cookie } });
+    assert.equal(statusRes.status, 200);
+    const raw = await statusRes.text();
+    for (const forbidden of ["encryptedSecret", "keyPreview", "apiKey", "plaintextKey", "secret"]) {
+      assert.equal(raw.includes(forbidden), false, `rotation status leaked ${forbidden}`);
+    }
+
+    const tick = await fetch(url("/api/gateway/rotation/tick"), {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ includeNeedsReauth: false })
+    });
+    assert.equal(tick.status, 200, "the console can trigger a sweep with its session");
+  });
+
+  it("rejects an ALO API key (even an admin-scoped one) on the rotation plane", async () => {
+    const create = await fetch(url("/api/gateway/keys"), {
+      method: "POST",
+      headers: { ...adminHeaders(server), "content-type": "application/json" },
+      body: JSON.stringify({ name: "rotation-cp-key", scopes: ["admin"] })
+    });
+    const created = await create.json();
+    assert.equal(create.status, 200, JSON.stringify(created));
+    const key = created.plaintextKey as string;
+
+    const res = await fetch(url("/api/gateway/rotation/status"), {
+      headers: { authorization: `Bearer ${key}` }
+    });
+    assert.equal(res.status, 401, "API keys never authenticate the admin control plane");
+  });
 });
 
 describe("rotation loop autostart", () => {

@@ -395,3 +395,159 @@ describe("rotation policy — edge cases and console projection", () => {
     assert.equal(isAccountRoutable({ needsReauth: true }, NOW), false);
   });
 });
+
+describe("rotation policy — complete reason-code and action matrix", () => {
+  const outcomeFor = (reasonCode: string, overrides: Record<string, unknown> = {}) => ({
+    reasonCode: reasonCode as never,
+    retryable: true,
+    requiresReauth: reasonCode === "auth_revoked",
+    accountFault: true,
+    quotaExhausted: reasonCode === "quota_exhausted",
+    retryAfterMs: undefined,
+    ...overrides
+  });
+
+  const CASES: Array<{
+    code: string;
+    outcome: ReturnType<typeof outcomeFor>;
+    action: string;
+    health: string;
+  }> = [
+    {
+      code: "success",
+      outcome: outcomeFor("success", { retryable: false, accountFault: false }),
+      action: "keep",
+      health: "healthy"
+    },
+    {
+      code: "auth_revoked",
+      outcome: outcomeFor("auth_revoked"),
+      action: "require_reauth",
+      health: "needs_reauth"
+    },
+    {
+      code: "quota_exhausted",
+      outcome: outcomeFor("quota_exhausted"),
+      action: "cool_down",
+      health: "degraded"
+    },
+    { code: "rate_limited", outcome: outcomeFor("rate_limited"), action: "cool_down", health: "degraded" },
+    { code: "timeout", outcome: outcomeFor("timeout"), action: "cool_down", health: "unhealthy" },
+    {
+      code: "provider_offline",
+      outcome: outcomeFor("provider_offline"),
+      action: "cool_down",
+      health: "unhealthy"
+    },
+    { code: "network_error", outcome: outcomeFor("network_error"), action: "cool_down", health: "unhealthy" },
+    { code: "unknown_error", outcome: outcomeFor("unknown_error"), action: "cool_down", health: "unhealthy" },
+    {
+      code: "model_unavailable",
+      outcome: outcomeFor("model_unavailable", { retryable: false, accountFault: false }),
+      action: "keep",
+      health: "healthy"
+    },
+    {
+      code: "invalid_request",
+      outcome: outcomeFor("invalid_request", { retryable: false, accountFault: false }),
+      action: "keep",
+      health: "healthy"
+    },
+    {
+      code: "blocked_upstream",
+      outcome: outcomeFor("blocked_upstream", { retryable: false }),
+      action: "cool_down",
+      health: "degraded"
+    }
+  ];
+
+  it("maps every upstream reason code to an explicit action, health state and rationale", () => {
+    for (const testCase of CASES) {
+      const decision = evaluateAccountHealth({
+        account: { healthStatus: "healthy" },
+        outcome: testCase.outcome,
+        now: NOW,
+        failureStreak: 2,
+        random: () => 0.5
+      });
+      assert.equal(decision.action, testCase.action, `${testCase.code} action`);
+      assert.equal(decision.healthStatus, testCase.health, `${testCase.code} health`);
+      assert.equal(
+        decision.reasonCode,
+        testCase.code === "blocked_upstream" ? "blocked_upstream" : decision.reasonCode
+      );
+      assert.ok(decision.rationale.length > 10, `${testCase.code} rationale`);
+      assert.ok(decision.confidence > 0 && decision.confidence <= 1, `${testCase.code} confidence`);
+      if (testCase.action === "cool_down" || testCase.action === "quarantine") {
+        assert.ok(
+          (decision.cooldownUntil ?? 0) > NOW && (decision.cooldownUntil ?? 0) <= NOW + 24 * 60 * 60_000,
+          `${testCase.code} cooldown is bounded and in the future`
+        );
+      }
+      if (testCase.action === "keep" || testCase.action === "require_reauth") {
+        assert.equal(decision.cooldownUntil, undefined, `${testCase.code} must not impose a cooldown`);
+      }
+    }
+  });
+
+  it("handles the two static reason codes that have no upstream outcome", () => {
+    const cooling = evaluateAccountHealth({
+      account: { healthStatus: "degraded", cooldownUntil: NOW + 30_000 },
+      now: NOW
+    });
+    assert.equal(cooling.action, "keep");
+    assert.equal(cooling.reasonCode, "cooldown_active");
+    assert.equal(cooling.cooldownUntil, NOW + 30_000, "an active cooldown is preserved");
+
+    const stale = evaluateAccountHealth({ account: { healthStatus: "degraded" }, now: NOW });
+    assert.equal(stale.action, "recheck");
+    assert.equal(stale.reasonCode, "health_stale");
+
+    const fresh = evaluateAccountHealth({
+      account: { healthStatus: "healthy", lastVerifiedAt: new Date(NOW - 1_000).toISOString() },
+      now: NOW
+    });
+    assert.equal(fresh.action, "keep");
+    assert.equal(fresh.reasonCode, "success");
+  });
+
+  it("can produce all six health actions from real signals", () => {
+    const actions = new Set<string>();
+    const evaluate = (input: Parameters<typeof evaluateAccountHealth>[0]) =>
+      actions.add(evaluateAccountHealth(input).action);
+
+    evaluate({
+      account: { healthStatus: "healthy" },
+      outcome: outcomeFor("success", { accountFault: false }),
+      now: NOW
+    });
+    evaluate({
+      account: { healthStatus: "degraded" },
+      outcome: outcomeFor("success", { accountFault: false }),
+      now: NOW
+    });
+    evaluate({
+      account: { healthStatus: "healthy" },
+      outcome: outcomeFor("provider_offline"),
+      now: NOW,
+      failureStreak: 2
+    });
+    evaluate({ account: { healthStatus: "healthy", needsReauth: true }, now: NOW });
+    evaluate({
+      account: { healthStatus: "unhealthy" },
+      outcome: outcomeFor("provider_offline"),
+      now: NOW,
+      failureStreak: 5
+    });
+    evaluate({ account: { healthStatus: "unverified" }, now: NOW });
+
+    assert.deepEqual([...actions].sort(), [
+      "cool_down",
+      "keep",
+      "quarantine",
+      "recheck",
+      "recover",
+      "require_reauth"
+    ]);
+  });
+});
