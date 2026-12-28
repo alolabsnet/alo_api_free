@@ -920,6 +920,9 @@ export async function discoverModelsFromProvider(
         timeoutMs: 12000,
         allowPrivateHosts: provider.isLocal,
       });
+      if (resp.headers.get('x-alo-request-id')) {
+        throw new Error(`Self-loop blocked: ${modelsUrl} routes back to ALO AI Gateway itself.`);
+      }
       if (!resp.ok) throw new Error(`${provider.name} /models returned HTTP ${resp.status}`);
       const json = (await resp.json()) as {
         data?: Array<{ id?: string; display_name?: string; context_length?: number; max_model_len?: number; owned_by?: string }>;

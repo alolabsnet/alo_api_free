@@ -571,8 +571,36 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
         note: 'Native BerriAI LiteLLM upstream router adapter serving 100+ providers with unified failover.',
       };
     }
+    if (p.type === 'litellm' && p.maxConcurrentRequests < 8) {
+      p.maxConcurrentRequests = 8;
+    }
   }
   if (!Array.isArray(parsed.models)) parsed.models = [];
+  // Remove recursive self-loop models previously ingested from local :8080 proxy looping back to ALO Gateway
+  const removedSelfLoopIds = new Set<string>();
+  parsed.models = parsed.models.filter((m) => {
+    const isSelfLoop =
+      m.providerId === 'prov_llamacpp_64fbfb' &&
+      /^(gemini:|prov_)/.test(m.providerModelId);
+    if (isSelfLoop) removedSelfLoopIds.add(m.id);
+    return !isSelfLoop;
+  });
+  if (removedSelfLoopIds.size > 0 && parsed.routingPolicy?.aliasBindings) {
+    for (const alias of Object.keys(parsed.routingPolicy.aliasBindings) as Array<keyof typeof parsed.routingPolicy.aliasBindings>) {
+      parsed.routingPolicy.aliasBindings[alias] = (parsed.routingPolicy.aliasBindings[alias] || []).filter(
+        (id) => !removedSelfLoopIds.has(id)
+      );
+    }
+  }
+  if (parsed.routingPolicy && !parsed.routingPolicy.litellmRouter) {
+    parsed.routingPolicy.litellmRouter = {
+      routingStrategy: 'latency-based-routing',
+      numRetries: 3,
+      cooldownTimeSeconds: Math.max(15, parsed.routingPolicy.defaultCooldownSeconds || 30),
+      timeoutSeconds: 45,
+      allowedFails: 2,
+    };
+  }
   if (!Array.isArray(parsed.apiKeys)) parsed.apiKeys = [];
   if (!Array.isArray(parsed.providerCredentials)) parsed.providerCredentials = [];
   if (!Array.isArray(parsed.circuitBreakers)) parsed.circuitBreakers = [];

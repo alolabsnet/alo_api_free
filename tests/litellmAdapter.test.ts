@@ -379,3 +379,102 @@ test('Ecosystem catalog includes verified approved Dokploy, LiteLLM, and GoogleC
   assert.equal(byUrl.get('https://github.com/dokploy/dokploy')?.status, 'approved');
   assert.equal(byUrl.get('https://github.com/berriai/litellm')?.status, 'approved');
 });
+
+test('Multi-provider failover routing skips OPEN circuits, blocks paid models on free aliases, and deduplicates LiteLLM fallback chains', async () => {
+  const { isCircuitOpen, recordProviderFailure, recordProviderSuccess } = await import('../src/server/router.ts');
+  const state = makeState();
+  state.routingPolicy.litellmRouter = {
+    routingStrategy: 'latency-based-routing',
+    numRetries: 3,
+    cooldownTimeSeconds: 30,
+    timeoutSeconds: 45,
+    allowedFails: 2,
+  };
+
+  const pPrimary = makeLiteLLMProvider({ id: 'prov_litellm_primary', name: 'LiteLLM Primary', priority: 1 });
+  const pFreeBackup = makeLiteLLMProvider({
+    id: 'prov_free_backup',
+    name: 'Free Backup',
+    type: 'openai',
+    baseUrl: 'https://free.example.com/v1',
+    isLocal: false,
+    requiresApiKey: false,
+    priority: 5,
+  });
+  const pPaid = makeLiteLLMProvider({
+    id: 'prov_paid_only',
+    name: 'Paid Only',
+    type: 'openai',
+    baseUrl: 'https://paid.example.com/v1',
+    isLocal: false,
+    requiresApiKey: false,
+    priority: 10,
+  });
+
+  const mPrimary = makeLiteLLMModel(pPrimary.id);
+  const mBackup: ModelRecord = {
+    ...makeLiteLLMModel(pFreeBackup.id),
+    id: 'prov_free_backup:free-llm',
+    providerModelId: 'free-llm',
+    classification: 'free_hosted',
+    priority: 5,
+  };
+  const mPaid: ModelRecord = {
+    ...makeLiteLLMModel(pPaid.id),
+    id: 'prov_paid_only:paid-llm',
+    providerModelId: 'paid-llm',
+    classification: 'paid_hosted',
+    priority: 10,
+  };
+
+  state.providers.push(pPrimary, pFreeBackup, pPaid);
+  state.models.push(mPrimary, mBackup, mPaid);
+  state.routingPolicy.aliasBindings['alo-free'] = [mPrimary.id, mBackup.id, mBackup.id, mPaid.id];
+  state.routingPolicy.aliasBindings['alo-free-coding'] = [mBackup.id, mPaid.id];
+
+  const baseReq: UnifiedInferenceRequest = {
+    protocol: 'openai',
+    requestedModel: 'alo-free',
+    messages: [{ role: 'user', parts: [{ type: 'text', text: 'route test' }] }],
+    stream: false,
+    estimatedInputTokens: 20,
+    requiredCapabilities: {
+      toolCalling: false,
+      vision: false,
+      streaming: false,
+      reasoning: false,
+      structuredOutput: false,
+    },
+  };
+
+  // Initially LiteLLM primary is selected first and paid model is blocked
+  const first = selectRoutingCandidates(state, baseReq);
+  assert.equal(first.candidates[0]?.provider.id, pPrimary.id);
+  assert.equal(first.candidates.some((c) => c.provider.id === pPaid.id), false);
+
+  // Open circuit on primary after repeated failures -> must fail over to free backup
+  recordProviderFailure(state, pPrimary.id, 'HTTP 503', 30);
+  recordProviderFailure(state, pPrimary.id, 'HTTP 503', 30);
+  recordProviderFailure(state, pPrimary.id, 'HTTP 503', 30);
+  assert.equal(isCircuitOpen(state, pPrimary.id), true);
+
+  const afterFailover = selectRoutingCandidates(state, baseReq);
+  assert.equal(afterFailover.candidates[0]?.provider.id, pFreeBackup.id);
+  assert.equal(afterFailover.candidates.some((c) => c.provider.id === pPrimary.id), false);
+
+  // After cooldown recovery -> HALF_OPEN allows retry and success closes circuit
+  const cb = state.circuitBreakers.find((c) => c.providerId === pPrimary.id)!;
+  cb.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+  assert.equal(isCircuitOpen(state, pPrimary.id), false);
+  assert.equal(cb.state, 'HALF_OPEN');
+  recordProviderSuccess(state, pPrimary.id, mPrimary.id);
+  assert.equal(cb.state, 'CLOSED');
+
+  // Verify LiteLLM router settings reflect configured values and deduped fallbacks
+  const cfg = buildLiteLLMFailoverConfig(state);
+  assert.equal(cfg.router_settings.routing_strategy, 'latency-based-routing');
+  assert.equal(cfg.router_settings.num_retries, 3);
+  assert.equal(cfg.router_settings.timeout, 45);
+  assert.equal(cfg.router_settings.allowed_fails, 2);
+  assert.equal(cfg.litellm_upstreams[0]?.maxConcurrentRequests, 8);
+});

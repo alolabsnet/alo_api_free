@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import type { GatewayDatabaseState, ProviderRecord } from './types.ts';
 import { PROVIDER_PRESETS, presetAccessClass } from './providerPresets.ts';
 import { checkProviderHealth, resolveProviderApiKey } from './providers.ts';
-import { hasConfiguredEncryptionKey, sanitizeLogMessage } from './security.ts';
+import { hasConfiguredEncryptionKey, sanitizeLogMessage, validateProviderBaseUrlResolved } from './security.ts';
+import { fetchWithTimeout } from './httpClient.ts';
 import {
   getQuotaLedgerSnapshot,
   pruneSeedAccountsNotIn,
@@ -1012,6 +1013,122 @@ export function buildEcosystemOsStatus(state: GatewayDatabaseState) {
     quotaLedger: getQuotaLedgerSnapshot(),
     securityPosture: buildSecurityPosture(state),
     independenceRoadmap,
+  };
+}
+
+export interface CatalogHealthCheckResult {
+  id: string;
+  name: string;
+  url: string;
+  healthy: boolean;
+  httpStatus: number;
+  latencyMs?: number;
+  archived?: boolean;
+  stars?: number | null;
+  license?: string | null;
+  lastPushedAt?: string | null;
+  error?: string;
+}
+
+export async function verifyEcosystemCatalogHealth(
+  state: GatewayDatabaseState,
+  options?: { ids?: string[]; pattern?: RegExp }
+): Promise<{
+  checkedAt: string;
+  totalChecked: number;
+  healthyCount: number;
+  unhealthyCount: number;
+  results: CatalogHealthCheckResult[];
+}> {
+  const targetIds = options?.ids && options.ids.length > 0 ? new Set(options.ids) : null;
+  const matcher = options?.pattern || /dokploy|modern-web-guidance|litellm/i;
+  const targets = state.ecosystemResources
+    .filter((r) => (targetIds ? targetIds.has(r.id) : matcher.test(r.url)))
+    .slice(0, 25);
+
+  const results = await Promise.all(
+    targets.map(async (item): Promise<CatalogHealthCheckResult> => {
+      const ghMatch = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i.exec(item.url.trim());
+      const probeUrl = ghMatch ? `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}` : item.url.trim();
+      const urlCheck = await validateProviderBaseUrlResolved(probeUrl, 'openai', { allowCustomHost: true });
+      if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+        return {
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          healthy: false,
+          httpStatus: 0,
+          error: urlCheck.reason || 'Blocked URL.',
+        };
+      }
+      const started = Date.now();
+      try {
+        const resp = await fetchWithTimeout(urlCheck.normalizedUrl, {
+          method: 'GET',
+          headers: ghMatch
+            ? { 'User-Agent': 'alo-ai-catalog-verifier', Accept: 'application/vnd.github+json' }
+            : { 'User-Agent': 'alo-ai-catalog-verifier' },
+          timeoutMs: 8000,
+        });
+        const latencyMs = Date.now() - started;
+        if (ghMatch && resp.ok) {
+          const data = (await resp.json()) as {
+            stargazers_count?: number;
+            archived?: boolean;
+            pushed_at?: string;
+            license?: { spdx_id?: string };
+          };
+          const healthy = !data.archived;
+          return {
+            id: item.id,
+            name: item.name,
+            url: item.url,
+            healthy,
+            httpStatus: resp.status,
+            latencyMs,
+            archived: Boolean(data.archived),
+            stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : null,
+            license: data.license?.spdx_id || null,
+            lastPushedAt: data.pushed_at ? data.pushed_at.slice(0, 10) : null,
+          };
+        }
+        return {
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          healthy: resp.ok,
+          httpStatus: resp.status,
+          latencyMs,
+        };
+      } catch (err) {
+        return {
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          healthy: false,
+          httpStatus: 0,
+          latencyMs: Date.now() - started,
+          error: sanitizeLogMessage((err as Error).message || 'Probe failed.'),
+        };
+      }
+    })
+  );
+
+  const healthyCount = results.filter((r) => r.healthy).length;
+  const unhealthyCount = results.length - healthyCount;
+  pushActivity(
+    'Catalog-Verifier Agent',
+    'health_check',
+    unhealthyCount > 0 ? 'warning' : 'ok',
+    `Catalog health loop verified ${results.length} resources (${healthyCount} healthy, ${unhealthyCount} unhealthy).`
+  );
+
+  return {
+    checkedAt: new Date().toISOString(),
+    totalChecked: results.length,
+    healthyCount,
+    unhealthyCount,
+    results,
   };
 }
 

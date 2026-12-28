@@ -9,7 +9,6 @@ import { z } from 'zod';
 import { recordSignal } from './src/server/signals.ts';
 import { runAlertEvaluation, channelsFromEnv } from './src/server/alerts.ts';
 import { evaluateAlertConditions, validateAlertRulesPatch, ALERT_CATEGORIES } from './src/server/alertRules.ts';
-import { fetchWithTimeout } from './src/server/httpClient.ts';
 import {
   loadState,
   saveState,
@@ -152,6 +151,7 @@ import {
   runAutomatedHarvestAndHealthLoop,
   TOTAL_AI_EMPLOYEES,
   updateDepartmentTaskStatus,
+  verifyEcosystemCatalogHealth,
 } from './src/server/resourceEcosystem.ts';
 const app = express();
 {
@@ -3395,6 +3395,78 @@ app.get('/admin/routing/litellm-config', requireAdmin, (_req, res) => {
   res.json(buildLiteLLMFailoverConfig(state));
 });
 
+const patchLiteLLMRoutingSchema = z.object({
+  routingStrategy: z.enum(['least-busy', 'latency-based-routing', 'simple-shuffle', 'usage-based-routing-v2']).optional(),
+  numRetries: z.number().int().min(1).max(10).optional(),
+  cooldownTimeSeconds: z.number().int().min(5).max(600).optional(),
+  timeoutSeconds: z.number().int().min(5).max(120).optional(),
+  allowedFails: z.number().int().min(1).max(20).optional(),
+  upstreamProviderId: z.string().min(1).max(120).optional(),
+  upstreamPriority: z.number().int().min(1).max(100).optional(),
+  upstreamMaxConcurrentRequests: z.number().int().min(1).max(100).optional(),
+  upstreamCooldownSeconds: z.number().int().min(5).max(600).optional(),
+  upstreamEnabled: z.boolean().optional(),
+  upstreamBaseUrl: z.string().min(5).max(300).optional(),
+});
+
+app.patch('/admin/routing/litellm-config', requireAdmin, asyncHandler(async (req, res) => {
+  const parsed = patchLiteLLMRoutingSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid LiteLLM routing configuration.', issues: parsed.error.issues });
+    return;
+  }
+  const state = loadState();
+  const current = state.routingPolicy.litellmRouter || {
+    routingStrategy: 'latency-based-routing' as const,
+    numRetries: 3,
+    cooldownTimeSeconds: Math.max(15, state.routingPolicy.defaultCooldownSeconds || 30),
+    timeoutSeconds: 45,
+    allowedFails: 2,
+  };
+  state.routingPolicy.litellmRouter = {
+    routingStrategy: parsed.data.routingStrategy ?? current.routingStrategy,
+    numRetries: parsed.data.numRetries ?? current.numRetries,
+    cooldownTimeSeconds: parsed.data.cooldownTimeSeconds ?? current.cooldownTimeSeconds,
+    timeoutSeconds: parsed.data.timeoutSeconds ?? current.timeoutSeconds,
+    allowedFails: parsed.data.allowedFails ?? current.allowedFails,
+  };
+  state.routingPolicy.updatedAt = new Date().toISOString();
+
+  if (parsed.data.upstreamProviderId) {
+    const provider = state.providers.find((p) => p.id === parsed.data.upstreamProviderId && p.type === 'litellm');
+    if (!provider) {
+      res.status(404).json({ error: 'LiteLLM upstream provider not found.' });
+      return;
+    }
+    if (parsed.data.upstreamBaseUrl) {
+      const check = await validateProviderBaseUrlResolved(parsed.data.upstreamBaseUrl, 'litellm', {
+        isLocal: provider.isLocal,
+        allowCustomHost: true,
+      });
+      if (!check.valid || !check.normalizedUrl) {
+        res.status(400).json({ error: check.reason || 'Invalid LiteLLM upstream URL.' });
+        return;
+      }
+      provider.baseUrl = check.normalizedUrl;
+    }
+    if (parsed.data.upstreamPriority !== undefined) provider.priority = parsed.data.upstreamPriority;
+    if (parsed.data.upstreamMaxConcurrentRequests !== undefined) provider.maxConcurrentRequests = parsed.data.upstreamMaxConcurrentRequests;
+    if (parsed.data.upstreamCooldownSeconds !== undefined) provider.cooldownSeconds = parsed.data.upstreamCooldownSeconds;
+    if (parsed.data.upstreamEnabled !== undefined) provider.enabled = parsed.data.upstreamEnabled;
+    provider.updatedAt = new Date().toISOString();
+  }
+
+  appendAudit(
+    state,
+    String(res.locals.adminActor),
+    'litellm_router_configured',
+    parsed.data.upstreamProviderId || 'routingPolicy',
+    `strategy=${state.routingPolicy.litellmRouter.routingStrategy}, retries=${state.routingPolicy.litellmRouter.numRetries}, timeout=${state.routingPolicy.litellmRouter.timeoutSeconds}s`
+  );
+  saveState(state);
+  res.json(buildLiteLLMFailoverConfig(state));
+}));
+
 app.post('/admin/ecosystem/verify-health', requireAdmin, asyncHandler(async (req, res) => {
   const bodySchema = z.object({
     ids: z.array(z.string().min(1).max(120)).max(25).optional(),
@@ -3406,78 +3478,16 @@ app.post('/admin/ecosystem/verify-health', requireAdmin, asyncHandler(async (req
   }
 
   const state = loadState();
-  const targetIds = parsed.data.ids && parsed.data.ids.length > 0
-    ? new Set(parsed.data.ids)
-    : null;
-  const targets = state.ecosystemResources
-    .filter((r) =>
-      targetIds
-        ? targetIds.has(r.id)
-        : /dokploy|modern-web-guidance|litellm/i.test(r.url)
-    )
-    .slice(0, 20);
-
-  const results = await Promise.all(
-    targets.map(async (item) => {
-      const ghMatch = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i.exec(item.url.trim());
-      const probeUrl = ghMatch ? `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}` : item.url.trim();
-      const urlCheck = await validateProviderBaseUrlResolved(probeUrl, 'openai', { allowCustomHost: true });
-      if (!urlCheck.valid || !urlCheck.normalizedUrl) {
-        return { id: item.id, name: item.name, url: item.url, healthy: false, httpStatus: 0, error: urlCheck.reason || 'Blocked URL.' };
-      }
-      const started = Date.now();
-      try {
-        const resp = await fetchWithTimeout(urlCheck.normalizedUrl, {
-          method: 'GET',
-          headers: ghMatch ? { 'User-Agent': 'alo-ai-catalog-verifier', Accept: 'application/vnd.github+json' } : { 'User-Agent': 'alo-ai-catalog-verifier' },
-          timeoutMs: 8000,
-        });
-        const latencyMs = Date.now() - started;
-        if (ghMatch && resp.ok) {
-          const data = (await resp.json()) as { stargazers_count?: number; archived?: boolean; pushed_at?: string; license?: { spdx_id?: string } };
-          const healthy = !data.archived;
-          return {
-            id: item.id,
-            name: item.name,
-            url: item.url,
-            healthy,
-            httpStatus: resp.status,
-            latencyMs,
-            archived: Boolean(data.archived),
-            stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : null,
-            license: data.license?.spdx_id || null,
-            lastPushedAt: data.pushed_at ? data.pushed_at.slice(0, 10) : null,
-          };
-        }
-        return { id: item.id, name: item.name, url: item.url, healthy: resp.ok, httpStatus: resp.status, latencyMs };
-      } catch (err) {
-        return {
-          id: item.id,
-          name: item.name,
-          url: item.url,
-          healthy: false,
-          httpStatus: 0,
-          latencyMs: Date.now() - started,
-          error: sanitizeLogMessage((err as Error).message || 'Probe failed.'),
-        };
-      }
-    })
-  );
-
+  const report = await verifyEcosystemCatalogHealth(state, { ids: parsed.data.ids });
   appendAudit(
     state,
     String(res.locals.adminActor),
     'ecosystem_health_verified',
     'catalog',
-    `Verified ${results.length} resources (${results.filter((r) => r.healthy).length} healthy)`
+    `Verified ${report.totalChecked} resources (${report.healthyCount} healthy)`
   );
   saveState(state);
-  res.json({
-    checkedAt: new Date().toISOString(),
-    totalChecked: results.length,
-    healthyCount: results.filter((r) => r.healthy).length,
-    results,
-  });
+  res.json(report);
 }));
 
 // --- Free Ecosystem Member Accounts, Saved Library, Submissions & Stack Picks ---
@@ -4464,6 +4474,29 @@ jobScheduler.register({
       status: result.authErrors > 0 || result.offline > 0 ? 'warning' : 'success',
       summary: `Harvest cycle #${result.tick}: probed ${result.probed} (${result.healthy} healthy, ${result.rateLimited} rate-limited, ${result.authErrors} auth error, ${result.offline} offline, ${result.needsKey} need key).`,
       metrics: result,
+    };
+  },
+});
+
+jobScheduler.register({
+  id: 'ecosystem_catalog_health_loop',
+  name: 'Ecosystem Catalog Health Verification Loop',
+  description:
+    'Periodically verifies HTTP/GitHub health for Dokploy, LiteLLM, and GoogleChrome modern-web-guidance repositories in the catalog.',
+  intervalMs: 15 * 60_000,
+  enabled: isEcosystemV2Enabled(),
+  handler: async (state) => {
+    const report = await verifyEcosystemCatalogHealth(state);
+    saveState(state);
+    return {
+      status: report.unhealthyCount > 0 ? 'warning' : 'success',
+      summary: `Catalog health check: ${report.healthyCount}/${report.totalChecked} verified healthy (${report.unhealthyCount} unhealthy).`,
+      metrics: {
+        totalChecked: report.totalChecked,
+        healthyCount: report.healthyCount,
+        unhealthyCount: report.unhealthyCount,
+        checkedAt: report.checkedAt,
+      },
     };
   },
 });

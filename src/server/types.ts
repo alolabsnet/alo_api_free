@@ -127,6 +127,13 @@ export interface RoutingPolicy {
   defaultCooldownSeconds: number;
   priorityOrder: ('local' | 'free_hosted' | 'free_restricted' | 'paid_hosted')[];
   aliasBindings: Record<RouteAlias, string[]>; // ordered list of model IDs
+  litellmRouter?: {
+    routingStrategy: 'least-busy' | 'latency-based-routing' | 'simple-shuffle' | 'usage-based-routing-v2';
+    numRetries: number;
+    cooldownTimeSeconds: number;
+    timeoutSeconds: number;
+    allowedFails: number;
+  };
   updatedAt: string;
 }
 

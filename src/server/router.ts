@@ -56,12 +56,18 @@ export function buildLiteLLMFailoverConfig(state: GatewayDatabaseState): {
     num_retries: number;
     cooldown_time: number;
     timeout: number;
+    allowed_fails: number;
     fallbacks: Array<Record<string, string[]>>;
   };
   litellm_upstreams: Array<{
     providerId: string;
     name: string;
     baseUrl: string;
+    priority: number;
+    maxConcurrentRequests: number;
+    cooldownSeconds: number;
+    isLocal: boolean;
+    requiresApiKey: boolean;
     healthStatus: ProviderRecord['healthStatus'];
     enabled: boolean;
   }>;
@@ -89,7 +95,8 @@ export function buildLiteLLMFailoverConfig(state: GatewayDatabaseState): {
     return `openai/${modelId}`;
   };
 
-  const timeoutSec = Math.max(5, Math.ceil((state.routingPolicy.requestTimeoutMs || 30000) / 1000));
+  const lt = state.routingPolicy.litellmRouter;
+  const timeoutSec = lt?.timeoutSeconds ?? Math.max(5, Math.min(60, Math.ceil((state.routingPolicy.requestTimeoutMs || 30000) / 1000)));
   const enabledModels = state.models.filter((m) => {
     if (!m.enabled || m.classification === 'disabled') return false;
     if (m.kind && m.kind !== 'chat') return false;
@@ -119,12 +126,18 @@ export function buildLiteLLMFailoverConfig(state: GatewayDatabaseState): {
       };
     });
 
+  const modelById = new Map(enabledModels.map((m) => [m.id, m]));
   const fallbacks: Array<Record<string, string[]>> = [];
   for (const [alias, ids] of Object.entries(state.routingPolicy.aliasBindings || {})) {
-    const chain = ids
-      .map((id) => state.models.find((m) => m.id === id))
-      .filter((m): m is ModelRecord => Boolean(m && m.enabled))
-      .map((m) => m.providerModelId);
+    const seen = new Set<string>();
+    const chain: string[] = [];
+    for (const id of ids) {
+      const m = modelById.get(id);
+      if (!m) continue;
+      if (seen.has(m.providerModelId)) continue;
+      seen.add(m.providerModelId);
+      chain.push(m.providerModelId);
+    }
     if (chain.length > 1) {
       fallbacks.push({ [alias]: chain });
     }
@@ -133,10 +146,11 @@ export function buildLiteLLMFailoverConfig(state: GatewayDatabaseState): {
   return {
     model_list,
     router_settings: {
-      routing_strategy: strategyMap[state.routingPolicy.mode] || 'simple-shuffle',
-      num_retries: Math.max(1, state.routingPolicy.maxRetries || 2),
-      cooldown_time: Math.max(5, state.routingPolicy.defaultCooldownSeconds || 30),
+      routing_strategy: lt?.routingStrategy || strategyMap[state.routingPolicy.mode] || 'simple-shuffle',
+      num_retries: Math.max(1, lt?.numRetries ?? state.routingPolicy.maxRetries ?? 2),
+      cooldown_time: Math.max(5, lt?.cooldownTimeSeconds ?? state.routingPolicy.defaultCooldownSeconds ?? 30),
       timeout: timeoutSec,
+      allowed_fails: Math.max(1, lt?.allowedFails ?? 2),
       fallbacks,
     },
     litellm_upstreams: state.providers
@@ -145,6 +159,11 @@ export function buildLiteLLMFailoverConfig(state: GatewayDatabaseState): {
         providerId: p.id,
         name: p.name,
         baseUrl: p.baseUrl,
+        priority: p.priority,
+        maxConcurrentRequests: p.maxConcurrentRequests,
+        cooldownSeconds: p.cooldownSeconds,
+        isLocal: p.isLocal,
+        requiresApiKey: p.requiresApiKey,
         healthStatus: p.healthStatus,
         enabled: p.enabled,
       })),
