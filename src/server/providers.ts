@@ -651,18 +651,32 @@ export async function discoverModelsFromProvider(
         models?: Array<{ name: string; size?: number; details?: { parameter_size?: string; family?: string } }>;
       };
       const now = new Date().toISOString();
-      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = (json.models || []).map((m) => ({
+      const discovered: Omit<ModelRecord, 'createdAt' | 'updatedAt'>[] = (json.models || []).map((m) => {
+        // Capability honesty (production finding 2026-12-28): an embedding
+        // model such as nomic-embed-text must never be registered as a chat
+        // model. Name-based classification mirrors the generic discovery
+        // branch below; the router's kind guard then keeps it out of chat.
+        const isEmbedding = /embed/i.test(m.name);
+        const isStt = /whisper|transcri|stt/i.test(m.name);
+        return {
         id: `ollama:${m.name}`,
         providerId: provider.id,
         providerModelId: m.name,
         displayName: m.name,
+        kind: isEmbedding ? 'embeddings' as const : isStt ? 'stt' as const : 'chat' as const,
         classification: 'local',
         validationStatus: 'pending',
         enabled: false,
         contextWindow: 32768,
         inputModalities: ['text'],
         outputModalities: ['text'],
-        capabilities: { toolCalling: false, vision: false, streaming: true, reasoning: false, structuredOutput: true },
+        capabilities: {
+          toolCalling: false,
+          vision: false,
+          streaming: !isEmbedding && !isStt,
+          reasoning: false,
+          structuredOutput: !isEmbedding && !isStt,
+        },
         pricing: {
           inputPerMillionUsd: 0,
           outputPerMillionUsd: 0,
@@ -674,9 +688,10 @@ export async function discoverModelsFromProvider(
         priority: 5,
         lastHealthCheckAt: now,
         lastSuccessfulInferenceAt: null,
-        aliases: ['alo-local'],
+        aliases: isEmbedding || isStt ? [] : ['alo-local'],
         notes: `Size: ${m.size ? `${(m.size / 1e9).toFixed(1)} GB` : 'unknown'}.`,
-      }));
+        };
+      });
       return {
         discovered,
         message: `Discovered ${discovered.length} local Ollama models. Entered pending validation.`,
