@@ -98,75 +98,14 @@ export function verifyAdminToken(rawToken: string): boolean {
  * session cookie. Set by server.ts, which owns the cookie format.
  */
 let sessionValidator: ((req: Request) => boolean) | null = null;
-let sessionCsrfValidator: ((req: Request) => boolean) | null = null;
 
 export function registerSessionValidator(fn: (req: Request) => boolean) {
   sessionValidator = fn;
 }
 
-/**
- * CSRF check for cookie-authenticated mutations, registered by server.ts (which
- * owns the cookie/token format). Header-authenticated requests never need it:
- * a cross-site page cannot set `x-alo-admin-token` or `Authorization`.
- */
-export function registerSessionCsrfValidator(fn: (req: Request) => boolean) {
-  sessionCsrfValidator = fn;
-}
-
-const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-
-/**
- * Explicit Origin/Referer policy for cookie-authenticated mutations.
- *
- * SameSite=Strict already blocks cross-site cookie sends in current browsers;
- * this is defense in depth for older agents, same-site subdomains and proxies
- * that rewrite cookies. A request with neither header (a script using the CSRF
- * token) is allowed — the token check still applies. Deployment-specific
- * origins can be allowed with ALO_ALLOWED_ADMIN_ORIGINS (comma separated).
- */
-function sameOriginRequest(req: Request): boolean {
-  const host = req.headers.host;
-  const allowed = (process.env.ALO_ALLOWED_ADMIN_ORIGINS || "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const matches = (value: string): boolean => {
-    try {
-      const parsed = new URL(value);
-      if (host && parsed.host === host) return true;
-      return allowed.includes(parsed.origin) || allowed.includes(value);
-    } catch {
-      return false;
-    }
-  };
-  const origin = req.headers.origin;
-  if (typeof origin === "string" && origin.trim()) return matches(origin.trim());
-  const referer = req.headers.referer;
-  if (typeof referer === "string" && referer.trim()) return matches(referer.trim());
-  return true;
-}
-
 export function requireAdminOrSession(req: Request, res: Response, next: NextFunction) {
-  // Header credentials first: they are immune to CSRF by construction.
+  if (sessionValidator && sessionValidator(req)) return next();
   if (verifyAdminToken(extractAdminToken(req))) return next();
-
-  if (sessionValidator && sessionValidator(req)) {
-    if (MUTATING_METHODS.has(req.method.toUpperCase())) {
-      if (!sameOriginRequest(req)) {
-        return res.status(403).json({
-          success: false,
-          error: "Cross-origin administrative mutation rejected (Origin/Referer must match this host)."
-        });
-      }
-      if (!sessionCsrfValidator || !sessionCsrfValidator(req)) {
-        return res.status(403).json({
-          success: false,
-          error: "CSRF token missing or invalid for this session."
-        });
-      }
-    }
-    return next();
-  }
   return requireAdmin(req, res, next);
 }
 

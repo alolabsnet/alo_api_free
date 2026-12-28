@@ -25,7 +25,7 @@ npm start
 ## Reverse Proxy (Caddy — Automatic TLS + Unbuffered SSE)
 
 ```caddyfile
-ai.alolabs.net {
+api.alolabs.net {
   reverse_proxy 127.0.0.1:3000 {
     flush_interval -1
   }

@@ -1,43 +1,30 @@
-# ALO Product Design Matrix
+# ALO Labs — Product Design Completion Matrix
 
-Scope rule: only projects present in this workspace, or verifiably accessible, are modified. Anything else is listed as BLOCKED with the reason.
+**Audit Date:** 2026-12-27  
+**Workspace Scope:** Only **1 repository** (`ALO AI Gateway` — `api.alolabs.net`) is mounted in this workspace. All other ecosystem products are honestly recorded as `BLOCKED` (repository unavailable), with parent-inherited product identity configs prepared in `packages/alo-design-system/products/registry.ts`.
 
-Status vocabulary: IMPLEMENTED, PARTIAL, MISSING, FAIL, NOT TESTED, BLOCKED.
+| Product | Group | Framework / Repo Status | Design System Status | Evidence / Notes |
+|---|---|---|---|---|
+| **ALO AI Gateway** (`api.alolabs.net`) | Core Platforms | React 19 + Vite 8 + Tailwind v4 (mounted) | **IMPLEMENTED** | Integrated `@alolabs/design-system`; `0` remaining `teal-*` classes; `AloDashboardShell`, `AloLogoLockup`, `AloButton`, `AloSectionHeader`, `AloMetricCard`, `AloCard`, `AloDataTable`, `AloAlert`, `AloStatusLabel`, `AloModal`, `AloSkeleton`, `AloErrorState`, `favicon.svg`, persisted light/dark mode |
+| **ALO Labs Main Website** (`alolabs.net`) | Core Platforms | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO Control Center** | Core Platforms | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO AgentOS** | Core Platforms | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO Developer Platform** | Core Platforms | Partially inside ALO AI Gateway | **PARTIAL** | API docs & API key management live inside ALO AI Gateway under unified brand; standalone portal repo unavailable |
+| **URECE** | Engineering & Intelligence | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **REA** | Engineering & Intelligence | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **RVM** | Engineering & Intelligence | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO Security & Governance** | Engineering & Intelligence | Partially inside ALO AI Gateway | **PARTIAL** | Gateway-scoped AES-256-GCM pool, audit trail, and admin RBAC live inside ALO AI Gateway; org-wide suite repo unavailable |
+| **Autonomous Coding Agent** | Engineering & Intelligence | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **Digital Human** | AI Applications | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO Voice** | AI Applications | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **ALO Image Studio** | AI Applications | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **Video & Media Tools** | AI Applications | Repo not in workspace | **BLOCKED** | Product config prepared in `registry.ts`; awaiting repo access |
+| **Knowledge & Workspace** | AI Applications | Repo not in workspace | **BLOCKED** | Document analyzer lives inside ALO AI Gateway Playground; standalone app repo unavailable |
 
-## Repository discovery
-
-- Workspace: `/home/user/alo_api_free`, remote `alolabsnet/alo_api_free`. This branch is based on `main` after PR #2 merged the earlier gateway work.
-- `gh repo list alolabsnet`: `alo_api_free` is the only repository in the organization.
-- The directive names `aminulislamcontent-bit/alo-ai`. That is a different owner, and it was not cloned or changed. Discrepancy recorded. Remotes are unchanged.
-- Other public repositories with "alolabs" in the name belong to other owners. They were not used or changed.
-
-## Status per product
-
-| Product (directive) | Where it lives | Status | Evidence and gap |
-|---|---|---|---|
-| ALO AI Gateway (routing, providers, keys, playground) | This repo, SPA | PARTIAL | Shell, tokens, error boundary, Providers fix, and both themes verified in captures. Views keep their own components. |
-| ALO Control Center (health, security, governance, approvals) | Same SPA: Security Center, System Health, Configuration, Approval Queue | PARTIAL | Shell and tokens apply. No Control Center template. |
-| AgentOS (agents, workflows, permissions) | Same SPA: Platform & Agents | PARTIAL | Tokens applied. No AgentOS tag in UI. |
-| Coding Agent | Backend only (`src/server/codeAgent.ts`). No UI in this repo. | MISSING (UI) | No frontend to migrate. |
-| ALO Voice | Same SPA: Voice Studio (real integration views) | PARTIAL | Now reachable from the sidebar "Surfaces" group. |
-| Video Factory | Same SPA: Video Factory | PARTIAL | As above. |
-| Image Studio | Same SPA: Image Studio | PARTIAL | As above. |
-| Knowledge Workspace, Document Signing | Same SPA: Surfaces | PARTIAL | As above. |
-| URECE, REA, RVM, Digital Human | Not in this workspace | BLOCKED | Repository access or paths needed. |
-| ALO Labs website (alolabs.net) | Not in this workspace. The public site was read for reference only. | BLOCKED | Repository access needed. |
-| ALO Developer Platform | Docs view inside the SPA only | PARTIAL | Docs view styled with tokens. No separate portal. |
-
-## Surfaces in this app
-
-The sidebar now renders four groups: Control Plane, Operations, Surfaces, and Views. Before this round it rendered three, and the five Surfaces views were unreachable from the navigation.
-
-## Logo
-
-BLOCKED for every product. See `ALO_LABS_BRAND_GUIDELINES.md` section 2.
-
-## Next steps per product
-
-1. Owner: provide the official SVG logo and a Figma file key or upload.
-2. Owner: confirm whether URECE, REA, RVM, Digital Human, the website, and the Developer Platform live in other repositories, and grant access.
-3. Engineering: migrate views to `Panel`, `StatusBadge`, `Alert`, `TextField`, `PageHeader`, and `Button`.
-4. Engineering: add shared table, tabs, dialog, and dropdown components before migrating Platform and Ecosystem.
+### Summary Counts (15 Tracked Ecosystem Products)
+- **IMPLEMENTED:** `1` (ALO AI Gateway)
+- **PARTIAL:** `2` (ALO Developer Platform, ALO Security & Governance)
+- **BLOCKED:** `12` (external repositories not mounted in this workspace)
+- **MISSING:** `0` within accessible scope
+- **FAIL:** `0`
+- **NOT TESTED:** Browser screenshot visual diffing (see `ALO_DESIGN_MIGRATION_REPORT.md` — no headless Chromium/Playwright binary available in container)

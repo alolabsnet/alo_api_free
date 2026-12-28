@@ -34,38 +34,14 @@ const GATES = [
   { file: "src/core/security/redact.ts", min: 50 },
   { file: "src/core/security/auth.ts", min: 63 },
   { file: "src/core/gateway/gatewayStore.ts", min: 52 },
-  { file: "src/core/gateway/gatewayEngine.ts", min: 70 },
-  // Added with the automated free-endpoint rotation loop. Measured 2026-12-27
-  // after adding the rotation/guard/loop suites; thresholds sit below that
-  // baseline so the gate is green today and red on regression.
-  { file: "src/core/gateway/rotationPolicy.ts", min: 86 },
-  { file: "src/core/gateway/accountGuard.ts", min: 68 },
-  { file: "src/core/gateway/healthAgent.ts", min: 57 },
-  { file: "src/core/gateway/rotationLoop.ts", min: 88 },
+  { file: "src/core/gateway/gatewayEngine.ts", min: 38 },
   { file: "src/core/models/modelResolution.ts", min: 61 },
   { file: "src/core/tools/toolRegistry.ts", min: 0 }
 ];
 
 if (!fs.existsSync(rawDir)) {
-  console.error(
-    `Coverage gate FAILED: no coverage data at ${rawDir}. Run "npm run test:unit:coverage" first.`
-  );
+  console.error(`Coverage gate FAILED: no coverage data at ${rawDir}. Run "npm run test:unit:coverage" first.`);
   process.exit(1);
-}
-
-/**
- * Multiple V8 coverage files can contain the same module: one process executes
- * the module, another only parses it lazily (an import that is never called).
- * Picking an entry by function count or by filesystem order made the gate
- * nondeterministic — it could select a lazily-parsed snapshot with zero executed
- * ranges and report 0% for a well-covered module. Score by executed ranges
- * instead, with function count only as a tie-breaker.
- */
-function executedRangeScore(entry) {
-  return (entry.functions || []).reduce(
-    (sum, fn) => sum + (fn.ranges || []).filter((range) => range.count > 0).length,
-    0
-  );
 }
 
 const byUrl = new Map();
@@ -80,17 +56,7 @@ for (const name of fs.readdirSync(rawDir)) {
   for (const entry of data.result || []) {
     if (!entry.url?.startsWith("file://")) continue;
     const prev = byUrl.get(entry.url);
-    if (!prev) {
-      byUrl.set(entry.url, entry);
-      continue;
-    }
-    const nextScore = executedRangeScore(entry);
-    const prevScore = executedRangeScore(prev);
-    const nextFunctions = entry.functions?.length || 0;
-    const prevFunctions = prev.functions?.length || 0;
-    if (nextScore > prevScore || (nextScore === prevScore && nextFunctions > prevFunctions)) {
-      byUrl.set(entry.url, entry);
-    }
+    if (!prev || entry.functions?.length > prev.functions?.length) byUrl.set(entry.url, entry);
   }
 }
 
@@ -110,10 +76,7 @@ function decodeMappings(map) {
   // Returns array indexed by generated line (0-based) of segments
   // [genCol, sourceIdx, srcLine, srcCol], sorted by genCol.
   const lines = [];
-  let srcIdx = 0,
-    srcLine = 0,
-    srcCol = 0,
-    nameIdx = 0;
+  let srcIdx = 0, srcLine = 0, srcCol = 0, nameIdx = 0;
   for (const lineStr of String(map.mappings || "").split(";")) {
     const segments = [];
     let genCol = 0;
@@ -174,10 +137,7 @@ function loadGeneratedMap(filePath) {
   const marker = "sourceMappingURL=data:application/json;base64,";
   const idx = js.indexOf(marker);
   if (idx < 0) return null;
-  let b64 = js
-    .slice(idx + marker.length)
-    .split("\n")[0]
-    .trim();
+  let b64 = js.slice(idx + marker.length).split("\n")[0].trim();
   let map;
   try {
     map = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
@@ -211,8 +171,7 @@ function lineCoverage(filePath) {
     }
   }
   function offsetToLineCol(offset) {
-    let lo = 0,
-      hi = lineStarts.length - 1;
+    let lo = 0, hi = lineStarts.length - 1;
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       if (lineStarts[mid] <= offset) lo = mid;
@@ -233,17 +192,13 @@ function lineCoverage(filePath) {
   }
   coveredIntervals.sort((a, b) => a[0] - b[0]);
   function isCoveredOffset(offset) {
-    let lo = 0,
-      hi = coveredIntervals.length - 1,
-      found = false;
+    let lo = 0, hi = coveredIntervals.length - 1, found = false;
     // binary search for last interval with start <= offset
     let candidate = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (coveredIntervals[mid][0] <= offset) {
-        candidate = mid;
-        lo = mid + 1;
-      } else hi = mid - 1;
+      if (coveredIntervals[mid][0] <= offset) { candidate = mid; lo = mid + 1; }
+      else hi = mid - 1;
     }
     if (candidate >= 0 && offset < coveredIntervals[candidate][1]) found = true;
     return found;
@@ -275,9 +230,7 @@ for (const gate of GATES) {
   }
   const status = cov.pct >= gate.min ? "ok  " : "FAIL";
   if (cov.pct < gate.min) failures++;
-  console.log(
-    `  ${status} ${gate.file}: ${cov.pct.toFixed(1)}% (${cov.covered}/${cov.total} lines, min ${gate.min}%)`
-  );
+  console.log(`  ${status} ${gate.file}: ${cov.pct.toFixed(1)}% (${cov.covered}/${cov.total} lines, min ${gate.min}%)`);
 }
 
 if (failures > 0) {

@@ -1,6 +1,6 @@
 # ALO AI Gateway — API Documentation
 
-Base URL: `https://ai.alolabs.net` (or current preview `APP_URL`)
+Base URL: `https://api.alolabs.net` (or current preview `APP_URL`)
 
 ## Core Public Endpoints
 

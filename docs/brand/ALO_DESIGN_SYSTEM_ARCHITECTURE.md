@@ -1,59 +1,58 @@
-# ALO Design System Architecture
+# ALO Design System — Architecture
 
-Status: IMPLEMENTED for the in-repo package and the ALO AI Gateway application. The package is consumed by source import. It is not published to npm.
+**Package:** `@alolabs/design-system` (`packages/alo-design-system/`)  
+**Status:** IMPLEMENTED in workspace (`ALO AI Gateway` integrated via `@alolabs/design-system` path alias)
 
-## 1. Layout
+## 1. Directory Structure
 
-```
+```text
 packages/alo-design-system/
-  tokens/tokens.json            Source of truth: brand, light/dark themes, fonts, type scale, space, radius, elevation, grid, touch, motion
-  scripts/build-tokens.mjs      Generates styles/tokens.generated.css (no dependencies). Exports buildTokensCss().
-  styles/tokens.generated.css   GENERATED. Light and dark variables, Tailwind @theme bridge, type-* utilities
-  styles/index.css              Stylesheet entry: Tailwind, generated tokens, dark variant, base rules, focus ring, scrollbars, reduced motion
-  components/                   Button, Panel, StatusBadge, Alert, TextField, EmptyState/ErrorState/Skeleton, ErrorBoundary, cx
-  layouts/                      AppShell (sidebar, top bar, main), Grid/Col (4/8/12 columns), PageHeader
-  icons/products.ts             Product identity registry
-  index.ts                      Public exports
-  documentation/README.md       Rules for product teams
-  templates/README.md           Placeholder. No page templates yet (MISSING)
-  examples/README.md            Placeholder. No gallery yet (MISSING)
+├── package.json                      # Standalone workspace-ready manifest
+├── index.ts                          # Barrel exports
+├── tokens/
+│   ├── colors.ts                     # Brand + light/dark semantic color tokens
+│   ├── spacing.ts                    # 8px base scale, 12/8/4 grid, container widths
+│   └── radius.ts                     # Radius, elevation, and <=200ms motion tokens
+├── themes/
+│   └── themes.ts                     # Light & dark theme definitions + CSS var serializer
+├── typography/
+│   └── typography.ts                 # Type scale, weights, active stack + ecosystem aliases
+├── styles/
+│   ├── alo-tokens.css                # Framework-agnostic CSS custom properties
+│   └── alo-tailwind-v4.css           # Tailwind v4 @theme bridge
+├── icons/
+│   └── AloLogo.tsx                   # AloMark + AloLogoLockup React components
+├── products/
+│   └── registry.ts                   # 15-product ecosystem visual identity registry
+├── components/
+│   ├── Button.tsx                    # AloButton (6 variants, 3 sizes, loading state)
+│   ├── Input.tsx                     # AloFormField, AloInput, AloTextarea, AloSelect
+│   ├── Card.tsx                      # AloCard, AloMetricCard, AloSectionHeader
+│   ├── DataTable.tsx                 # AloDataTable responsive high-density grid
+│   ├── Feedback.tsx                  # AloAlert, AloStatusLabel, AloSkeleton, AloEmptyState, AloErrorState
+│   ├── Modal.tsx                     # AloModal (Escape dismiss, backdrop click, ARIA)
+│   ├── Tabs.tsx                      # AloTabs (segmented/underline) + AloDropdown
+│   └── index.ts
+├── layouts/
+│   ├── Grid.tsx                      # AloContainer + AloGrid (12/8/4 columns)
+│   └── DashboardShell.tsx            # Fixed 248px desktop sidebar + mobile drawer + 56px top bar
+├── templates/
+│   └── DashboardTemplate.tsx         # Reference dashboard page composition
+├── assets/
+│   ├── alo-mark.svg                  # Provisional geometric icon mark
+│   ├── alo-logo-light.svg            # Light horizontal lockup
+│   ├── alo-logo-dark.svg             # Dark horizontal lockup
+│   └── favicon.svg                   # Browser favicon
+├── examples/
+│   └── usage.tsx                     # Minimal React integration example
+└── documentation/
+    └── README.md                     # Quick-start adoption guide
 ```
 
-Light and dark are both emitted from one JSON source, so they cannot drift apart. `themes/` is not a separate folder for that reason.
+## 2. Zero-Duplication & Multi-Framework Strategy
 
-## 2. Token pipeline
-
-1. Edit `tokens/tokens.json`.
-2. Run `node packages/alo-design-system/scripts/build-tokens.mjs`.
-3. Commit the JSON and the generated CSS together.
-4. `tests/designSystem.test.ts` fails if the generated CSS is stale, if any contrast pair falls below its threshold, or if a raw palette hue appears in the code.
-
-Tailwind utilities read the tokens through `@theme inline`. The values reference runtime variables, so toggling the `dark` class on `<html>` switches every utility. Components never branch on the theme.
-
-## 3. Use in the application
-
-- `src/index.css` is a single import of `packages/alo-design-system/styles/index.css`. It holds no theme of its own.
-- `index.html` loads Inter, Space Grotesk, and JetBrains Mono. DM Sans and Plus Jakarta Sans were removed.
-- `src/App.tsx` imports `AppShell`, `Button`, `ErrorBoundary`, `ErrorState`, and `Skeleton`. Each view renders inside an `ErrorBoundary` keyed by section, so a failing view does not blank the app.
-- The 16 migrated view and component files under `src/components/` use semantic token classes. They do not import components yet (see Migration Report, section 7).
-
-## 4. Why not a workspace package
-
-The repository is a single application. Adding npm workspaces would change the lockfile, install layout, and Docker build, with no second consumer yet. The package boundary is kept clean so it can be moved into a workspace or published later.
-
-## 5. Dependencies
-
-No new dependencies were added. The package uses `lucide-react`, Tailwind v4, and React, which the app already has. Dev-only: none.
-
-## 6. Development CSP and host allowlist
-
-- Production CSP is strict: `script-src 'self'`, `connect-src 'self'`. `tests/webSecurity.test.ts` asserts this with `NODE_ENV=production`.
-- Development adds `'unsafe-inline'` to `script-src` and `ws: wss:` to `connect-src`, because Vite's React preamble and HMR need them. A test asserts this relaxation applies only outside production.
-- Without the dev relaxation the dev app rendered a blank page, because the production CSP blocked the Vite preamble and HMR websocket.
-- `vite.config.ts` allows `.e2b.app`, `localhost`, and `127.0.0.1`, so the sandbox preview is not rejected with HTTP 403.
-
-## 7. Known limits
-
-- No Storybook. Visual evidence comes from browser captures of the real app (`docs/brand/screenshots/`).
-- Only the shell, error handling, and error state use components from the package. The views still use their own buttons, cards, and tables.
-- Templates and gallery examples are placeholders and are reported as MISSING.
+- **No extra runtime dependencies** were added to the host project.
+- **TypeScript + Vite alias:** `@alolabs/design-system` resolves directly to `./packages/alo-design-system/index.ts` in both `tsconfig.json` and `vite.config.ts`.
+- **Non-React / Other Frameworks Adapter:** Vue, Svelte, Angular, Next.js App Router, or plain HTML projects import `packages/alo-design-system/styles/alo-tokens.css` directly and toggle `.dark` or `data-theme="dark"` on `<html>`.
+- **Tailwind v4 Bridge:** Import `alo-tailwind-v4.css` after `@import "tailwindcss";` and `@custom-variant dark (&:where(.dark, .dark *));`.
+- **Single-Elevation Discipline:** Components use crisp 1px hairline borders rather than nested drop shadows or cards-within-cards.

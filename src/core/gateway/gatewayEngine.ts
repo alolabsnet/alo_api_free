@@ -6,11 +6,14 @@ import {
   CompressionMode,
   ConfirmedProviderQuota,
   ProviderAccount,
-  RotationReasonCode,
   ServiceKind,
   SmartCombo
 } from "../../types";
-import { applyGatewayCompression, estimateTextTokens, NormalizedMessage } from "./compressor";
+import {
+  applyGatewayCompression,
+  estimateTextTokens,
+  NormalizedMessage
+} from "./compressor";
 import { reserveAloKeyCapacity, type CapacityEstimate } from "./gatewayStore";
 import { findProviderSpec } from "./providerRegistry";
 import { checkUpstreamUrl, checkUpstreamUrlSyntax } from "../security/ssrf";
@@ -19,20 +22,14 @@ import { providerAllowsPrivate, OUTBOUND_LIMITS } from "../security/securityPoli
 export { checkUpstreamUrlSyntax, checkUpstreamUrl };
 import {
   appendAuditLog,
-  diagnoseAccountShortfall,
-  getAccountUsageSnapshot,
   getCandidateAccountsForProvider,
   getStoredAccountSecret,
-  hasProviderAccounts,
   loadGatewayStore,
   recordAccountOutcome,
   recordQuotaLedgerEntry,
   redactSecretsInText,
   updateAccountVerification
 } from "./gatewayStore";
-import { classifyUpstreamOutcome } from "./rotationPolicy";
-import { accountGuardFlags } from "./accountGuard";
-import { consumeAccountRateLimitShared, reserveAccountTokensShared } from "./accountGuardShared";
 
 export interface GatewayExecutionRequest {
   model: string;
@@ -159,8 +156,8 @@ export function resolveChatEndpoint(provider: string, baseUrl?: string): string 
       return clean.includes("/messages")
         ? clean
         : clean.endsWith("/v1")
-          ? `${clean}/messages`
-          : `${clean}/v1/messages`;
+        ? `${clean}/messages`
+        : `${clean}/v1/messages`;
     }
     if (clean.includes("/chat/completions") || clean.includes("/completions")) {
       return clean;
@@ -182,12 +179,7 @@ function resolveModelsEndpoint(provider: string, baseUrl?: string): string {
     }
     if (clean.endsWith("/models")) return clean;
     if (clean.endsWith("/chat/completions")) return clean.replace(/\/chat\/completions$/, "/models");
-    if (
-      clean.endsWith("/v1") ||
-      clean.endsWith("/openai") ||
-      clean.endsWith("/v1beta") ||
-      provider === "deepseek"
-    ) {
+    if (clean.endsWith("/v1") || clean.endsWith("/openai") || clean.endsWith("/v1beta") || provider === "deepseek") {
       return `${clean}/models`;
     }
     return `${clean}/v1/models`;
@@ -237,13 +229,7 @@ export async function discoverProviderModels(
     });
     if (!res.ok) return [];
     const parsed: any = await res.json();
-    const list = Array.isArray(parsed?.data)
-      ? parsed.data
-      : Array.isArray(parsed?.models)
-        ? parsed.models
-        : Array.isArray(parsed)
-          ? parsed
-          : [];
+    const list = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed?.models) ? parsed.models : Array.isArray(parsed) ? parsed : [];
     const supportsGenerate =
       provider === "google" && Array.isArray(parsed?.models)
         ? parsed.models.filter((m: any) =>
@@ -265,10 +251,7 @@ function inferProviderFromModel(modelId: string): { provider: string; model: str
     const [maybeProv, ...rest] = modelId.split(":");
     const provLower = maybeProv.toLowerCase();
     const spec = findProviderSpec(provLower);
-    if (
-      (spec || DEFAULT_PROVIDER_URLS[provLower] || provLower === "google" || provLower === "custom") &&
-      rest.join(":").trim()
-    ) {
+    if ((spec || DEFAULT_PROVIDER_URLS[provLower] || provLower === "google" || provLower === "custom") && rest.join(":").trim()) {
       return { provider: provLower, model: rest.join(":") };
     }
   }
@@ -276,8 +259,7 @@ function inferProviderFromModel(modelId: string): { provider: string; model: str
   if (lower.includes("/")) return { provider: "openrouter", model: modelId };
   if (lower.startsWith("claude")) return { provider: "anthropic", model: modelId };
   if (lower.startsWith("gemini")) return { provider: "google", model: modelId };
-  if (lower.startsWith("gpt") || lower.startsWith("o1") || lower.startsWith("o3"))
-    return { provider: "openai", model: modelId };
+  if (lower.startsWith("gpt") || lower.startsWith("o1") || lower.startsWith("o3")) return { provider: "openai", model: modelId };
   if (lower.startsWith("deepseek")) return { provider: "deepseek", model: modelId };
   if (lower.startsWith("grok")) return { provider: "xai", model: modelId };
   if (lower.includes("versatile") || lower.includes("instant")) return { provider: "groq", model: modelId };
@@ -291,12 +273,14 @@ function extractRateLimitHeaders(headers: Headers): Partial<ConfirmedProviderQuo
     return Number.isFinite(n) ? n : undefined;
   };
   const rpmLimit =
-    num(headers.get("x-ratelimit-limit-requests")) ?? num(headers.get("anthropic-ratelimit-requests-limit"));
+    num(headers.get("x-ratelimit-limit-requests")) ??
+    num(headers.get("anthropic-ratelimit-requests-limit"));
   const rpmRemaining =
     num(headers.get("x-ratelimit-remaining-requests")) ??
     num(headers.get("anthropic-ratelimit-requests-remaining"));
   const tpmLimit =
-    num(headers.get("x-ratelimit-limit-tokens")) ?? num(headers.get("anthropic-ratelimit-tokens-limit"));
+    num(headers.get("x-ratelimit-limit-tokens")) ??
+    num(headers.get("anthropic-ratelimit-tokens-limit"));
   const tpmRemaining =
     num(headers.get("x-ratelimit-remaining-tokens")) ??
     num(headers.get("anthropic-ratelimit-tokens-remaining"));
@@ -395,24 +379,15 @@ async function dispatchUpstreamCall(params: {
   inputTokens?: number;
   outputTokens?: number;
   rateLimitQuota?: Partial<ConfirmedProviderQuota>;
-  /** Raw Retry-After header from a failed upstream response, if any. */
-  retryAfterHeader?: string | null;
   error?: string;
 }> {
-  const {
-    provider,
-    model,
-    apiKey,
-    baseUrl,
-    messages,
-    temperature = 0.6,
-    maxTokens = 4096,
-    timeoutMs = 45000
-  } = params;
+  const { provider, model, apiKey, baseUrl, messages, temperature = 0.6, maxTokens = 4096, timeoutMs = 45000 } = params;
   const spec = findProviderSpec(provider);
 
   try {
-    const useGoogleNative = provider === "google" && (!baseUrl || !baseUrl.includes("/openai"));
+    const useGoogleNative =
+      provider === "google" &&
+      (!baseUrl || !baseUrl.includes("/openai"));
 
     if (useGoogleNative) {
       if (!apiKey) return { ok: false, status: 401, content: "", error: "Missing Google Gemini API key" };
@@ -422,10 +397,7 @@ async function dispatchUpstreamCall(params: {
         apiVersion: "v1beta",
         httpOptions: { headers: { "User-Agent": "aistudio-build" } }
       });
-      const systemContent = messages
-        .filter((m) => m.role === "system")
-        .map((m) => m.content)
-        .join("\n\n");
+      const systemContent = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
       const contents = messages
         .filter((m) => m.role !== "system")
         .map((m) => ({
@@ -465,20 +437,14 @@ async function dispatchUpstreamCall(params: {
     }
 
     if (provider === "anthropic" || spec?.adapterType === "anthropic_messages") {
-      if (!apiKey && !baseUrl)
-        return { ok: false, status: 401, content: "", error: "Missing Anthropic API key" };
+      if (!apiKey && !baseUrl) return { ok: false, status: 401, content: "", error: "Missing Anthropic API key" };
       const url = resolveChatEndpoint(provider, baseUrl);
       const allowPrivate = gatewayOutboundAllowPrivate(provider, baseUrl);
-      if (!isSafeUpstreamUrl(url, allowPrivate))
-        return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
+      if (!isSafeUpstreamUrl(url, allowPrivate)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
       const unsafeAnthropic = await assertSafeUpstream(url, allowPrivate);
-      if (unsafeAnthropic)
-        return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeAnthropic}` };
+      if (unsafeAnthropic) return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeAnthropic}` };
 
-      const systemText = messages
-        .filter((m) => m.role === "system")
-        .map((m) => m.content)
-        .join("\n\n");
+      const systemText = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
       const anthropicMsgs = messages
         .filter((m) => m.role !== "system")
         .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content || " " }));
@@ -506,24 +472,13 @@ async function dispatchUpstreamCall(params: {
       });
 
       const rlQuota = extractRateLimitHeaders(r.headers);
-      const retryAfterHeader = r.headers.get("retry-after");
       const txt = await r.text();
       if (!r.ok) {
-        return {
-          ok: false,
-          status: r.status,
-          content: "",
-          rateLimitQuota: rlQuota,
-          retryAfterHeader,
-          error: redactSecretsInText(txt).slice(0, 220)
-        };
+        return { ok: false, status: r.status, content: "", rateLimitQuota: rlQuota, error: redactSecretsInText(txt).slice(0, 220) };
       }
       const data = JSON.parse(txt);
       const content = Array.isArray(data.content)
-        ? data.content
-            .filter((b: any) => b.type === "text")
-            .map((b: any) => b.text)
-            .join("\n")
+        ? data.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n")
         : "";
       return {
         ok: true,
@@ -538,11 +493,9 @@ async function dispatchUpstreamCall(params: {
     // OpenAI-compatible (OpenRouter, Gemini OpenAI endpoint, Groq, NVIDIA, OpenAI, DeepSeek, Ollama, vLLM, Custom plugins)
     const url = resolveChatEndpoint(provider, baseUrl);
     const allowPrivate = gatewayOutboundAllowPrivate(provider, baseUrl);
-    if (!isSafeUpstreamUrl(url, allowPrivate))
-      return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
+    if (!isSafeUpstreamUrl(url, allowPrivate)) return { ok: false, status: 400, content: "", error: "Blocked unsafe upstream URL" };
     const unsafeOpenAi = await assertSafeUpstream(url, allowPrivate);
-    if (unsafeOpenAi)
-      return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeOpenAi}` };
+    if (unsafeOpenAi) return { ok: false, status: 400, content: "", error: `Blocked upstream target: ${unsafeOpenAi}` };
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json"
@@ -572,7 +525,6 @@ async function dispatchUpstreamCall(params: {
     });
 
     const rlQuota = extractRateLimitHeaders(r.headers);
-    const retryAfterHeader = r.headers.get("retry-after");
     const txt = await r.text();
     if (!r.ok) {
       let msg = txt;
@@ -585,7 +537,6 @@ async function dispatchUpstreamCall(params: {
         status: r.status,
         content: "",
         rateLimitQuota: rlQuota,
-        retryAfterHeader,
         error: redactSecretsInText(String(msg)).slice(0, 240)
       };
     }
@@ -608,32 +559,17 @@ async function dispatchUpstreamCall(params: {
       ok: false,
       status: 502,
       content: "",
-      retryAfterHeader: null,
       error: redactSecretsInText(err?.message || "Upstream network failure")
     };
   }
 }
 
-export async function verifyAccountConnection(
-  accountId: string,
-  options: {
-    /**
-     * Write an audit entry for this probe. Interactive admin verifications keep
-     * it (default true); the scheduled rotation sweep passes false because it
-     * runs unattended every few minutes and would otherwise flood the bounded
-     * audit log, evicting real operator actions. The rotation event log records
-     * every sweep decision instead.
-     */
-    audit?: boolean;
-  } = {}
-): Promise<{
+export async function verifyAccountConnection(accountId: string): Promise<{
   ok: boolean;
   healthStatus: AccountHealthStatus;
   discoveredModels: string[];
   providerQuota: ConfirmedProviderQuota;
   latencyMs: number;
-  statusCode?: number;
-  retryAfterMs?: number;
   error?: string;
 }> {
   const { account, apiKey } = getStoredAccountSecret(accountId);
@@ -719,36 +655,27 @@ export async function verifyAccountConnection(
         exposure: rlHeaders?.exposure || "unexposed",
         rawNote: cleanErr
       };
-      const probeLatencyMs = Date.now() - start;
       await updateAccountVerification(accountId, {
         healthStatus,
         lastVerifiedAt: nowIso,
         needsReauth,
         providerQuota: quota,
-        lastError: cleanErr,
-        lastProbeLatencyMs: probeLatencyMs
+        lastError: cleanErr
       });
-      if (options.audit !== false)
-        await appendAuditLog({
-          action: "account.verify",
-          actor: "admin",
-          targetType: "account",
-          targetId: accountId,
-          summary: `Verification failed for ${account.provider} "${account.label}" (${cleanErr})`,
-          status: "error"
-        });
+      await appendAuditLog({
+        action: "account.verify",
+        actor: "admin",
+        targetType: "account",
+        targetId: accountId,
+        summary: `Verification failed for ${account.provider} "${account.label}" (${cleanErr})`,
+        status: "error"
+      });
       return {
         ok: false,
         healthStatus,
         discoveredModels: [],
         providerQuota: quota,
-        latencyMs: probeLatencyMs,
-        statusCode: r.status,
-        retryAfterMs: classifyUpstreamOutcome({
-          statusCode: r.status,
-          errorMessage: rawText,
-          retryAfterHeader: r.headers.get("retry-after")
-        }).retryAfterMs,
+        latencyMs: Date.now() - start,
         error: cleanErr
       };
     }
@@ -796,7 +723,8 @@ export async function verifyAccountConnection(
             exposure: "provider_reported",
             limitUsd: typeof info.limit === "number" ? info.limit : undefined,
             usedUsd: typeof info.usage === "number" ? info.usage : undefined,
-            remainingCreditsUsd: typeof info.limit_remaining === "number" ? info.limit_remaining : undefined,
+            remainingCreditsUsd:
+              typeof info.limit_remaining === "number" ? info.limit_remaining : undefined,
             isFreeTier: Boolean(info.is_free_tier),
             rawNote: `OpenRouter /api/v1/key confirmed (${info.is_free_tier ? "Free tier" : "Paid credits"})`
           };
@@ -824,64 +752,56 @@ export async function verifyAccountConnection(
       } catch {}
     }
 
-    const probeLatencyMs = Date.now() - start;
     await updateAccountVerification(accountId, {
       healthStatus: "healthy",
       lastVerifiedAt: nowIso,
       discoveredModels,
       providerQuota: quota,
-      needsReauth: false,
-      lastProbeLatencyMs: probeLatencyMs
+      needsReauth: false
     });
 
-    if (options.audit !== false)
-      await appendAuditLog({
-        action: "account.verify",
-        actor: "admin",
-        targetType: "account",
-        targetId: accountId,
-        summary: `Verified ${account.provider} "${account.label}" — HTTP 200 (${discoveredModels.length} models discovered).`,
-        status: "ok"
-      });
+    await appendAuditLog({
+      action: "account.verify",
+      actor: "admin",
+      targetType: "account",
+      targetId: accountId,
+      summary: `Verified ${account.provider} "${account.label}" — HTTP 200 (${discoveredModels.length} models discovered).`,
+      status: "ok"
+    });
 
     return {
       ok: true,
       healthStatus: "healthy",
       discoveredModels: discoveredModels.slice(0, 100),
       providerQuota: quota,
-      latencyMs: probeLatencyMs,
-      statusCode: 200
+      latencyMs: Date.now() - start
     };
   } catch (err: any) {
     const cleanErr = redactSecretsInText(err?.message || "Connection test failed");
     const needsReauth = cleanErr.includes("401") || cleanErr.includes("403");
     const healthStatus: AccountHealthStatus = needsReauth ? "needs_reauth" : "unhealthy";
     const quota: ConfirmedProviderQuota = { exposure: "unexposed", rawNote: cleanErr };
-    const probeLatencyMs = Date.now() - start;
     await updateAccountVerification(accountId, {
       healthStatus,
       lastVerifiedAt: nowIso,
       needsReauth,
       providerQuota: quota,
-      lastError: cleanErr,
-      lastProbeLatencyMs: probeLatencyMs
+      lastError: cleanErr
     });
-    if (options.audit !== false)
-      await appendAuditLog({
-        action: "account.verify",
-        actor: "admin",
-        targetType: "account",
-        targetId: accountId,
-        summary: `Verification failed for ${account.provider} "${account.label}" (${cleanErr})`,
-        status: "error"
-      });
+    await appendAuditLog({
+      action: "account.verify",
+      actor: "admin",
+      targetType: "account",
+      targetId: accountId,
+      summary: `Verification failed for ${account.provider} "${account.label}" (${cleanErr})`,
+      status: "error"
+    });
     return {
       ok: false,
       healthStatus,
       discoveredModels: [],
       providerQuota: quota,
-      latencyMs: probeLatencyMs,
-      statusCode: 0,
+      latencyMs: Date.now() - start,
       error: cleanErr
     };
   }
@@ -945,10 +865,11 @@ function estimateReservation(req: GatewayExecutionRequest): CapacityEstimate {
 }
 
 async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExecutionResponse> {
-  type DispatchResult = Awaited<ReturnType<typeof dispatchUpstreamCall>>;
   const startTime = Date.now();
   const store = loadGatewayStore();
-  const matchedCombo: SmartCombo | undefined = store.combos.find((c) => c.id === req.model && c.isActive);
+  const matchedCombo: SmartCombo | undefined = store.combos.find(
+    (c) => c.id === req.model && c.isActive
+  );
 
   const compressionMode: CompressionMode =
     req.compression || matchedCombo?.compression || store.tunnel.defaultCompression || "off";
@@ -958,27 +879,16 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
 
   const compressed = applyGatewayCompression(req.messages, compressionMode, loopGuard);
 
-  const targets: Array<{
-    provider: string;
-    model: string;
-    tier: "free" | "paid";
-    accountId?: string;
-    timeoutMs?: number;
-  }> = matchedCombo
-    ? matchedCombo.targets.filter((t) => matchedCombo.allowPaidFallback || t.tier === "free")
-    : (() => {
-        const inferred = inferProviderFromModel(req.model);
-        return [
-          {
-            ...inferred,
-            tier: isFreeTierModel(inferred.provider, inferred.model) ? ("free" as const) : ("paid" as const)
-          }
-        ];
-      })();
+  const targets: Array<{ provider: string; model: string; tier: "free" | "paid"; accountId?: string; timeoutMs?: number }> =
+    matchedCombo
+      ? matchedCombo.targets.filter((t) => matchedCombo.allowPaidFallback || t.tier === "free")
+      : (() => {
+          const inferred = inferProviderFromModel(req.model);
+          return [{ ...inferred, tier: isFreeTierModel(inferred.provider, inferred.model) ? ("free" as const) : ("paid" as const) }];
+        })();
 
   const trace: AttemptTrace[] = [];
   let failoverAttempts = 0;
-  const guards = accountGuardFlags();
 
   for (const target of targets) {
     const spec = findProviderSpec(target.provider);
@@ -989,7 +899,6 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
         accountLabel: `${target.provider} (Registry Disabled)`,
         status: "error",
         statusCode: 403,
-        reasonCode: "invalid_request",
         detail: `Provider "${target.provider}" is disabled in Central Provider Registry`,
         latencyMs: 0
       });
@@ -998,247 +907,74 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
     }
 
     const candidates = getCandidateAccountsForProvider(target.provider, strategy, target.accountId);
-    // A keyless attempt is only legitimate when the provider has NO configured
-    // account. If accounts exist but every one is cooling down, rate-limited or
-    // out of known quota, silently falling back to an unauthenticated call would
-    // bypass both the quota guard and the rotation ledger.
     const attemptList =
       candidates.length > 0
         ? candidates
-        : !hasProviderAccounts(target.provider)
-          ? [
-              {
-                account: {
-                  id: `keyless-${target.provider}`,
-                  provider: target.provider,
-                  label: `${target.provider} (Direct/Unconfigured)`,
-                  authType: "keyless",
-                  keyPreview: "keyless",
-                  priority: 99,
-                  weight: 10,
-                  rpmLimit: 60,
-                  dailyTokenQuota: 1000000,
-                  usedTokensToday: 0,
-                  requestsToday: 0,
-                  successCount: 0,
-                  errorCount: 0,
-                  consecutiveErrors: 0,
-                  isActive: true,
-                  createdAt: new Date().toISOString()
-                } as ProviderAccount,
-                apiKey: "",
-                baseUrl: spec?.defaultBaseUrl
-              }
-            ]
-          : [];
-
-    if (attemptList.length === 0) {
-      const shortfall = diagnoseAccountShortfall(target.provider);
-      trace.push({
-        provider: target.provider,
-        model: target.model,
-        accountLabel: `${target.provider} (no eligible account)`,
-        status: "error",
-        statusCode: shortfall.reasonCode === "auth_revoked" ? 401 : 429,
-        reasonCode: shortfall.reasonCode,
-        detail: `${shortfall.detail} No unauthenticated fallback was attempted.`,
-        latencyMs: 0
-      });
-      failoverAttempts += 1;
-      continue;
-    }
+        : [
+            {
+              account: {
+                id: `keyless-${target.provider}`,
+                provider: target.provider,
+                label: `${target.provider} (Direct/Unconfigured)`,
+                authType: "keyless",
+                keyPreview: "keyless",
+                priority: 99,
+                weight: 10,
+                rpmLimit: 60,
+                dailyTokenQuota: 1000000,
+                usedTokensToday: 0,
+                requestsToday: 0,
+                successCount: 0,
+                errorCount: 0,
+                consecutiveErrors: 0,
+                isActive: true,
+                createdAt: new Date().toISOString()
+              } as ProviderAccount,
+              apiKey: "",
+              baseUrl: spec?.defaultBaseUrl
+            }
+          ];
 
     for (const candidate of attemptList) {
-      const account = candidate.account;
-      const guarded = Boolean(
-        account?.id && !account.id.startsWith("env-") && !account.id.startsWith("keyless-")
-      );
-
-      // 1) Reserve the estimated token spend so concurrent requests cannot
-      //    overspend a known daily quota.
-      const reservation =
-        guards.quotaReservation && guarded && account
-          ? await reserveAccountTokensShared({
-              accountId: account.id,
-              estimatedTokens: compressed.tokensAfter + Math.max(1, req.maxTokens ?? 4096),
-              dailyTokenQuota: account.dailyTokenQuota,
-              usedTokensToday: account.usedTokensToday,
-              // Late attempts read a snapshot taken before earlier attempts
-              // completed; re-read committed usage at reservation time so
-              // sequential failover cannot overspend the daily quota.
-              committedTokens: () => getAccountUsageSnapshot(account.id).usedTokensToday
-            })
-          : undefined;
-
-      if (reservation && !reservation.ok) {
-        trace.push({
-          provider: target.provider,
-          model: target.model,
-          accountId: account?.id,
-          accountLabel: account?.label || target.provider,
-          status: "error",
-          statusCode: 429,
-          reasonCode: "quota_exhausted",
-          detail: reservation.error || "Account quota reservation rejected.",
-          latencyMs: 0
-        });
-        continue;
-      }
-
-      // 2) Consume one RPM slot immediately before dispatching.
-      if (guards.rpmGuard && guarded && account) {
-        const rpm = await consumeAccountRateLimitShared(account.id, account.rpmLimit);
-        if (!rpm.allowed) {
-          await reservation?.release();
-          trace.push({
-            provider: target.provider,
-            model: target.model,
-            accountId: account.id,
-            accountLabel: account.label || target.provider,
-            status: "error",
-            statusCode: 429,
-            reasonCode: "rate_limited",
-            detail: `Local RPM guard blocked this attempt (${rpm.used}/${rpm.limit} in the last 60s); retry in ${Math.ceil(
-              (rpm.retryAfterMs ?? 0) / 1000
-            )}s.`,
-            latencyMs: 0
-          });
-          continue;
-        }
-      }
-
       const attemptStart = Date.now();
-      let res: DispatchResult;
-      try {
-        res = await dispatchUpstreamCall({
-          provider: target.provider,
-          model: target.model,
-          apiKey: candidate.apiKey,
-          baseUrl: candidate.baseUrl,
-          messages: compressed.messages,
-          temperature: req.temperature,
-          maxTokens: req.maxTokens,
-          timeoutMs: target.timeoutMs || 45000
-        });
-      } catch (err) {
-        // Release before propagating: no outcome will be recorded for a throw.
-        await reservation?.release();
-        throw err;
-      }
+      const res = await dispatchUpstreamCall({
+        provider: target.provider,
+        model: target.model,
+        apiKey: candidate.apiKey,
+        baseUrl: candidate.baseUrl,
+        messages: compressed.messages,
+        temperature: req.temperature,
+        maxTokens: req.maxTokens,
+        timeoutMs: target.timeoutMs || 45000
+      });
 
       const attemptLatency = Date.now() - attemptStart;
 
-      // The reservation is held until the completed usage has been committed
-      // (or the attempt is abandoned). Releasing it before recordAccountOutcome
-      // leaves a window where a concurrent request sees neither the in-flight
-      // estimate nor the committed tokens and can overspend the quota.
-      try {
-        if (res.ok && res.content) {
-          const hasProviderTokens =
-            typeof res.inputTokens === "number" && typeof res.outputTokens === "number";
-          const tokenSource: "provider_reported" | "estimated" = hasProviderTokens
-            ? "provider_reported"
-            : "estimated";
-          const inputTokens = typeof res.inputTokens === "number" ? res.inputTokens : compressed.tokensAfter;
-          const outputTokens =
-            typeof res.outputTokens === "number" ? res.outputTokens : estimateTextTokens(res.content);
-          const { cost, saved } = estimateUsdCost(
-            target.provider,
-            target.model,
-            inputTokens,
-            outputTokens,
-            target.tier === "free"
-          );
+      if (res.ok && res.content) {
+        const hasProviderTokens =
+          typeof res.inputTokens === "number" && typeof res.outputTokens === "number";
+        const tokenSource: "provider_reported" | "estimated" = hasProviderTokens
+          ? "provider_reported"
+          : "estimated";
+        const inputTokens =
+          typeof res.inputTokens === "number" ? res.inputTokens : compressed.tokensAfter;
+        const outputTokens =
+          typeof res.outputTokens === "number"
+            ? res.outputTokens
+            : estimateTextTokens(res.content);
+        const { cost, saved } = estimateUsdCost(
+          target.provider,
+          target.model,
+          inputTokens,
+          outputTokens,
+          target.tier === "free"
+        );
 
-          await recordAccountOutcome({
-            accountId: candidate.account?.id,
-            success: true,
-            tokensUsed: inputTokens + outputTokens,
-            rateLimitQuota: res.rateLimitQuota,
-            reasonCode: "success"
-          });
-
-          trace.push({
-            provider: target.provider,
-            model: target.model,
-            accountId: candidate.account?.id,
-            accountLabel: candidate.account?.label || target.provider,
-            status: "ok",
-            statusCode: res.status,
-            reasonCode: "success",
-            latencyMs: attemptLatency
-          });
-
-          const totalLatency = Date.now() - startTime;
-          const status = failoverAttempts > 0 ? "failover" : "success";
-
-          // Record ONE ledger entry for the final successful attempt (never double-counting failed retries)
-          await recordQuotaLedgerEntry({
-            id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
-            timestamp: new Date().toISOString(),
-            aloKeyId: req.aloKeyId,
-            aloKeyName: req.aloKeyName,
-            projectScope: req.projectScope,
-            comboId: matchedCombo?.id,
-            provider: target.provider,
-            accountId: candidate.account?.id,
-            accountLabel: candidate.account?.label,
-            model: target.model,
-            protocol: req.protocol,
-            requestId: req.requestId,
-            serviceKind: req.serviceKind || matchedCombo?.serviceKind || "chat",
-            status,
-            latencyMs: totalLatency,
-            inputTokens,
-            outputTokens,
-            tokenSource,
-            tokensSaved: compressed.tokensSaved,
-            estimatedCostUsd: cost,
-            savedCostUsd: saved,
-            compressionMode,
-            failoverAttempts,
-            attempts: trace
-          });
-
-          return {
-            success: true,
-            id: `chatcmpl-${crypto.randomBytes(8).toString("hex")}`,
-            model: target.model,
-            provider: target.provider,
-            accountId: candidate.account?.id,
-            accountLabel: candidate.account?.label,
-            comboId: matchedCombo?.id,
-            content: res.content,
-            reasoning: res.reasoning,
-            inputTokens,
-            outputTokens,
-            tokenSource,
-            tokensSaved: compressed.tokensSaved,
-            savingsPercent: compressed.savingsPercent,
-            latencyMs: totalLatency,
-            estimatedCostUsd: cost,
-            savedCostUsd: saved,
-            failoverAttempts,
-            trace
-          };
-        }
-
-        failoverAttempts += 1;
-        const classified = classifyUpstreamOutcome({
-          statusCode: res.status,
-          errorMessage: res.error,
-          retryAfterHeader: res.retryAfterHeader
-        });
         await recordAccountOutcome({
           accountId: candidate.account?.id,
-          success: false,
-          tokensUsed: 0,
-          statusCode: res.status,
-          errorMsg: res.error,
-          rateLimitQuota: res.rateLimitQuota,
-          reasonCode: classified.reasonCode,
-          retryAfterMs: classified.retryAfterMs,
-          accountFault: classified.accountFault
+          success: true,
+          tokensUsed: inputTokens + outputTokens,
+          rateLimitQuota: res.rateLimitQuota
         });
 
         trace.push({
@@ -1246,39 +982,94 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
           model: target.model,
           accountId: candidate.account?.id,
           accountLabel: candidate.account?.label || target.provider,
-          status: "error",
+          status: "ok",
           statusCode: res.status,
-          reasonCode: classified.reasonCode,
-          detail: res.error || `HTTP ${res.status}`,
           latencyMs: attemptLatency
         });
-      } finally {
-        // Released only after this attempt's outcome was committed (or after the
-        // attempt was abandoned), so completed usage and in-flight estimates are
-        // never both invisible to a concurrent reservation check.
-        await reservation?.release();
+
+        const totalLatency = Date.now() - startTime;
+        const status = failoverAttempts > 0 ? "failover" : "success";
+
+        // Record ONE ledger entry for the final successful attempt (never double-counting failed retries)
+        await recordQuotaLedgerEntry({
+          id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
+          timestamp: new Date().toISOString(),
+          aloKeyId: req.aloKeyId,
+          aloKeyName: req.aloKeyName,
+          projectScope: req.projectScope,
+          comboId: matchedCombo?.id,
+          provider: target.provider,
+          accountId: candidate.account?.id,
+          accountLabel: candidate.account?.label,
+          model: target.model,
+          protocol: req.protocol,
+          requestId: req.requestId,
+          serviceKind: req.serviceKind || matchedCombo?.serviceKind || "chat",
+          status,
+          latencyMs: totalLatency,
+          inputTokens,
+          outputTokens,
+          tokenSource,
+          tokensSaved: compressed.tokensSaved,
+          estimatedCostUsd: cost,
+          savedCostUsd: saved,
+          compressionMode,
+          failoverAttempts,
+          attempts: trace
+        });
+
+        return {
+          success: true,
+          id: `chatcmpl-${crypto.randomBytes(8).toString("hex")}`,
+          model: target.model,
+          provider: target.provider,
+          accountId: candidate.account?.id,
+          accountLabel: candidate.account?.label,
+          comboId: matchedCombo?.id,
+          content: res.content,
+          reasoning: res.reasoning,
+          inputTokens,
+          outputTokens,
+          tokenSource,
+          tokensSaved: compressed.tokensSaved,
+          savingsPercent: compressed.savingsPercent,
+          latencyMs: totalLatency,
+          estimatedCostUsd: cost,
+          savedCostUsd: saved,
+          failoverAttempts,
+          trace
+        };
       }
+
+      failoverAttempts += 1;
+      await recordAccountOutcome({
+        accountId: candidate.account?.id,
+        success: false,
+        tokensUsed: 0,
+        statusCode: res.status,
+        errorMsg: res.error,
+        rateLimitQuota: res.rateLimitQuota
+      });
+      // A failed attempt may still have consumed quota upstream (e.g. mid-stream
+      // timeout). Track it so the ledger reflects real spend rather than zero.
+
+      trace.push({
+        provider: target.provider,
+        model: target.model,
+        accountId: candidate.account?.id,
+        accountLabel: candidate.account?.label || target.provider,
+        status: "error",
+        statusCode: res.status,
+        detail: res.error || `HTTP ${res.status}`,
+        latencyMs: attemptLatency
+      });
     }
   }
 
   const totalLatency = Date.now() - startTime;
   const lastError =
-    trace[trace.length - 1]?.detail || "All gateway targets failed or have no authorized accounts.";
-
-  // Map the terminal rotation reason onto the outward HTTP status: a quota or
-  // rate limit is a 429, everything else stays the historical 502.
-  const terminalReason = [...trace]
-    .reverse()
-    .map((t) => t.reasonCode)
-    .find((code): code is RotationReasonCode => Boolean(code));
-  const finalStatus =
-    terminalReason === "auth_revoked"
-      ? 401
-      : terminalReason === "quota_exhausted" ||
-          terminalReason === "rate_limited" ||
-          terminalReason === "cooldown_active"
-        ? 429
-        : 502;
+    trace[trace.length - 1]?.detail ||
+    "All gateway targets failed or have no authorized accounts.";
 
   await recordQuotaLedgerEntry({
     id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
@@ -1323,6 +1114,6 @@ async function runGatewayChat(req: GatewayExecutionRequest): Promise<GatewayExec
     failoverAttempts,
     trace,
     error: lastError,
-    statusCode: finalStatus
+    statusCode: 502
   };
 }

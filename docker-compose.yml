@@ -1,25 +1,41 @@
 services:
-  gateway:
+  alo-ai-gateway:
     build: .
-    image: alo-ai-gateway:latest
     container_name: alo-ai-gateway
     restart: unless-stopped
+    ports:
+      - "3000:3000"
     env_file:
       - .env
     environment:
-      NODE_ENV: production
-      PORT: "3000"
-      ALO_GATEWAY_DATA_DIR: /app/data
-    ports:
-      - "127.0.0.1:3000:3000"
+      - NODE_ENV=production
+      - PORT=3000
     volumes:
-      - alo-gateway-data:/app/data
+      - alo_gateway_data:/app/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
+  # Optional: Uncomment for local no-auth inference on self-hosted GPU/CPU nodes
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: alo-ollama
+  #   restart: unless-stopped
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama_models:/root/.ollama
+
+  # Optional: Uncomment when migrating to distributed HA store / rate limiter
+  # redis:
+  #   image: redis:7-alpine
+  #   restart: unless-stopped
+  #   ports:
+  #     - "6379:6379"
+
 volumes:
-  alo-gateway-data:
+  alo_gateway_data:
+  # ollama_models:

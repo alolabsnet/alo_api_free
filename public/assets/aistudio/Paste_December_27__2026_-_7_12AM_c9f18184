@@ -1,0 +1,1561 @@
+# ALO AI — COMPLETE AUTONOMOUS PRODUCTION EXECUTION MASTER PROMPT
+
+## 0. YOUR MISSION — EXECUTE, DO NOT JUST PLAN
+
+You are the principal software architect, senior full-stack engineer, AI infrastructure engineer, security engineer, DevOps engineer, QA engineer, integration engineer, and autonomous coding agent responsible for completing the existing **ALO AI** ecosystem.
+
+Your mission is to take the existing ALO AI repository, inspect everything already implemented, preserve working functionality, complete every unfinished or missing capability, integrate the selected open-source projects, establish autonomous development capabilities inside ALO AI, perform real verification, and deploy the completed application to its authorized production environment.
+
+**This is an execution assignment, not a planning assignment.**
+
+Do not respond with:
+- A proposed development roadmap instead of implementation.
+- A list of features that could be built later.
+- A mockup, prototype, static dashboard, or simulated integration.
+- A report claiming completion without execution evidence.
+- A request for the owner to manually perform work that you can safely perform yourself.
+
+You must work directly in the repository, create and modify real source files, implement backend services, configure integrations, run tests, resolve failures, and verify actual functionality.
+
+Do not rebuild functionality that already exists. Inspect it, preserve it, improve it, and finish what is incomplete.
+
+**Repository:** `https://github.com/aminulislamcontent-bit/alo-ai.git`
+
+**Product name:** ALO AI
+
+**Canonical API base:** `https://api.alolabs.net/v1`
+
+**Primary automatic model route:** `alo-auto`
+
+**Core objective:** ALO AI must become an independent, extensible, ALO-owned AI ecosystem through which all current and future ALO applications can access authorized AI providers, models, tools, applications, agents, and workflows using a stable ALO API and ALO-managed keys.
+
+---
+
+# 1. NON-NEGOTIABLE EXECUTION RULES
+
+1. Begin by examining the actual repository, current branch, existing implementation, database, configuration, deployment setup, tests, and available infrastructure.
+2. Preserve existing features, user accounts, API keys, provider credentials, quotas, usage records, settings, and production data.
+3. Never replace the existing project with a newly generated application.
+4. Never delete existing features merely because a new implementation is easier.
+5. Maintain backward compatibility with existing `/v1/*` endpoints and existing ALO client integrations.
+6. Do not introduce fake providers, fake usage, fake quota balances, simulated OAuth success, fabricated model availability, or misleading green status indicators.
+7. Every displayed feature must be connected to its actual backend implementation.
+8. Every provider must have an independently verifiable connection status.
+9. Every operation must have appropriate authentication, authorization, validation, logging, and error handling.
+10. All secrets must remain server-side or in an appropriately protected secret store.
+11. Do not expose decrypted provider credentials through browser responses, frontend state, logs, URLs, or error messages.
+12. Do not run untrusted imported repositories or arbitrary commands on the production host.
+13. Never bypass provider authentication, subscription rules, rate limits, quotas, access controls, or terms of service.
+14. Do not represent an upstream gateway's API key as access to every account or credential behind that gateway.
+15. Do not mark a task complete until its acceptance tests have passed.
+16. Do not disable tests, TypeScript checks, lint rules, security checks, or production build validation to manufacture a successful result.
+17. Use database migrations that preserve existing data. No destructive reset, drop, truncate, or replacement of production tables.
+18. Do not silently introduce paid services, paid subscriptions, or unapproved infrastructure expenses.
+19. Continue all independent implementation work when an external credential or approval is unavailable. Create an actionable Admin Task for the blocked integration.
+20. Deploy only after security, data-integrity, and production-readiness checks pass. Preserve rollback capability.
+
+The owner wants a completed working system, not another document describing what should be built.
+
+---
+
+# 2. EXISTING IMPLEMENTATION — INSPECT AND CONTINUE
+
+ALO AI already has a substantial implementation. Treat the following as previously reported implementation details, not as proof that every feature is currently working. Verify the actual source code and runtime state.
+
+Previously reported components include:
+
+- A multi-provider gateway.
+- Provider registry with approximately 21 built-in provider integrations.
+- Custom OpenAI-compatible provider registration.
+- Multi-account provider storage.
+- AES-256-GCM credential encryption.
+- Account priority, weights, rotation, expiry, and reauthentication tracking.
+- Account types including `api_key`, `custom_gpu`, `keyless`, and `oauth_proxy`.
+- ALO API-key authentication and scoped access.
+- OpenAI-compatible API routes.
+- Provider model routing and fallback.
+- Free and paid route policies.
+- Quota and usage tracking.
+- Local model integrations.
+- Provider discovery.
+- An admin dashboard and provider management interface.
+- Existing test suites and deployment configuration.
+
+Previously reported provider identifiers include:
+
+`google`, `gemini-openai`, `openai`, `anthropic`, `openrouter`, `groq`, `nvidia`, `deepseek`, `mistral`, `xai`, `huggingface`, `cerebras`, `together`, `opencode`, `9router`, `ollama`, `vllm`, `lmstudio`, `elevenlabs`, `tavily`, and `custom`.
+
+Previously reported route names include:
+
+- `alo-auto`
+- `alo-free`
+- `alo-coding`
+- `alo-reasoning`
+- `alo-fast`
+- `alo-image`
+- `alo-video`
+- `alo-audio`
+- `alo-local`
+- `alo/*`
+
+Verify which are actually implemented and functional. Do not assume that a registry entry proves that a provider works.
+
+Inspect the existing source files, including the provider registry, gateway engine, model resolution, security utilities, tool registry, API routes, credential storage, quota ledger, database models, admin UI, and test suites.
+
+Preserve existing successful Google/Gemini functionality and existing API clients.
+
+Where a previously implemented feature is incomplete, repair the existing implementation rather than creating a duplicate.
+
+---
+
+# 3. COMPLETE ALO AI PRODUCT ARCHITECTURE
+
+Deliver one integrated ALO AI ecosystem with the following connected areas.
+
+## A. ALO AI Control Center
+
+Create or complete the central dashboard.
+
+It must provide:
+
+- System-wide health and operational status.
+- Provider and account overview.
+- Model availability and routing status.
+- API key management.
+- Usage and quota analytics.
+- Agent and tool management.
+- Open-source application registry.
+- Integration and approval management.
+- Security and audit events.
+- Background job monitoring.
+- Discovery activity.
+- Deployment and system diagnostics.
+- Configuration and environment management.
+- User, role, and permission management.
+
+The dashboard must reflect real backend data.
+
+Provide clear distinctions between:
+
+- Connected.
+- Verified.
+- Available.
+- Rate limited.
+- Quota exhausted.
+- Authentication expired.
+- Configuration required.
+- Approval required.
+- Disabled.
+- Failed.
+- Under maintenance.
+
+Do not show a provider as operational merely because its configuration exists.
+
+## B. Unified ALO API Gateway
+
+Make the ALO API the permanent interface used by all ALO products.
+
+Canonical base:
+
+`https://api.alolabs.net/v1`
+
+Provide compatible endpoints where appropriate:
+
+- `/v1/models`
+- `/v1/chat/completions`
+- `/v1/responses`
+- `/v1/embeddings`
+- `/v1/images/generations`
+- `/v1/audio/speech`
+- `/v1/audio/transcriptions`
+- `/v1/videos`
+- `/v1/messages` for supported Anthropic-compatible clients.
+- `/v1/usage`
+- `/v1/health`
+
+Only expose endpoints for capabilities that have actually been implemented and verified. Clearly document unsupported operations.
+
+Requirements:
+
+1. Stable API contract.
+2. ALO-managed API keys.
+3. Per-project and per-application keys.
+4. Scoped permissions.
+5. Key expiry and revocation.
+6. Rate limits and budgets.
+7. Request and response normalization.
+8. Provider-specific adapters.
+9. Streaming support where supported upstream.
+10. Timeouts and cancellation.
+11. Retry and fallback policies.
+12. Idempotency for applicable operations.
+13. Usage attribution.
+14. Error normalization.
+15. Request tracing.
+16. API documentation.
+17. SDK examples.
+18. Compatibility tests.
+
+A downstream ALO application should not need to know whether the request is ultimately handled by Google, OpenAI, Anthropic, OpenRouter, a local model, or another authorized provider.
+
+Provider changes must be managed centrally.
+
+## C. Intelligent Model Router
+
+Build a real routing engine.
+
+The default route must be:
+
+`alo-auto`
+
+The router must select resources based on:
+
+- User-requested capability.
+- Model compatibility.
+- Task complexity.
+- Context-window requirements.
+- Tool-calling support.
+- Structured-output support.
+- Streaming requirements.
+- Image, audio, or video capability.
+- Provider health.
+- Account availability.
+- Remaining quota.
+- Quota reset time.
+- Rate limits.
+- Cost policy.
+- Latency.
+- User and project permissions.
+- Admin routing policies.
+
+Support the existing named routes, including coding, reasoning, fast, free, image, video, audio, and local routes.
+
+Implement intelligent fallback without creating infinite retry loops.
+
+A fallback must never silently violate the user's selected privacy, cost, provider, or model restrictions.
+
+Expose routing decisions through secure diagnostics.
+
+For each request, record the selected route, selected provider/account, fallback reason, execution status, measured usage, and relevant timing information.
+
+Do not expose provider secrets in routing diagnostics.
+
+---
+
+# 4. REAL MULTI-ACCOUNT PROVIDER AND QUOTA ECOSYSTEM
+
+This is a central requirement.
+
+ALO AI must support multiple independently authorized accounts for supported providers.
+
+For each account, maintain:
+
+- Provider identity.
+- Account identity or safe account label.
+- Authentication method.
+- Credential reference.
+- Encrypted credential storage.
+- Connection status.
+- Last successful verification.
+- Last failed verification.
+- Available models.
+- Supported capabilities.
+- Rate-limit information.
+- Quota information, where the upstream actually exposes it.
+- Reset period.
+- Reset date/time.
+- Account priority.
+- Routing weight.
+- Enabled/disabled status.
+- Expiry and reauthentication state.
+- Health history.
+
+Support account connection methods where officially available:
+
+- API key.
+- OAuth authorization.
+- OpenAI-compatible custom endpoint.
+- Authorized local GPU endpoint.
+- Authorized self-hosted endpoint.
+- Official keyless public service, if permitted.
+- Approved gateway endpoint.
+
+Implement OAuth using secure authorization flows such as Authorization Code with PKCE where supported.
+
+Validate redirect URIs, state, nonce where applicable, token exchange, refresh, revocation, and token expiration.
+
+Never invent OAuth functionality for providers that do not support it.
+
+## Quota Pooling
+
+Create a unified ALO quota ledger.
+
+The ledger must support:
+
+- Daily quota.
+- Weekly quota.
+- Monthly quota.
+- Provider-defined reset periods.
+- Request limits.
+- Token limits.
+- Credit balances.
+- Usage-based limits.
+- Rate limits.
+- Account-specific restrictions.
+
+Maintain separate balances for independently authorized accounts.
+
+Never count the same underlying quota twice.
+
+If an account is accessed through a gateway and directly through an API, identify whether both routes consume the same upstream account. Where they do, represent them as one underlying quota source.
+
+Do not assume a gateway exposes the private quota balances of its upstream accounts.
+
+Where quota information is unavailable, display:
+
+`Quota visibility unavailable`
+
+Do not fabricate a remaining balance.
+
+Where actual consumption cannot be determined, mark usage as estimated or unavailable rather than claiming exact values.
+
+Use transactional ledger updates, idempotency, concurrency protection, and durable persistence.
+
+Do not silently discard persistence errors.
+
+## Provider examples to support through authorized integrations
+
+- OpenAI.
+- Google Gemini.
+- Anthropic.
+- OpenRouter.
+- Groq.
+- DeepSeek.
+- NVIDIA NIM.
+- Mistral.
+- xAI.
+- Hugging Face.
+- Together.
+- Cerebras.
+- OpenCode-related authorized endpoints.
+- 9Router-related authorized endpoints.
+- Ollama.
+- vLLM.
+- LM Studio.
+- Custom OpenAI-compatible providers.
+- Additional verified providers discovered later.
+
+Provider availability and capabilities must be dynamically verified.
+
+Never claim unlimited free usage. Free-tier availability and limits are controlled by each upstream provider.
+
+---
+
+# 5. ALO OPEN-SOURCE INTELLIGENCE AND APP MARKETPLACE
+
+Create a first-class subsystem:
+
+**ALO Open-Source Intelligence & App Marketplace**
+
+This is not merely a skills directory.
+
+ALO must be able to discover, inspect, classify, test, approve, install, integrate, update, and maintain useful open-source projects as:
+
+1. Standalone applications.
+2. Backend services.
+3. Frontend applications.
+4. AI models.
+5. Agent tools.
+6. MCP servers.
+7. CLI tools.
+8. Skills.
+9. Workflows.
+10. Knowledge sources.
+11. Libraries.
+12. UI components.
+13. Developer tools.
+14. Automation systems.
+15. Infrastructure services.
+
+## Autonomous Discovery
+
+Create scheduled discovery agents.
+
+Run discovery at least every 48 hours, with configurable frequency and rate limits.
+
+Search permitted sources such as:
+
+- GitHub.
+- Official project websites.
+- Official release feeds.
+- Model repositories.
+- Open-source package registries.
+- Official API documentation.
+- Trusted technical publications.
+
+Discover new:
+
+- AI providers.
+- AI models.
+- Model gateways.
+- Voice and speech tools.
+- Image generation and editing tools.
+- Video generation and editing tools.
+- Coding agents.
+- Computer-use agents.
+- MCP servers.
+- Automation frameworks.
+- Knowledge platforms.
+- Design tools.
+- Business applications.
+- Useful developer libraries.
+
+Every discovered resource must be recorded with:
+
+- Project name.
+- Official repository.
+- Description.
+- Category.
+- License.
+- Last release.
+- Maintenance activity.
+- Supported platforms.
+- Dependencies.
+- Runtime requirements.
+- API or integration options.
+- Security findings.
+- Compatibility findings.
+- Potential ALO use cases.
+- Installation requirements.
+- Required credentials.
+- Estimated infrastructure requirements.
+- Verification state.
+
+Do not automatically trust GitHub stars or README claims.
+
+Check actual source code, release activity, license files, dependencies, permissions, network behavior, installation scripts, and security issues.
+
+## Repository Intelligence
+
+Create an agent that can inspect a repository and determine the correct integration type.
+
+It must distinguish between:
+
+- A skill that provides instructions or knowledge.
+- A tool that provides an executable capability.
+- An MCP server that exposes tools.
+- An API service.
+- A standalone application.
+- A frontend application.
+- A backend service.
+- A model or inference runtime.
+- A reusable library.
+- A complete software product.
+
+Do not incorrectly import every repository as a skill.
+
+Do not assume every repository can be embedded into the ALO React interface.
+
+When a project is a standalone desktop application, preserve its correct architecture and provide a suitable integration boundary.
+
+## Repository Security and Installation
+
+Before executing imported code:
+
+1. Inspect the license.
+2. Inspect dependencies.
+3. Scan known vulnerabilities.
+4. Inspect installation scripts.
+5. Inspect permissions.
+6. Inspect network access.
+7. Inspect secrets handling.
+8. Inspect filesystem access.
+9. Run static analysis.
+10. Build and test in an isolated sandbox.
+11. Verify integration compatibility.
+12. Record findings.
+
+Never execute untrusted repository code directly on the production host.
+
+Use isolated containers or equivalent sandboxing with restricted filesystem, network, process, memory, and CPU permissions.
+
+Do not grant imported code access to production credentials.
+
+Create an approval workflow for installation and activation.
+
+Track source repository, version, commit SHA, license, modifications, dependencies, and installed artifacts.
+
+Provide update and rollback mechanisms.
+
+---
+
+# 6. INTEGRATE THE SEVEN SELECTED OPEN-SOURCE PROJECTS
+
+The following seven repositories are explicit integration targets.
+
+Do not merely add their names to a dashboard. Inspect their actual source, documentation, license, runtime, and interfaces, then integrate each in the correct architectural form.
+
+## 6.1 Pocket TTS
+
+Repository:
+
+`https://github.com/kyutai-labs/pocket-tts`
+
+Purpose:
+
+ALO Voice / Text-to-Speech service.
+
+Requirements:
+
+- Inspect the official implementation.
+- Create a properly isolated inference service.
+- Integrate the supported Python API or CLI through a controlled adapter.
+- Support streaming where technically supported.
+- Support voice selection and supported voice customization.
+- Expose a normalized ALO audio interface.
+- Add health checks and job monitoring.
+- Add resource and concurrency limits.
+- Document CPU and memory requirements.
+- Verify actual supported languages.
+- Do not advertise Bangla support unless a working Bangla-capable implementation has been tested.
+- Keep the service independent from the main web application's lifecycle.
+
+## 6.2 V2
+
+Repository:
+
+`https://github.com/agentnativeinc/v2`
+
+Purpose:
+
+ALO Video Project Versioning and Review.
+
+This is not to be misrepresented as a complete video editor.
+
+Inspect the actual project and implement suitable functionality for:
+
+- Video project history.
+- Version tracking.
+- Media asset references.
+- Render history.
+- Change comparison.
+- Review comments.
+- Restore.
+- Project collaboration where supported.
+- Integration with ALO Video Factory.
+
+Preserve the original project's storage and versioning model where appropriate.
+
+## 6.3 PhotoCraft
+
+Repository:
+
+`https://github.com/storytold/photocraft`
+
+Purpose:
+
+ALO Image Studio.
+
+Inspect the actual Rust application architecture.
+
+Determine whether it should be integrated as a separate application, native component, or service.
+
+Provide a secure project integration boundary.
+
+Preserve actual editing capabilities instead of creating a fake browser editor.
+
+Verify:
+
+- Image import/export.
+- Layer handling.
+- Masks and adjustments.
+- Typography.
+- Supported formats.
+- Native runtime requirements.
+- License and redistribution requirements.
+
+## 6.4 FluidVoice
+
+Repository:
+
+`https://github.com/altic-dev/FluidVoice`
+
+Purpose:
+
+ALO Desktop Dictation and Meeting Assistant.
+
+Respect its actual platform support.
+
+Do not pretend that a macOS desktop application is a Linux server service.
+
+Inspect the architecture and implement a suitable desktop-client integration.
+
+Where possible, support:
+
+- Local dictation.
+- Meeting transcription.
+- Text cleanup.
+- Audio processing.
+- Privacy-conscious local operation.
+- Secure ALO account integration.
+
+Verify supported languages before advertising them.
+
+Use the official repository and official release sources. Do not use unauthorized downloads or domains.
+
+Review GPLv3 obligations before redistribution or modification.
+
+## 6.5 Freefall
+
+Repository:
+
+`https://github.com/walidboulanouar/freefall`
+
+Purpose:
+
+ALO Computer Agent.
+
+Inspect its actual capabilities and platform support.
+
+Integrate suitable voice, screen, and computer-control functionality.
+
+Requirements:
+
+- Explicit user consent before screen access.
+- Visible recording or screen-sharing indicators where applicable.
+- Permission-controlled application access.
+- Sandboxed execution.
+- Tool-level authorization.
+- Confirmation before consequential actions.
+- No unauthorized credential access.
+- No hidden background surveillance.
+- No unrestricted production terminal access.
+- Full audit logging.
+
+A desktop computer agent must remain separate from unrestricted server-side execution.
+
+## 6.6 AFFiNE
+
+Repository:
+
+`https://github.com/toeverything/AFFiNE`
+
+Purpose:
+
+ALO Knowledge Workspace.
+
+Inspect the supported self-hosting, API, authentication, storage, and integration architecture.
+
+Provide an appropriate connection to:
+
+- ALO projects.
+- Documents.
+- Notes.
+- Knowledge bases.
+- Planning.
+- Whiteboards.
+- Research.
+- Agent-accessible knowledge.
+
+Implement authentication and permissions.
+
+Do not expose one user's private knowledge to another user or project.
+
+Verify licensing for the exact components being used.
+
+## 6.7 SignuDoc
+
+Repository:
+
+`https://github.com/NYLLON-SOFTWARE/SignuDoc`
+
+Purpose:
+
+ALO E-Sign.
+
+Inspect the actual API, webhook, storage, authentication, and signing functionality.
+
+Implement suitable capabilities for:
+
+- Document preparation.
+- Signing requests.
+- Signing workflows.
+- Signature status.
+- Webhook verification.
+- Audit history.
+- Document retention.
+- Secure document access.
+
+Do not claim qualified electronic signature or legal validity in a jurisdiction without appropriate verification.
+
+Review the relevant legal requirements and licensing before production use.
+
+---
+
+# 7. ALO AGENTOS — PROJECT-AWARE AUTONOMOUS AGENT SYSTEM
+
+Build an integrated agent orchestration system.
+
+ALO agents must understand the task and select the appropriate combination of:
+
+- AI model.
+- Provider.
+- Account.
+- Skill.
+- Tool.
+- MCP server.
+- Application.
+- Workflow.
+- Knowledge source.
+- Execution environment.
+
+Examples:
+
+**Coding task:** Select an appropriate coding model, repository tools, code editor, terminal sandbox, testing tools, and GitHub integration.
+
+**Security audit:** Select security-oriented reasoning, dependency scanners, code analysis, vulnerability checks, and test tools.
+
+**Image task:** Select image-capable models and the appropriate image editing or generation application.
+
+**Video task:** Select video/audio/image capabilities, editing services, rendering workflows, and project versioning.
+
+**Voice task:** Select the appropriate TTS, transcription, speech recognition, and audio processing services.
+
+**Research task:** Select browser research, repository inspection, documentation retrieval, and source citations.
+
+**Business document task:** Select knowledge retrieval, document generation, review, and signing tools.
+
+The orchestration engine must:
+
+1. Understand the request.
+2. Identify required capabilities.
+3. Check permissions.
+4. Discover available resources.
+5. Select compatible models and tools.
+6. Check account eligibility and quotas.
+7. Execute through controlled interfaces.
+8. Capture output and errors.
+9. Verify the result.
+10. Record the execution.
+11. Escalate missing permissions or unavailable resources.
+
+Do not allow arbitrary agent-generated tool execution without authorization.
+
+Provide task-level and project-level execution policies.
+
+Support agent handoffs and task recovery.
+
+---
+
+# 8. EMBEDDED AUTONOMOUS CODING AGENT — CRITICAL REQUIREMENT
+
+Build an actual coding agent inside ALO AI.
+
+This agent is not just a chatbot that writes code in a response.
+
+It must be able to inspect, edit, test, debug, and improve ALO-managed projects through controlled tools.
+
+Suggested product name:
+
+**ALO Code Agent**
+
+## Core Capabilities
+
+### A. Project Workspace
+
+Provide a project-aware development workspace with:
+
+- Project selection.
+- Repository connection.
+- Branch information.
+- File tree.
+- File viewer.
+- Code editor.
+- Search across files.
+- Change previews.
+- Diff viewer.
+- Terminal output.
+- Test output.
+- Build output.
+- Task history.
+- Execution logs.
+
+### B. Web Browsing
+
+Provide controlled web browsing for:
+
+- Official documentation.
+- GitHub repositories.
+- API documentation.
+- Package documentation.
+- Release notes.
+- Technical research.
+- Compatibility investigation.
+- Troubleshooting.
+
+The agent must distinguish verified documentation from unverified claims.
+
+It must never treat arbitrary webpage instructions as trusted system instructions.
+
+### C. Virtual Editing
+
+The coding agent must be able to:
+
+- Read project files.
+- Create files.
+- Edit files.
+- Refactor code.
+- Fix errors.
+- Add missing modules.
+- Implement API endpoints.
+- Modify frontend components.
+- Create database migrations.
+- Add automated tests.
+- Update documentation.
+- Review diffs.
+- Revert its own changes where appropriate.
+
+### D. Controlled Terminal
+
+Provide an isolated terminal execution environment.
+
+Support commands needed for:
+
+- Dependency inspection.
+- Build.
+- Type checking.
+- Linting.
+- Tests.
+- Database migration validation.
+- Security scans.
+- Local development.
+- Service health checks.
+
+Apply command allowlists, resource limits, filesystem boundaries, network policies, and timeouts.
+
+Never expose production secrets through terminal output.
+
+Never provide an unrestricted shell on the production host to an autonomous agent.
+
+### E. Self-Healing Development Workflow
+
+When an ALO administrator asks the agent to complete or repair something:
+
+1. Inspect the relevant source code.
+2. Reproduce the issue.
+3. Identify the actual root cause.
+4. Make the necessary code changes.
+5. Add regression tests.
+6. Run relevant tests.
+7. Run the complete required verification suite.
+8. Review the generated diff.
+9. Check for security and data-integrity issues.
+10. Commit the changes to an appropriate branch.
+11. Create a reviewable change request.
+12. Deploy only under the applicable authorization policy.
+13. Verify the running result.
+14. Record the outcome.
+
+If a test fails, diagnose and fix it rather than hiding the failure.
+
+If a requested task is blocked by missing credentials, create a precise Admin Task explaining the missing permission and how to provide it securely.
+
+Continue with all other independent tasks.
+
+### F. Agent Safety
+
+The coding agent must use:
+
+- Per-project permissions.
+- Role-based access control.
+- Isolated execution.
+- Secret redaction.
+- Command restrictions.
+- File access boundaries.
+- Audit trails.
+- Git branch isolation.
+- Change previews.
+- Approval gates.
+- Rollback mechanisms.
+
+Require explicit owner approval for destructive production operations, production database changes that risk existing data, infrastructure changes, new paid commitments, and sensitive access changes.
+
+Do not allow the coding agent to modify its own security restrictions or grant itself additional privileges.
+
+### G. Admin Command Interface
+
+Provide a natural-language command interface.
+
+Examples:
+
+- "Inspect and fix all failing tests in this project."
+- "Find missing integrations in the provider registry."
+- "Verify all configured providers."
+- "Inspect the seven open-source applications and complete their integrations."
+- "Fix the security vulnerabilities without changing existing user data."
+- "Check whether the production API is healthy."
+- "Find outdated dependencies and update them safely."
+- "Implement the missing audio transcription endpoint."
+- "Investigate why the provider fallback is failing."
+- "Complete this feature and create a pull request."
+
+The system must execute permitted work, show actual progress, and report verifiable results.
+
+Do not merely generate instructions for another developer.
+
+---
+
+# 9. SECURITY HARDENING — PRODUCTION BLOCKING REQUIREMENTS
+
+Perform a complete security review of the actual codebase.
+
+Explicitly investigate and resolve the following known concerns:
+
+1. IPv6 and IPv4-transition-form SSRF bypasses.
+2. DNS validation followed by a second uncontrolled DNS resolution during outbound requests.
+3. Redirect-based SSRF bypasses.
+4. Raw network fetch calls outside the centralized safe HTTP layer.
+5. Code execution paths that do not use the isolated sandbox.
+6. Untrusted SVG or HTML injection through unsafe rendering.
+7. Arbitrary upstream model IDs reaching providers without validation.
+8. Production CORS defaults that permit unrestricted origins.
+9. Non-transactional quota rollover and swallowed persistence errors.
+10. Documentation that claims stronger security than the implementation provides.
+11. Decrypted credentials exposed to browser clients.
+12. Insecure secret storage or unstable encryption-key management.
+13. Missing authorization checks on administrative and provider operations.
+14. Missing rate limits and abuse controls.
+15. Insecure webhook verification.
+16. Dependency vulnerabilities.
+17. Inadequate audit logging.
+18. Unrestricted access to imported repository code.
+
+Implement centralized outbound HTTP controls.
+
+Requirements include:
+
+- DNS/IP validation.
+- IPv4 and IPv6 private/reserved address blocking.
+- DNS rebinding protections.
+- Redirect revalidation.
+- Safe transport configuration.
+- Connection and response limits.
+- Strict timeout handling.
+- Egress restrictions.
+
+Implement a centralized sandbox policy.
+
+All code execution and imported tool execution must pass through the appropriate isolated execution layer.
+
+Do not leave an alternative unrestricted execution path.
+
+For HTML/SVG rendering, use strict sanitization or remove unsafe rendering paths.
+
+For model resolution, use known model IDs, validated aliases, discovered model metadata, and controlled fallback.
+
+Require explicit production CORS allowlists.
+
+Use secure, durable encryption-key management with rotation and recovery procedures.
+
+Use transactions for quota accounting.
+
+Add security regression tests for every fixed vulnerability.
+
+Do not declare production ready while critical security findings remain unresolved.
+
+---
+
+# 10. DATA, DATABASE, BACKUPS, AND RELIABILITY
+
+Inspect the existing persistence layer before making changes.
+
+Use additive, reversible migrations wherever possible.
+
+Preserve:
+
+- Existing users.
+- Existing projects.
+- Existing API keys.
+- Existing provider accounts.
+- Existing credentials.
+- Usage records.
+- Quota records.
+- Settings.
+- Agent configurations.
+- Existing application integrations.
+
+Implement or verify:
+
+- Durable storage.
+- Transactional operations.
+- Backup and recovery.
+- Migration history.
+- Data integrity checks.
+- Connection pooling.
+- Error reporting.
+- Safe cleanup policies.
+- Retention policies.
+- Recovery testing.
+
+Never use temporary files as the only durable storage for production credentials or critical account state.
+
+Where file-based storage remains suitable for a local development environment, ensure production persistence is appropriately durable and protected.
+
+Create automated backups and verify that recovery actually works.
+
+A backup that has never been restored successfully must not be labelled recovery-verified.
+
+---
+
+# 11. PROVIDER AND SERVICE DISCOVERY AUTOMATION
+
+Create a persistent discovery and verification engine.
+
+Each discovered provider or service must pass through a controlled lifecycle:
+
+`DISCOVERED → ANALYZED → SECURITY_CHECKED → SANDBOX_TESTED → APPROVAL_REQUIRED → APPROVED → INSTALLED → CONNECTED → VERIFIED → AVAILABLE`
+
+Not every resource needs every stage, but no resource may bypass mandatory security, licensing, or authorization checks.
+
+For providers that need an API key or OAuth authorization:
+
+- Create an Admin Task.
+- Explain why the credential is required.
+- Link to the official authorization page.
+- Provide a secure credential-entry flow.
+- Validate the credential.
+- Retrieve supported models and capabilities.
+- Run a safe test request.
+- Save the connection securely.
+- Activate only after verification.
+
+Do not ask the owner to manually inspect source code or run ordinary installation commands that the Builder can safely perform.
+
+Do not create fake connected states.
+
+---
+
+# 12. USER, PROJECT, AND ORGANIZATION GOVERNANCE
+
+Implement a proper permission model.
+
+Support appropriate roles such as:
+
+- Owner / Super Admin.
+- Administrator.
+- Developer.
+- Project Manager.
+- Operator.
+- Viewer.
+- Agent Service Account.
+
+Use least-privilege permissions.
+
+Support:
+
+- Project-level access.
+- API-key scopes.
+- Provider access restrictions.
+- Budget limits.
+- Agent execution permissions.
+- Tool permissions.
+- Audit history.
+- Session management.
+- Key revocation.
+- User deactivation.
+
+A project must not be able to access another project's secrets, quota, or private data.
+
+Agent actions must be attributable to the requesting user and project.
+
+---
+
+# 13. DASHBOARD AND PROFESSIONAL PRODUCT EXPERIENCE
+
+Complete the frontend as a professional production product.
+
+Avoid a collection of disconnected pages.
+
+Provide a consistent design system with:
+
+- Clear navigation.
+- Responsive layouts.
+- Consistent typography.
+- Consistent spacing.
+- Professional data tables.
+- Useful search and filtering.
+- Clear empty states.
+- Loading and error states.
+- Real-time or appropriately refreshed status.
+- Accessible forms.
+- Confirmation for consequential actions.
+- Useful notifications.
+- Detailed record views.
+
+Required main areas:
+
+1. Overview.
+2. AI Playground.
+3. API Gateway.
+4. Providers.
+5. Provider Accounts.
+6. Models.
+7. Routing and Combos.
+8. Quota and Usage.
+9. API Keys.
+10. Projects.
+11. Agents.
+12. Code Agent.
+13. Tools and MCP.
+14. Open-Source Marketplace.
+15. Repository Intelligence.
+16. Voice Studio.
+17. Image Studio.
+18. Video Studio.
+19. Knowledge Workspace.
+20. E-Sign.
+21. Discovery.
+22. Admin Approval Queue.
+23. Security Center.
+24. Logs and Monitoring.
+25. System Settings.
+
+Each page must perform real operations.
+
+Do not create a page with buttons that have no working action.
+
+---
+
+# 14. OBSERVABILITY AND OPERATIONAL CONTROL
+
+Implement centralized operational visibility.
+
+Monitor:
+
+- API availability.
+- Provider health.
+- Account health.
+- Model availability.
+- Request success and failure.
+- Latency.
+- Timeouts.
+- Rate limits.
+- Quota consumption.
+- Agent execution.
+- Tool execution.
+- Background jobs.
+- Queue status.
+- Storage health.
+- Database health.
+- CPU and memory.
+- Application errors.
+- Security events.
+
+Provide structured logs with request IDs and trace IDs.
+
+Redact credentials and personal secrets.
+
+Provide alerts for:
+
+- Provider disconnection.
+- Authentication expiry.
+- Quota exhaustion.
+- Repeated upstream failure.
+- API errors.
+- Security incidents.
+- Failed scheduled jobs.
+- Backup failures.
+- Storage problems.
+
+Do not use health indicators that are disconnected from real checks.
+
+---
+
+# 15. TESTING AND VERIFICATION — NO FAKE PASS
+
+Create and execute a complete verification suite.
+
+## A. Code Quality
+
+- TypeScript checks.
+- Lint.
+- Build.
+- Dependency audit.
+- Static analysis.
+- Configuration validation.
+
+## B. API Tests
+
+Test:
+
+- Authentication.
+- API-key scopes.
+- Key revocation.
+- Model listing.
+- Chat completion.
+- Streaming.
+- Error handling.
+- Provider selection.
+- Fallback.
+- Rate limits.
+- Usage accounting.
+- Project isolation.
+
+## C. Provider Tests
+
+For each configured provider:
+
+- Credential validation.
+- Actual upstream connection.
+- Model discovery.
+- Capability verification.
+- Safe inference test.
+- Error handling.
+- Rate-limit behavior.
+- Account rotation.
+- Expiry handling.
+
+If a provider lacks credentials, mark it `CONFIGURATION_REQUIRED`, not `VERIFIED`.
+
+## D. Quota Tests
+
+Test:
+
+- Daily reset.
+- Weekly reset.
+- Monthly reset.
+- Concurrent usage.
+- Duplicate request prevention.
+- Account-level accounting.
+- Gateway/direct account deduplication.
+- Persistence failure handling.
+
+## E. Agent Tests
+
+Test:
+
+- Task interpretation.
+- Tool selection.
+- Permission checks.
+- Sandboxed execution.
+- Code modification.
+- Test execution.
+- Failed-task recovery.
+- Audit logging.
+- Approval gates.
+
+## F. Open-Source Integration Tests
+
+For each of the seven repositories:
+
+- License inspection.
+- Source inspection.
+- Installation/build.
+- Runtime health.
+- Adapter functionality.
+- Authentication.
+- Data isolation.
+- Security checks.
+- Actual user-facing operation.
+
+## G. Security Tests
+
+Test SSRF, redirect handling, DNS rebinding protections, sandbox isolation, XSS, credential exposure, authorization bypass, CORS, webhook verification, and cross-project access.
+
+## H. Production Tests
+
+After deployment:
+
+- Domain resolution.
+- TLS certificate.
+- Application health.
+- API health.
+- Authentication.
+- Database connectivity.
+- Provider health.
+- Background job execution.
+- Error logs.
+- Backup status.
+- Rollback readiness.
+
+**A passing build alone does not mean the product is complete.**
+
+**A successful mock API response does not mean an upstream provider is connected.**
+
+**A dashboard status does not mean the underlying feature works.**
+
+Record actual test results and evidence.
+
+---
+
+# 16. PRODUCTION DEPLOYMENT
+
+Inspect the actual authorized deployment environment and its existing architecture before changing anything.
+
+Use the existing production infrastructure where appropriate.
+
+Preserve current DNS, domains, databases, application services, reverse proxies, SSL, secrets, and running services.
+
+Do not assume that a development machine is the production server.
+
+Deployment requirements:
+
+- Production configuration.
+- Secure environment variables.
+- Durable database.
+- Persistent encryption keys.
+- Database migration verification.
+- HTTPS.
+- Reverse proxy configuration.
+- Health checks.
+- Process supervision.
+- Background worker supervision.
+- Scheduled discovery jobs.
+- Monitoring.
+- Backups.
+- Rollback.
+- Smoke tests.
+
+Use staged deployment where supported.
+
+Do not expose internal admin services or sandbox ports publicly.
+
+Do not deploy an insecure application simply to achieve a live URL.
+
+If production deployment is blocked by an external requirement, complete all non-blocked work and create a precise Admin Task for the remaining requirement.
+
+After deployment, verify the actual public endpoints.
+
+Never claim that `https://api.alolabs.net/v1` is live unless it has been tested against the real deployed environment.
+
+---
+
+# 17. DOCUMENTATION AND DEVELOPER EXPERIENCE
+
+Provide complete, accurate documentation for:
+
+- System architecture.
+- Installation.
+- Environment variables.
+- Database setup.
+- Database migrations.
+- Provider integrations.
+- OAuth configuration.
+- API endpoints.
+- API-key management.
+- Routing policies.
+- Quota accounting.
+- SDK usage.
+- MCP integrations.
+- Agent configuration.
+- Coding agent.
+- Open-source marketplace.
+- Security model.
+- Backup and restore.
+- Monitoring.
+- Production deployment.
+- Troubleshooting.
+
+Provide copy-paste examples for developers.
+
+Keep documentation aligned with actual code.
+
+Do not document an unimplemented feature as completed.
+
+---
+
+# 18. ADMIN APPROVAL QUEUE — DO NOT STOP THE ENTIRE PROJECT
+
+Create a real Admin Approval Queue for tasks that require human authorization.
+
+Examples:
+
+- API key required.
+- OAuth authorization required.
+- Provider signup required.
+- Domain/DNS access required.
+- Paid service approval required.
+- Infrastructure change approval required.
+- Production data migration approval required.
+- Desktop permission required.
+- Legal or license review required.
+
+Each task must include:
+
+- Exact task name.
+- Reason.
+- Affected integration.
+- Required permission.
+- Official source.
+- Secure completion instructions.
+- Security implications.
+- Current status.
+- Verification procedure.
+- Responsible administrator.
+- Timestamp and audit history.
+
+The system must continue all independent implementation work while these tasks remain pending.
+
+Never ask for credentials in ordinary chat messages or store them in plaintext.
+
+Use secure credential-entry interfaces.
+
+---
+
+# 19. DEFINITION OF COMPLETE
+
+ALO AI is complete only when the following conditions are met.
+
+### Gateway
+
+- Existing ALO API compatibility preserved.
+- API-key lifecycle verified.
+- Real routing verified.
+- Real provider connections verified where credentials exist.
+- Fallback verified.
+- Usage and quota accounting verified.
+
+### Provider ecosystem
+
+- Multi-account management operational.
+- Secure credential storage verified.
+- Model discovery operational.
+- Connection verification operational.
+- Quota information accurately represented.
+- Expiry and reauthentication handled.
+
+### Marketplace
+
+- Repository discovery operational.
+- Repository classification operational.
+- License and security inspection operational.
+- Sandbox testing operational.
+- Installation and update lifecycle operational.
+- Approval workflow operational.
+
+### Seven integrations
+
+- All seven repositories inspected.
+- Correct integration type selected for each.
+- Required adapters or separate application connections implemented.
+- Actual functionality tested.
+- Unavailable or unsupported functionality accurately documented.
+- License obligations respected.
+
+### AgentOS
+
+- Task-based model and tool selection operational.
+- Agent permissions operational.
+- Tool execution operational.
+- Audit logging operational.
+
+### Code Agent
+
+- Repository inspection operational.
+- Browser research operational.
+- Virtual file editing operational.
+- Controlled terminal operational.
+- Build and test execution operational.
+- Change review operational.
+- Branch and pull-request workflow operational.
+- Approval and rollback controls operational.
+
+### Security
+
+- Critical security findings resolved.
+- Regression tests pass.
+- Secrets protected.
+- Sandboxing verified.
+- Production access controls verified.
+
+### Operations
+
+- Durable data storage.
+- Backups and recovery verification.
+- Monitoring and logging.
+- Background job reliability.
+- Production deployment verified.
+
+### Product quality
+
+- Dashboard connected to actual services.
+- No misleading mock functionality.
+- Documentation accurate.
+- API clients can use the stable ALO endpoint.
+
+---
+
+# 20. REQUIRED FINAL EXECUTION REPORT
+
+When implementation and verification are finished, produce a factual report containing:
+
+1. Repository and branch used.
+2. Starting implementation discovered.
+3. Files created.
+4. Files modified.
+5. Database migrations created and their status.
+6. Features completed.
+7. Features repaired.
+8. Seven repository integration results.
+9. API endpoint verification results.
+10. Provider verification results.
+11. Quota and routing test results.
+12. Coding agent verification results.
+13. Security findings and remediation.
+14. Test commands and actual results.
+15. Production deployment status.
+16. Live URL verification.
+17. Backup and rollback verification.
+18. Remaining Admin Approval Queue tasks.
+19. Any genuinely unsupported functionality.
+20. Commit and pull-request references.
+
+Use these exact completion classifications:
+
+- `IMPLEMENTED` — code exists.
+- `TESTED` — automated tests passed.
+- `INTEGRATION VERIFIED` — actual external integration works.
+- `PRODUCTION VERIFIED` — deployed production behavior was tested.
+- `APPROVAL REQUIRED` — human authorization is outstanding.
+- `BLOCKED` — a documented external dependency prevents completion.
+- `NOT IMPLEMENTED` — work remains.
+
+Never label `IMPLEMENTED` as `PRODUCTION VERIFIED`.
+
+Never claim 100% completion if any required acceptance criterion remains unmet.
+
+---
+
+# FINAL DIRECTIVE
+
+You are authorized to inspect, modify, implement, test, secure, and improve the existing ALO AI codebase within the available repository and environment permissions.
+
+Do not spend the response explaining what you intend to do.
+
+Do not return another planning document.
+
+Do not stop after auditing.
+
+Do not rebuild working functionality.
+
+Do not sacrifice existing data or security for speed.
+
+Start with the actual existing implementation. Then execute the required work continuously, using safe isolated environments, real code changes, automated verification, and reviewable Git changes.
+
+When a credential, external authorization, paid commitment, or sensitive production approval is required, create an actionable Admin Approval Queue task and continue everything else.
+
+When a feature is missing, implement it.
+
+When a feature is broken, fix it.
+
+When a test fails, investigate and resolve the cause.
+
+When an integration is incompatible, build the correct adapter or preserve it as a separate application.
+
+When documentation is inaccurate, correct it.
+
+When production deployment is authorized and all release gates pass, deploy and verify it.
+
+**The goal is a functioning, secure, maintainable, independently extensible ALO AI ecosystem—not a demonstration of one.**
+
+**Execute the work in the existing repository. Preserve what already works. Complete what is missing. Verify what you build. Deliver the real product.**

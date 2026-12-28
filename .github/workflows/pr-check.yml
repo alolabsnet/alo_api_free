@@ -63,8 +63,10 @@ jobs:
             sleep 0.5
           done
           echo "healthz: $(curl -s http://127.0.0.1:$PORT/healthz)"
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/api/gateway/state)
-          test "$code" = "401" || { echo "expected 401 from unauthenticated control plane, got $code"; exit 1; }
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H "x-alo-admin-token: $ALO_ADMIN_TOKEN" http://127.0.0.1:$PORT/api/gateway/state)
-          test "$code" = "200" || { echo "expected 200 with admin token, got $code"; exit 1; }
+          for p in /admin/overview /admin/ecosystem-os/status /admin/quota-ledger; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$p")
+            test "$code" = "401" || { echo "expected 401 from unauthenticated $p, got $code"; exit 1; }
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/credentials")
+          test "$code" = "404" || { echo "expected 404 from /api/credentials, got $code"; exit 1; }
           echo "smoke test passed"

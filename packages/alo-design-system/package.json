@@ -1,0 +1,23 @@
+{
+  "name": "@alolabs/design-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Centralized ALO Labs Universal Brand Identity & Design System (tokens, themes, typography, layouts, brand marks, and accessible React UI primitives).",
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./tokens": "./tokens/colors.ts",
+    "./themes": "./themes/themes.ts",
+    "./typography": "./typography/typography.ts",
+    "./products": "./products/registry.ts",
+    "./styles/tokens.css": "./styles/alo-tokens.css",
+    "./styles/tailwind-v4.css": "./styles/alo-tailwind-v4.css",
+    "./assets/*": "./assets/*"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
+  }
+}

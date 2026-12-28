@@ -28,4 +28,4 @@ Status reflects actual verification executed inside this sandbox environment. Bl
 | 22 | Usage / request logs record `selectedCredentialId` & `selectedCredentialLabel` | **PASS (unit)** | `server.ts` inference logging + `LogsView.tsx` + `tests/gateway.test.ts` |
 | 23 | Streaming chat completion over `alo-free` without mid-stream model switch | **PASS (live)** | Real SSE stream verified via `/api/playground/run` (`gemini:gemini-helium`) |
 | 24 | Live multi-provider rotation across 2+ live accounts | **BLOCKED** | Requires 2+ live configured provider credentials |
-| 25 | Production Ubuntu deployment (`ai.alolabs.net`) & TLS verification | **BLOCKED** | Sandbox container only; Ubuntu host SSH/DNS not mounted |
+| 25 | Production Ubuntu deployment (`api.alolabs.net`) & TLS verification | **BLOCKED** | Sandbox container only; Ubuntu host SSH/DNS not mounted |

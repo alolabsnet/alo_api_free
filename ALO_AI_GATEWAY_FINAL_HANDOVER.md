@@ -5,7 +5,7 @@
 **ALO AI Gateway** is a standalone full-stack AI infrastructure platform (Express 4, Vite 8, React 19, Tailwind v4, TypeScript) completely independent of ALAMINN Personal Branding, ALO Education, and other business apps.
 
 - **Git Commit**: Not applicable (this sandbox workspace is not a Git repository).
-- **Production Ubuntu Deployment**: **BLOCKED** (requires external Ubuntu host, DNS `ai.alolabs.net`, and TLS).
+- **Production Ubuntu Deployment**: **BLOCKED** (requires external Ubuntu host, DNS `api.alolabs.net`, and TLS).
 - **Preview Runtime URLs**:
   - Development: `https://ais-dev-6hf2dthgieuwgwd3zi2mzq-110049270119.asia-southeast1.run.app`
   - Shared: `https://ais-pre-6hf2dthgieuwgwd3zi2mzq-110049270119.asia-southeast1.run.app`

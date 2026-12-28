@@ -18,6 +18,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@alolabs/design-system": [
+        "./packages/alo-design-system/index.ts"
       ]
     },
     "allowImportingTsExtensions": true,

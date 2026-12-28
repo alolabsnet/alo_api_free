@@ -1,7 +1,7 @@
 import React from 'react';
 import { CircleX, Inbox } from 'lucide-react';
 import { cx } from './cx';
-import { Button } from './Button';
+import { AloButton } from './Button';
 
 export function EmptyState({ title, description, action, className }: {
   title: string;
@@ -34,9 +34,9 @@ export function ErrorState({ title = 'Something went wrong', message, onRetry, c
       </div>
       {message && <p className="type-body text-muted">{message}</p>}
       {onRetry && (
-        <Button variant="outline" onClick={onRetry}>
+        <AloButton variant="outline" onClick={onRetry}>
           Try again
-        </Button>
+        </AloButton>
       )}
     </div>
   );

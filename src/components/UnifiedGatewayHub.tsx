@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  Check,
   CheckCircle2,
   Cloud,
   Code2,
+  Copy,
   Database,
   Download,
   FileText,
   Gauge,
+  Globe,
   HeartPulse,
   Key,
   Layers,
@@ -21,9 +25,11 @@ import {
   RotateCcw,
   Route,
   Search,
+  Server,
   Shield,
   Sliders,
   Sparkles,
+  Terminal,
   Trash2,
   Users,
   Zap
@@ -37,11 +43,15 @@ import {
   CustomProvider,
   GatewayStateSnapshot,
   ProviderAccount,
-  ProviderCapability
+  ProviderCapability,
+  SmartCombo
 } from "../types";
-import { ECOSYSTEM_GATEWAYS, EcosystemCategory, EcosystemGatewayItem } from "../data/gatewayEcosystem";
+import {
+  ECOSYSTEM_GATEWAYS,
+  EcosystemCategory,
+  EcosystemGatewayItem
+} from "../data/gatewayEcosystem";
 import { copyTextToClipboard } from "../core/utils/clipboard";
-import RotationControlCenter from "./RotationControlCenter";
 
 interface UnifiedGatewayHubProps {
   customProviders?: CustomProvider[];
@@ -60,7 +70,6 @@ type AdminSection =
   | "quotas"
   | "analytics"
   | "health"
-  | "rotation"
   | "integrations"
   | "audit-logs"
   | "security";
@@ -81,7 +90,6 @@ const ADMIN_SECTIONS: Array<{
   { id: "quotas", label: "Quota Dashboard", group: "Observability", icon: Gauge },
   { id: "analytics", label: "Usage Analytics", group: "Observability", icon: BarChart3 },
   { id: "health", label: "Health Monitoring", group: "Observability", icon: HeartPulse },
-  { id: "rotation", label: "Rotation Control", group: "Observability", icon: RotateCcw },
   { id: "keys", label: "API Keys", group: "Governance", icon: Key },
   { id: "integrations", label: "Project Integrations", group: "Governance", icon: Code2 },
   { id: "audit-logs", label: "Audit Logs", group: "Governance", icon: FileText },
@@ -123,7 +131,9 @@ const CAPABILITY_OPTIONS: ProviderCapability[] = [
   "local"
 ];
 
-export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatewayHubProps) {
+export default function UnifiedGatewayHub({
+  customProviders = []
+}: UnifiedGatewayHubProps) {
   const [activeSection, setActiveSection] = useState<AdminSection>("registry");
   const [state, setState] = useState<GatewayStateSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -141,7 +151,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   const [acctSecret, setAcctSecret] = useState("");
   const [acctBaseUrl, setAcctBaseUrl] = useState("");
   const [acctPriority, setAcctPriority] = useState(1);
-  const [acctWeight] = useState(100);
+  const [acctWeight, setAcctWeight] = useState(100);
   const [acctQuota, setAcctQuota] = useState(1500000);
   const [acctExpiresAt, setAcctExpiresAt] = useState("");
 
@@ -210,7 +220,10 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   const [auditView, setAuditView] = useState<"admin" | "requests">("admin");
 
   // Proxy Form & Ecosystem
-  const [ecoCategory] = useState<"All" | EcosystemCategory>("All");
+  const [proxyName, setProxyName] = useState("");
+  const [proxyUrl, setProxyUrl] = useState("");
+  const [proxyProtocol, setProxyProtocol] = useState<"gateway_sidecar" | "http" | "https" | "socks5">("gateway_sidecar");
+  const [ecoCategory, setEcoCategory] = useState<"All" | EcosystemCategory>("All");
   const [ecoSearch, setEcoSearch] = useState("");
 
   const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
@@ -273,16 +286,16 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
   const providerOptions = useMemo(() => {
     const ids = (state?.providers || []).map((p) => p.id);
-    return ids.length
-      ? ids
-      : ["google", "gemini-openai", "openrouter", "groq", "openai", "anthropic", "custom"];
+    return ids.length ? ids : ["google", "gemini-openai", "openrouter", "groq", "openai", "anthropic", "custom"];
   }, [state?.providers]);
 
-  const stableAliases = useMemo(() => (state?.combos || []).filter((c) => c.isStableAlias), [state?.combos]);
+  const stableAliases = useMemo(
+    () => (state?.combos || []).filter((c) => c.isStableAlias),
+    [state?.combos]
+  );
 
   const discoveredModelList = useMemo(() => {
-    const items: Array<{ provider: string; model: string; source: "verified_account" | "registry_sample" }> =
-      [];
+    const items: Array<{ provider: string; model: string; source: "verified_account" | "registry_sample" }> = [];
     const seen = new Set<string>();
     for (const acct of state?.accounts || []) {
       for (const m of acct.discoveredModels || []) {
@@ -393,10 +406,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
       setAcctBaseUrl("");
       setAcctExpiresAt("");
       setActiveSection("accounts");
-      flash(
-        "ok",
-        `Connected ${acctProvider.toUpperCase()} account "${data.account.label}". Click Verify to test live API connectivity.`
-      );
+      flash("ok", `Connected ${acctProvider.toUpperCase()} account "${data.account.label}". Click Verify to test live API connectivity.`);
     } catch (err: any) {
       flash("err", err.message);
     }
@@ -563,10 +573,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to save route.");
       setState(data.state);
-      flash(
-        "ok",
-        `Saved routing rule for "${comboId.trim()}". All clients calling this alias immediately use the updated targets.`
-      );
+      flash("ok", `Saved routing rule for "${comboId.trim()}". All clients calling this alias immediately use the updated targets.`);
     } catch (err: any) {
       flash("err", err.message);
     }
@@ -603,9 +610,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
       setState(data.state);
       flash(
         data.healthy ? "ok" : "err",
-        data.healthy
-          ? `Sidecar reachable (${data.latencyMs}ms).`
-          : `Endpoint offline (${data.error || "unreachable"}).`
+        data.healthy ? `Sidecar reachable (${data.latencyMs}ms).` : `Endpoint offline (${data.error || "unreachable"}).`
       );
     }
   };
@@ -744,10 +749,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   }, [state?.auditLogs, ledgerFilter]);
 
   const projectAnalytics = useMemo(() => {
-    const map = new Map<
-      string,
-      { project: string; calls: number; reported: number; estimated: number; cost: number }
-    >();
+    const map = new Map<string, { project: string; calls: number; reported: number; estimated: number; cost: number }>();
     for (const r of state?.ledger || []) {
       const proj = r.projectScope || "default";
       const cur = map.get(proj) || { project: proj, calls: 0, reported: 0, estimated: 0, cost: 0 };
@@ -809,11 +811,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
   const summary = state?.summary;
   const now = Date.now();
   const alertsCount = (state?.accounts || []).filter(
-    (a) =>
-      a.needsReauth ||
-      a.healthStatus === "needs_reauth" ||
-      a.healthStatus === "unhealthy" ||
-      (a.cooldownUntil && a.cooldownUntil > now)
+    (a) => a.needsReauth || a.healthStatus === "needs_reauth" || a.healthStatus === "unhealthy" || (a.cooldownUntil && a.cooldownUntil > now)
   ).length;
 
   return (
@@ -835,9 +833,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                 </span>
               </div>
               <p className="text-xs text-gray-400 mt-1 max-w-3xl">
-                Central Provider Registry, Encrypted Multi-Account Pool, Permanent Gateway Endpoints, 9 Stable
-                Routing Aliases (<code>alo-auto</code>..<code>alo-local</code>), Real Quota Telemetry, and
-                Scoped ALO API Keys.
+                Central Provider Registry, Encrypted Multi-Account Pool, Permanent Gateway Endpoints, 9 Stable Routing Aliases (<code>alo-auto</code>..<code>alo-local</code>), Real Quota Telemetry, and Scoped ALO API Keys.
               </p>
             </div>
           </div>
@@ -917,15 +913,13 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
           </div>
           <div className="p-3 bg-[#111116] border border-[#1f1f28]">
             <span className="text-[10px] text-gray-500 uppercase block">Health Alerts</span>
-            <span
-              className={`text-lg font-bold tabular-nums mt-0.5 block ${alertsCount > 0 ? "text-rose-400" : "text-emerald-400"}`}
-            >
+            <span className={`text-lg font-bold tabular-nums mt-0.5 block ${alertsCount > 0 ? "text-rose-400" : "text-emerald-400"}`}>
               {alertsCount}
             </span>
           </div>
         </div>
 
-        {/* 15-Section Admin Navigation */}
+        {/* 14-Section Admin Navigation */}
         <div className="p-2 bg-[#111116] border border-[#1f1f28] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1">
           {ADMIN_SECTIONS.map((sec) => {
             const Icon = sec.icon;
@@ -992,10 +986,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               {filteredRegistry.map((prov) => {
                 const connectedCount = (state?.accounts || []).filter((a) => a.provider === prov.id).length;
                 return (
-                  <div
-                    key={prov.id}
-                    className="p-4 bg-[#111116] border border-[#23232c] flex flex-col justify-between gap-3"
-                  >
+                  <div key={prov.id} className="p-4 bg-[#111116] border border-[#23232c] flex flex-col justify-between gap-3">
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -1029,10 +1020,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
                       <div className="flex flex-wrap gap-1">
                         {prov.capabilities.map((c) => (
-                          <span
-                            key={c}
-                            className="text-[9px] font-mono px-1.5 py-0.5 bg-[#09090d] border border-[#20202a] text-gray-300 uppercase"
-                          >
+                          <span key={c} className="text-[9px] font-mono px-1.5 py-0.5 bg-[#09090d] border border-[#20202a] text-gray-300 uppercase">
                             {c}
                           </span>
                         ))}
@@ -1089,8 +1077,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   Multi-Account Provider Pool ({state?.accounts.length ?? 0} Accounts)
                 </h2>
                 <p className="text-[11px] text-gray-400 mt-0.5">
-                  Verify live credentials, inspect discovered models, rotate API keys, toggle active state, or
-                  add multiple accounts per provider.
+                  Verify live credentials, inspect discovered models, rotate API keys, toggle active state, or add multiple accounts per provider.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1113,17 +1100,13 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
             {(state?.accounts || []).length === 0 ? (
               <div className="p-8 bg-[#111116] border border-[#23232c] text-center text-xs font-mono text-gray-400">
-                No accounts connected yet. Add an authorized account under "Add Provider" or click "Sync
-                Browser Vault".
+                No accounts connected yet. Add an authorized account under "Add Provider" or click "Sync Browser Vault".
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {state!.accounts.map((acct) => {
                   const inCooldown = Boolean(acct.cooldownUntil && acct.cooldownUntil > now);
-                  const pct = Math.min(
-                    100,
-                    Math.round((acct.usedTokensToday / Math.max(1, acct.dailyTokenQuota)) * 100)
-                  );
+                  const pct = Math.min(100, Math.round((acct.usedTokensToday / Math.max(1, acct.dailyTokenQuota)) * 100));
                   const status = acct.healthStatus || "unverified";
                   return (
                     <div key={acct.id} className="p-4 bg-[#111116] border border-[#23232c] space-y-3">
@@ -1147,10 +1130,10 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                               status === "healthy"
                                 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
                                 : status === "needs_reauth"
-                                  ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
-                                  : status === "degraded" || inCooldown
-                                    ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
-                                    : "bg-zinc-900 border-zinc-700 text-zinc-400"
+                                ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                                : status === "degraded" || inCooldown
+                                ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                                : "bg-zinc-900 border-zinc-700 text-zinc-400"
                             }`}
                           >
                             {status.replace("_", " ")}
@@ -1167,21 +1150,15 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
                       <div className="text-[10px] font-mono text-gray-400 space-y-1">
                         <div className="flex justify-between">
-                          <span>
-                            {acct.successCount} ok / {acct.errorCount} err
-                          </span>
-                          <span>
-                            {acct.usedTokensToday.toLocaleString()} / {acct.dailyTokenQuota.toLocaleString()}{" "}
-                            tok ({pct}%)
-                          </span>
+                          <span>{acct.successCount} ok / {acct.errorCount} err</span>
+                          <span>{acct.usedTokensToday.toLocaleString()} / {acct.dailyTokenQuota.toLocaleString()} tok ({pct}%)</span>
                         </div>
                         <div className="h-1.5 bg-[#09090d] overflow-hidden">
                           <div className="h-full bg-indigo-500" style={{ width: `${pct}%` }} />
                         </div>
                         {acct.discoveredModels && acct.discoveredModels.length > 0 && (
                           <div className="text-emerald-400/90 truncate">
-                            Verified models ({acct.discoveredModels.length}):{" "}
-                            {acct.discoveredModels.slice(0, 4).join(", ")}
+                            Verified models ({acct.discoveredModels.length}): {acct.discoveredModels.slice(0, 4).join(", ")}
                           </div>
                         )}
                         {acct.lastError && (
@@ -1232,9 +1209,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                             <button
                               type="button"
                               onClick={async () => {
-                                const r = await fetch(`/api/gateway/accounts/${acct.id}/reset-cooldown`, {
-                                  method: "POST"
-                                });
+                                const r = await fetch(`/api/gateway/accounts/${acct.id}/reset-cooldown`, { method: "POST" });
                                 const d = await r.json();
                                 if (d.success) setState(d.state);
                               }}
@@ -1280,10 +1255,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
         {/* 3. ADD PROVIDER */}
         {activeSection === "add-provider" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <form
-              onSubmit={handleAddAccount}
-              className="lg:col-span-7 p-5 bg-[#111116] border border-[#23232c] space-y-4"
-            >
+            <form onSubmit={handleAddAccount} className="lg:col-span-7 p-5 bg-[#111116] border border-[#23232c] space-y-4">
               <h2 className="text-xs font-bold text-indigo-300 uppercase tracking-widest font-mono flex items-center gap-2">
                 <Users className="w-4 h-4" /> Connect Authorized Provider Account
               </h2>
@@ -1296,16 +1268,12 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                     className="w-full bg-[#0b0b0e] border border-[#24242f] px-3 py-2 text-xs font-mono text-white"
                   >
                     {providerOptions.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
+                      <option key={p} value={p}>{p}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Account Label *
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Account Label *</label>
                   <input
                     type="text"
                     value={acctLabel}
@@ -1315,9 +1283,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Auth Method
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Auth Method</label>
                   <select
                     value={acctAuthType}
                     onChange={(e) => setAcctAuthType(e.target.value as AccountAuthType)}
@@ -1330,9 +1296,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    API Key / OAuth Token
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">API Key / OAuth Token</label>
                   <input
                     type="password"
                     value={acctSecret}
@@ -1342,9 +1306,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Base URL Override (Optional)
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Base URL Override (Optional)</label>
                   <input
                     type="text"
                     value={acctBaseUrl}
@@ -1354,9 +1316,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Priority (1 = Highest)
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Priority (1 = Highest)</label>
                   <input
                     type="number"
                     min={1}
@@ -1366,9 +1326,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Daily Token Cap
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Daily Token Cap</label>
                   <input
                     type="number"
                     min={1000}
@@ -1379,9 +1337,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Token Expiration Alert Date (Optional ISO)
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Token Expiration Alert Date (Optional ISO)</label>
                   <input
                     type="text"
                     value={acctExpiresAt}
@@ -1402,22 +1358,16 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
             </form>
 
             {/* Register Custom Plugin Provider */}
-            <form
-              onSubmit={handleRegisterCustomPlugin}
-              className="lg:col-span-5 p-5 bg-[#111116] border border-[#23232c] space-y-4"
-            >
+            <form onSubmit={handleRegisterCustomPlugin} className="lg:col-span-5 p-5 bg-[#111116] border border-[#23232c] space-y-4">
               <h2 className="text-xs font-bold text-rose-400 uppercase tracking-widest font-mono flex items-center gap-2">
                 <Plus className="w-4 h-4" /> Register Custom Provider Plugin
               </h2>
               <p className="text-[11px] text-gray-400">
-                Extend the Central Registry with any future OpenAI-compatible provider or private inference
-                endpoint.
+                Extend the Central Registry with any future OpenAI-compatible provider or private inference endpoint.
               </p>
               <div className="space-y-3">
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Provider Slug *
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Provider Slug *</label>
                   <input
                     type="text"
                     value={pluginId}
@@ -1427,9 +1377,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Display Name
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Display Name</label>
                   <input
                     type="text"
                     value={pluginName}
@@ -1439,9 +1387,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Base URL *
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Base URL *</label>
                   <input
                     type="text"
                     value={pluginBaseUrl}
@@ -1451,9 +1397,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Sample Models (Comma-separated)
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Sample Models (Comma-separated)</label>
                   <input
                     type="text"
                     value={pluginModels}
@@ -1463,9 +1407,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Capabilities
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Capabilities</label>
                   <div className="flex flex-wrap gap-1">
                     {CAPABILITY_OPTIONS.map((cap) => {
                       const on = pluginCaps.includes(cap);
@@ -1474,9 +1416,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                           key={cap}
                           type="button"
                           onClick={() =>
-                            setPluginCaps((prev) =>
-                              prev.includes(cap) ? prev.filter((x) => x !== cap) : [...prev, cap]
-                            )
+                            setPluginCaps((prev) => (prev.includes(cap) ? prev.filter((x) => x !== cap) : [...prev, cap]))
                           }
                           className={`px-2 py-0.5 text-[10px] font-mono border uppercase cursor-pointer ${
                             on
@@ -1539,9 +1479,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Key Name *
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Key Name *</label>
                   <input
                     type="text"
                     value={newKeyName}
@@ -1551,9 +1489,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Project Scope
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Project Scope</label>
                   <input
                     type="text"
                     value={newKeyProject}
@@ -1563,9 +1499,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Application Label
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Application Label</label>
                   <input
                     type="text"
                     value={newKeyApp}
@@ -1574,9 +1508,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    RPM Limit
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">RPM Limit</label>
                   <input
                     type="number"
                     min={1}
@@ -1586,9 +1518,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Daily Token Quota
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Daily Token Quota</label>
                   <input
                     type="number"
                     min={1000}
@@ -1599,9 +1529,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    USD Budget Cap (Optional)
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">USD Budget Cap (Optional)</label>
                   <input
                     type="number"
                     step="0.5"
@@ -1669,10 +1597,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                 state!.keys.map((k) => {
                   const isRevoked = Boolean(k.revokedAt);
                   return (
-                    <div
-                      key={k.id}
-                      className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-                    >
+                    <div key={k.id} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-bold text-white">{k.name}</span>
@@ -1689,15 +1614,13 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-gray-500">
                           <span>Scopes: {k.scopes.join(", ")}</span>
                           <span>• {k.rpmLimit} RPM</span>
-                          <span>
-                            • {k.usedTokensToday.toLocaleString()} / {k.dailyTokenQuota.toLocaleString()} tok
-                          </span>
+                          <span>• {k.usedTokensToday.toLocaleString()} / {k.dailyTokenQuota.toLocaleString()} tok</span>
                           {k.budgetLimitUsd !== undefined && (
-                            <span>
-                              • ${(k.spentUsd || 0).toFixed(4)} / ${k.budgetLimitUsd.toFixed(2)} USD
-                            </span>
+                            <span>• ${(k.spentUsd || 0).toFixed(4)} / ${k.budgetLimitUsd.toFixed(2)} USD</span>
                           )}
-                          {k.allowedModels?.length && <span>• Models: {k.allowedModels.join(", ")}</span>}
+                          {k.allowedModels?.length && (
+                            <span>• Models: {k.allowedModels.join(", ")}</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1706,9 +1629,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                             <button
                               type="button"
                               onClick={async () => {
-                                const r = await fetch(`/api/gateway/keys/${k.id}/toggle`, {
-                                  method: "PATCH"
-                                });
+                                const r = await fetch(`/api/gateway/keys/${k.id}/toggle`, { method: "PATCH" });
                                 const d = await r.json();
                                 if (d.success) setState(d.state);
                               }}
@@ -1761,9 +1682,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   <div key={alias.id} className="p-3.5 bg-[#0b0b0f] border border-[#1f1f2a] space-y-2">
                     <div className="flex items-center justify-between">
                       <code className="text-xs font-mono font-bold text-emerald-300">{alias.id}</code>
-                      <span className="text-[10px] font-mono text-gray-500 uppercase">
-                        {alias.serviceKind}
-                      </span>
+                      <span className="text-[10px] font-mono text-gray-500 uppercase">{alias.serviceKind}</span>
                     </div>
                     <div className="text-xs text-gray-300">{alias.name}</div>
                     <div className="text-[10px] font-mono text-indigo-300 truncate">
@@ -1790,10 +1709,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[420px] overflow-y-auto">
                 {discoveredModelList.map((m) => (
-                  <div
-                    key={`${m.provider}:${m.model}`}
-                    className="p-2.5 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono"
-                  >
+                  <div key={`${m.provider}:${m.model}`} className="p-2.5 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono">
                     <div className="min-w-0">
                       <div className="text-gray-200 truncate">{m.model}</div>
                       <div className="text-[10px] text-gray-500">{m.provider}</div>
@@ -1845,18 +1761,13 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               ))}
             </div>
 
-            <form
-              onSubmit={handleSaveRoute}
-              className="lg:col-span-7 p-5 bg-[#111116] border border-[#23232c] space-y-4 h-fit"
-            >
+            <form onSubmit={handleSaveRoute} className="lg:col-span-7 p-5 bg-[#111116] border border-[#23232c] space-y-4 h-fit">
               <h2 className="text-xs font-bold text-indigo-300 uppercase tracking-widest font-mono flex items-center gap-2">
                 <Sliders className="w-4 h-4" /> Edit Routing Rule (Zero Client Changes Required)
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Alias / Combo ID
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Alias / Combo ID</label>
                   <input
                     type="text"
                     value={comboId}
@@ -1865,9 +1776,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Route Name
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Route Name</label>
                   <input
                     type="text"
                     value={comboName}
@@ -1876,9 +1785,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Load Balancing / Account Strategy
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Load Balancing / Account Strategy</label>
                   <select
                     value={comboStrategy}
                     onChange={(e) => setComboStrategy(e.target.value as AccountRotationStrategy)}
@@ -1891,18 +1798,14 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Token Compression
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Token Compression</label>
                   <select
                     value={comboCompression}
                     onChange={(e) => setComboCompression(e.target.value as CompressionMode)}
                     className="w-full bg-[#0b0b0e] border border-[#24242f] px-3 py-2 text-xs font-mono text-white"
                   >
                     {COMPRESSION_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
+                      <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
                 </div>
@@ -1919,9 +1822,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                     className="bg-[#0b0b0e] border border-[#24242f] px-2.5 py-1.5 text-xs font-mono text-white"
                   >
                     {providerOptions.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
+                      <option key={p} value={p}>{p}</option>
                     ))}
                   </select>
                   <input
@@ -1945,11 +1846,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                       if (!draftTargetModel.trim()) return;
                       setComboTargets((prev) => [
                         ...prev,
-                        {
-                          provider: draftTargetProvider,
-                          model: draftTargetModel.trim(),
-                          tier: draftTargetTier
-                        }
+                        { provider: draftTargetProvider, model: draftTargetModel.trim(), tier: draftTargetTier }
                       ]);
                     }}
                     className="px-3 py-1.5 bg-[#1b1b24] hover:bg-[#252532] border border-[#2f2f3f] text-xs font-mono text-white cursor-pointer"
@@ -1960,13 +1857,9 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
                 <div className="space-y-1.5 pt-1">
                   {comboTargets.map((t, i) => (
-                    <div
-                      key={`${t.provider}-${t.model}-${i}`}
-                      className="p-2 bg-[#09090d] border border-[#23232c] flex items-center justify-between text-xs font-mono"
-                    >
+                    <div key={`${t.provider}-${t.model}-${i}`} className="p-2 bg-[#09090d] border border-[#23232c] flex items-center justify-between text-xs font-mono">
                       <span>
-                        {i + 1}. <strong className="text-emerald-300">{t.provider}</strong>:{t.model} (
-                        {t.tier})
+                        {i + 1}. <strong className="text-emerald-300">{t.provider}</strong>:{t.model} ({t.tier})
                       </span>
                       <div className="flex items-center gap-2">
                         {i > 0 && (
@@ -1998,19 +1891,11 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                 <div className="flex items-center gap-4 text-xs">
                   <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={comboLoopGuard}
-                      onChange={(e) => setComboLoopGuard(e.target.checked)}
-                    />
+                    <input type="checkbox" checked={comboLoopGuard} onChange={(e) => setComboLoopGuard(e.target.checked)} />
                     LoopGuard
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={comboAllowPaid}
-                      onChange={(e) => setComboAllowPaid(e.target.checked)}
-                    />
+                    <input type="checkbox" checked={comboAllowPaid} onChange={(e) => setComboAllowPaid(e.target.checked)} />
                     Allow Paid Fallback
                   </label>
                 </div>
@@ -2060,36 +1945,28 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Alias / Model
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Alias / Model</label>
                   <select
                     value={pgModel}
                     onChange={(e) => setPgModel(e.target.value)}
                     className="w-full bg-[#0b0b0e] border border-[#24242f] px-3 py-2 text-xs font-mono text-white"
                   >
                     {(state?.combos || []).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.id}
-                      </option>
+                      <option key={c.id} value={c.id}>{c.id}</option>
                     ))}
                     <option value="google:gemini-2.5-flash">google:gemini-2.5-flash</option>
                     <option value="gemini-openai:gemini-2.5-flash">gemini-openai:gemini-2.5-flash</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Compression
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Compression</label>
                   <select
                     value={pgCompression}
                     onChange={(e) => setPgCompression(e.target.value as CompressionMode)}
                     className="w-full bg-[#0b0b0e] border border-[#24242f] px-3 py-2 text-xs font-mono text-white"
                   >
                     {COMPRESSION_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
+                      <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
                 </div>
@@ -2112,15 +1989,11 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               {pgResult && (
                 <div className="p-3.5 bg-[#09090d] border border-[#1f1f2a] space-y-2 text-xs">
                   <div className="font-mono text-[11px] flex flex-wrap gap-2">
-                    <span
-                      className={pgResult.success ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}
-                    >
+                    <span className={pgResult.success ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>
                       {pgResult.success ? `OK • ${pgResult.provider}:${pgResult.model}` : "FAILED"}
                     </span>
                     <span className="text-gray-400">{pgResult.latencyMs}ms</span>
-                    {pgResult.tokenSource && (
-                      <span className="text-indigo-300">tokens: {pgResult.tokenSource}</span>
-                    )}
+                    {pgResult.tokenSource && <span className="text-indigo-300">tokens: {pgResult.tokenSource}</span>}
                   </div>
                   <div className="text-gray-200 whitespace-pre-wrap max-h-40 overflow-y-auto">
                     {pgResult.success ? pgResult.content : pgResult.error}
@@ -2129,11 +2002,8 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                     <div className="pt-2 border-t border-[#1c1c26] space-y-1 font-mono text-[10px]">
                       {pgResult.trace.map((step: any, i: number) => (
                         <div key={i} className="flex justify-between gap-2">
-                          <span
-                            className={step.status === "ok" ? "text-emerald-300" : "text-rose-400 truncate"}
-                          >
-                            {i + 1}. {step.provider}:{step.model} ({step.accountLabel}){" "}
-                            {step.detail ? `— ${step.detail}` : ""}
+                          <span className={step.status === "ok" ? "text-emerald-300" : "text-rose-400 truncate"}>
+                            {i + 1}. {step.provider}:{step.model} ({step.accountLabel}) {step.detail ? `— ${step.detail}` : ""}
                           </span>
                           <span className="text-gray-500 shrink-0">{step.latencyMs}ms</span>
                         </div>
@@ -2155,9 +2025,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {(state?.providers || [])
-                  .filter(
-                    (p) => p.category === "free_tier" || p.category === "local_gpu" || p.id === "google"
-                  )
+                  .filter((p) => p.category === "free_tier" || p.category === "local_gpu" || p.id === "google")
                   .map((p) => (
                     <div key={p.id} className="p-3.5 bg-[#0b0b0f] border border-[#1d1d26] space-y-2">
                       <div className="flex items-center justify-between">
@@ -2196,10 +2064,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredEcosystem.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3.5 bg-[#0b0b0f] border border-[#1f1f28] flex flex-col justify-between gap-2"
-                  >
+                  <div key={item.id} className="p-3.5 bg-[#0b0b0f] border border-[#1f1f28] flex flex-col justify-between gap-2">
                     <div>
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-white">{item.name}</span>
@@ -2225,19 +2090,13 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
         {activeSection === "quotas" && (
           <div className="space-y-4">
             <div className="p-4 bg-[#111116] border border-[#23232c] text-xs text-gray-400">
-              Quotas distinguish{" "}
-              <strong className="text-emerald-300">Provider-Reported Credits / Rate-Limit Headers</strong>{" "}
-              from <strong className="text-indigo-300">Locally Tracked Usage</strong>. Where a provider does
-              not publish credit balances via API, it is explicitly marked <code>Unexposed</code>.
+              Quotas distinguish <strong className="text-emerald-300">Provider-Reported Credits / Rate-Limit Headers</strong> from <strong className="text-indigo-300">Locally Tracked Usage</strong>. Where a provider does not publish credit balances via API, it is explicitly marked <code>Unexposed</code>.
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {(state?.accounts || []).map((acct) => {
                 const q = acct.providerQuota;
                 return (
-                  <div
-                    key={acct.id}
-                    className="p-4 bg-[#111116] border border-[#23232c] space-y-2.5 font-mono"
-                  >
+                  <div key={acct.id} className="p-4 bg-[#111116] border border-[#23232c] space-y-2.5 font-mono">
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-xs font-bold text-white">{acct.label}</span>
@@ -2248,8 +2107,8 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                           q?.exposure === "provider_reported"
                             ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
                             : q?.exposure === "rate_limit_headers"
-                              ? "bg-indigo-500/10 border-indigo-500/30 text-indigo-300"
-                              : "bg-zinc-900 border-zinc-700 text-zinc-400"
+                            ? "bg-indigo-500/10 border-indigo-500/30 text-indigo-300"
+                            : "bg-zinc-900 border-zinc-700 text-zinc-400"
                         }`}
                       >
                         {q?.exposure?.replace(/_/g, " ") || "unverified"}
@@ -2260,8 +2119,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                       <div className="p-2 bg-[#09090d] border border-[#1d1d26]">
                         <div className="text-gray-500 text-[10px]">LOCAL TRACKED USAGE</div>
                         <div className="text-white mt-0.5">
-                          {acct.usedTokensToday.toLocaleString()} / {acct.dailyTokenQuota.toLocaleString()}{" "}
-                          tok
+                          {acct.usedTokensToday.toLocaleString()} / {acct.dailyTokenQuota.toLocaleString()} tok
                         </div>
                         <div className="text-gray-500 text-[10px]">{acct.requestsToday} calls today</div>
                       </div>
@@ -2297,28 +2155,21 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                 <div className="text-xl font-bold text-emerald-300 mt-1">
                   {(summary?.providerReportedTokens ?? 0).toLocaleString()}
                 </div>
-                <div className="text-[10px] text-gray-500 mt-1">
-                  Verified directly from upstream usage payload
-                </div>
+                <div className="text-[10px] text-gray-500 mt-1">Verified directly from upstream usage payload</div>
               </div>
               <div className="p-4 bg-[#111116] border border-[#23232c]">
                 <div className="text-[10px] text-gray-500 uppercase">Locally Estimated Tokens</div>
                 <div className="text-xl font-bold text-amber-300 mt-1">
                   {(summary?.estimatedTokens ?? 0).toLocaleString()}
                 </div>
-                <div className="text-[10px] text-gray-500 mt-1">
-                  Heuristic estimate where upstream omitted usage
-                </div>
+                <div className="text-[10px] text-gray-500 mt-1">Heuristic estimate where upstream omitted usage</div>
               </div>
               <div className="p-4 bg-[#111116] border border-[#23232c]">
                 <div className="text-[10px] text-gray-500 uppercase">Success / Failover / Failed</div>
                 <div className="text-xl font-bold text-white mt-1">
-                  {summary?.successfulRequests ?? 0} / {summary?.failoverRequests ?? 0} /{" "}
-                  {summary?.failedRequests ?? 0}
+                  {summary?.successfulRequests ?? 0} / {summary?.failoverRequests ?? 0} / {summary?.failedRequests ?? 0}
                 </div>
-                <div className="text-[10px] text-gray-500 mt-1">
-                  Avg latency: {summary?.avgLatencyMs ?? 0}ms
-                </div>
+                <div className="text-[10px] text-gray-500 mt-1">Avg latency: {summary?.avgLatencyMs ?? 0}ms</div>
               </div>
             </div>
 
@@ -2342,15 +2193,9 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   {projectAnalytics.map((p) => (
                     <div key={p.project} className="p-3 bg-[#09090d] border border-[#1d1d26]">
                       <div className="text-xs font-bold text-white">{p.project}</div>
-                      <div className="text-[11px] text-gray-400 mt-1">
-                        {p.calls} requests • ${p.cost.toFixed(5)} est USD
-                      </div>
-                      <div className="text-[10px] text-emerald-400 mt-0.5">
-                        {p.reported.toLocaleString()} reported tok
-                      </div>
-                      <div className="text-[10px] text-amber-300">
-                        {p.estimated.toLocaleString()} estimated tok
-                      </div>
+                      <div className="text-[11px] text-gray-400 mt-1">{p.calls} requests • ${p.cost.toFixed(5)} est USD</div>
+                      <div className="text-[10px] text-emerald-400 mt-0.5">{p.reported.toLocaleString()} reported tok</div>
+                      <div className="text-[10px] text-amber-300">{p.estimated.toLocaleString()} estimated tok</div>
                     </div>
                   ))}
                 </div>
@@ -2378,14 +2223,9 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {(state?.accounts || []).map((a) => (
-                  <div
-                    key={a.id}
-                    className="p-3 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono"
-                  >
+                  <div key={a.id} className="p-3 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono">
                     <div className="min-w-0">
-                      <div className="text-white font-bold truncate">
-                        {a.provider} — {a.label}
-                      </div>
+                      <div className="text-white font-bold truncate">{a.provider} — {a.label}</div>
                       <div className="text-[10px] text-gray-500">
                         Verified: {a.lastVerifiedAt ? new Date(a.lastVerifiedAt).toLocaleString() : "Never"}
                         {a.expiresAt ? ` • Expires: ${a.expiresAt}` : ""}
@@ -2411,10 +2251,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {(state?.proxies || []).map((px) => (
-                  <div
-                    key={px.id}
-                    className="p-3 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono"
-                  >
+                  <div key={px.id} className="p-3 bg-[#0b0b0f] border border-[#1d1d26] flex items-center justify-between gap-2 text-xs font-mono">
                     <div className="min-w-0">
                       <div className="text-white font-bold truncate">{px.name}</div>
                       <div className="text-[10px] text-gray-500 truncate">{px.url}</div>
@@ -2433,16 +2270,6 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
           </div>
         )}
 
-        {/* 11b. AUTOMATED ROTATION CONTROL CENTER */}
-        {activeSection === "rotation" && (
-          <RotationControlCenter
-            accounts={state?.accounts || []}
-            combos={state?.combos || []}
-            defaultStrategy={state?.tunnel?.defaultRotationStrategy || "round_robin"}
-            onStateRefresh={fetchState}
-          />
-        )}
-
         {/* 12. PROJECT INTEGRATIONS */}
         {activeSection === "integrations" && (
           <div className="space-y-5">
@@ -2453,8 +2280,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                     Permanent ALO Gateway Endpoints (Zero Provider Keys in Clients)
                   </h2>
                   <p className="text-xs text-gray-400 mt-1">
-                    Integrate all external and internal projects using only this Base URL, an ALO API key, and
-                    a stable alias.
+                    Integrate all external and internal projects using only this Base URL, an ALO API key, and a stable alias.
                   </p>
                 </div>
                 <select
@@ -2463,9 +2289,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   className="bg-[#0b0b0e] border border-[#252532] px-3 py-1.5 text-xs font-mono text-white"
                 >
                   {(state?.combos || []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.id}
-                    </option>
+                    <option key={c.id} value={c.id}>{c.id}</option>
                   ))}
                 </select>
               </div>
@@ -2548,9 +2372,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
 
               <div className="bg-[#07070a] border border-[#1f1f28] p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-mono text-gray-400">
-                    {integrationSnippets[snippetTool].title}
-                  </span>
+                  <span className="text-[11px] font-mono text-gray-400">{integrationSnippets[snippetTool].title}</span>
                   <button
                     type="button"
                     onClick={() => handleCopy("snippet-box", integrationSnippets[snippetTool].code)}
@@ -2610,10 +2432,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   <div className="py-8 text-center text-gray-500">No admin audit events recorded yet.</div>
                 ) : (
                   filteredAuditLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                    >
+                    <div key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <span className="text-indigo-300 mr-2">[{log.action}]</span>
                         <span className="text-gray-200">{log.summary}</span>
@@ -2642,9 +2461,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   <tbody className="divide-y divide-[#191922]">
                     {filteredLedger.map((r) => (
                       <tr key={r.id}>
-                        <td className="py-2 pr-3 text-gray-400">
-                          {new Date(r.timestamp).toLocaleTimeString()}
-                        </td>
+                        <td className="py-2 pr-3 text-gray-400">{new Date(r.timestamp).toLocaleTimeString()}</td>
                         <td className="py-2 pr-3">
                           <div>{r.aloKeyName}</div>
                           <div className="text-[10px] text-gray-500">{r.projectScope || "default"}</div>
@@ -2665,8 +2482,8 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                               r.status === "success"
                                 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
                                 : r.status === "failover"
-                                  ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                                  : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                                ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                                : "bg-rose-500/10 border-rose-500/30 text-rose-300"
                             }`}
                           >
                             {r.status}
@@ -2725,9 +2542,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Tunnel Provider
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Tunnel Provider</label>
                   <select
                     value={state?.tunnel.tunnelProvider || "local"}
                     onChange={(e) => handleUpdateTunnel({ tunnelProvider: e.target.value })}
@@ -2740,9 +2555,7 @@ export default function UnifiedGatewayHub({ customProviders = [] }: UnifiedGatew
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">
-                    Public Gateway Base URL
-                  </label>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Public Gateway Base URL</label>
                   <input
                     type="text"
                     defaultValue={state?.tunnel.publicBaseUrl || canonicalBaseUrl.replace(/\/v1$/, "")}

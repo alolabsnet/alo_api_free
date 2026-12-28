@@ -2,7 +2,7 @@
 
 **Audit Date:** 2026-12-26  
 **Target Canonical Path:** `/home/user/alolabs`  
-**Target Production Domain:** `https://ai.alolabs.net`  
+**Target Production Domain:** `https://api.alolabs.net`  
 **Actual Audited Workspace:** Standalone AI Studio container (`/app/applet`)
 
 ---
@@ -30,4 +30,4 @@ Because `/home/user/alolabs` (Next.js + SQLite/Drizzle) is not accessible here, 
 ## 3. Explicit Blockers
 
 1. **GATE 0 (BLOCKED):** Canonical `/home/user/alolabs` repo inspection, existing user/session schema mapping, and Git feature branch creation require workspace access to the ALO Labs repository.
-2. **GATE 6 (BLOCKED):** Production deployment to `https://ai.alolabs.net`, reverse proxy config, TLS verification, PM2/systemd checks, and live Claude Code CLI binary tests require Ubuntu host access.
+2. **GATE 6 (BLOCKED):** Production deployment to `https://api.alolabs.net`, reverse proxy config, TLS verification, PM2/systemd checks, and live Claude Code CLI binary tests require Ubuntu host access.

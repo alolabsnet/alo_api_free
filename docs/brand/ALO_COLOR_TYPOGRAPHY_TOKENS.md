@@ -1,84 +1,67 @@
-# ALO Color, Typography, and Spacing Tokens
+# ALO Color & Typography Tokens
 
-Source: `packages/alo-design-system/tokens/tokens.json`. Generated CSS: `packages/alo-design-system/styles/tokens.generated.css`.
-Status: IMPLEMENTED. Enforced by `tests/designSystem.test.ts`, which computes WCAG contrast from the JSON values.
+## 1. Official Brand & Semantic Color Tokens
 
-## 1. Brand palette
-
-| Token | Hex | Contrast (verified) |
-|---|---|---|
-| ALO Orange | `#F4510B` | 3.48:1 with white, so white text on it fails AA. Navy text on it: 4.59:1 (used). |
-| ALO Orange text (derived) | `#B83A06` | 5.76:1 on white, 5.42:1 on canvas |
-| ALO Blue | `#1454B8` | 7.02:1 with white; 6.61:1 as text on the light canvas |
-| ALO Navy | `#101D50` | 15.99:1 on white |
-| Muted (derived) | `#5E6E85` | 5.19:1 on white, 4.88:1 on canvas |
-| Directive muted | `#64748B` | 4.48:1 on canvas, fails AA for text. Kept only as the brand reference. |
-| Directive border | `#E2E8F0` | 1.23:1 on white. Decorative divider only. |
-
-## 2. Semantic tokens
-
-Each text pair meets 4.5:1 on the surface it sits on. Each boundary and focus indicator meets 3:1. The test checks these pairs.
-
-| Token | Light | Dark | Use |
+| Semantic Token | CSS Variable | Light Theme | Dark Theme |
 |---|---|---|---|
-| canvas | `#F6F8FC` | `#0B1020` | Page background |
-| surface | `#FFFFFF` | `#121A33` | Panels, header, sidebar |
-| surface-elevated | `#FFFFFF` | `#1A2446` | Dialogs, popovers |
-| surface-subtle | `#EEF2F8` | `#0F1730` | Hover, skeletons, inactive chips |
-| field | `#FFFFFF` | `#0B1020` | Input backgrounds |
-| foreground | `#101D50` | `#E8EDF7` | Text |
-| muted | `#5E6E85` | `#9AA8C2` | Secondary text |
-| on-primary | `#FFFFFF` | `#FFFFFF` | Label on blue fills (7.02:1) |
-| on-accent | `#101D50` | `#0B1020` | Label on orange fills (4.59:1 light, 6.63:1 dark) |
-| line | `#E2E8F0` | `#243056` | Dividers and card borders |
-| line-strong | `#7A879C` | `#5C6B92` | Input and control boundaries (3.64:1 light, 3.25:1 dark on surface) |
-| primary / primary-hover | `#1454B8` / `#0F4497` | same | Primary fill |
-| primary-soft | `#EEF4FC` | `#13203F` | Selected navigation, soft tint |
-| brand | `#1454B8` | `#7FA8F5` | Brand-colored text and icons (dark is lighter for legibility) |
-| secondary / secondary-hover | `#101D50` / `#1A2B6E` | `#1A2446` / `#243056` | Secondary buttons |
-| accent / accent-hover | `#F4510B` / `#D94408` | `#FF6A2E` / `#FF7A3D` | Orange fills |
-| accent-text | `#B83A06` | `#FF7A3D` | Orange text |
-| success / success-soft | `#047857` / `#ECFDF5` | `#34D399` / `#0F2A22` | Success status |
-| warning / warning-soft | `#92400E` / `#FFFBEB` | `#FBBF24` / `#2B2110` | Warning status |
-| error / error-soft | `#B91C1C` / `#FEF2F2` | `#F87171` / `#2E1516` | Error status |
-| info / info-soft | `#1454B8` / `#EEF4FC` | `#7FA8F5` / `#13203F` | Information status |
-| focus | `#1454B8` | `#7FA8F5` | Focus ring |
+| Primary | `--alo-primary` | `#1454B8` | `#3B82F6` |
+| Primary Hover | `--alo-primary-hover` | `#0F459A` | `#2563EB` |
+| Secondary | `--alo-secondary` | `#101D50` | `#17213F` |
+| Accent (Brand) | `--alo-accent` | `#F4510B` | `#F4510B` |
+| Accent (AA Text/CTA) | `--alo-accent-accessible` | `#C23E06` | `#FB923C` |
+| Background Canvas | `--alo-bg` | `#F6F8FC` | `#0B1020` |
+| Surface | `--alo-surface` | `#FFFFFF` | `#111830` |
+| Elevated Surface | `--alo-surface-elevated` | `#FFFFFF` | `#17213F` |
+| Primary Text | `--alo-text` | `#101D50` | `#F1F5F9` |
+| Body Text | `--alo-text-body` | `#283556` | `#CBD5E1` |
+| Muted Text | `--alo-text-muted` | `#526074` | `#94A3B8` |
+| Border | `--alo-border` | `#E2E8F0` | `#23304F` |
+| Border Strong | `--alo-border-strong` | `#CBD5E1` | `#33446D` |
+| Success | `--alo-success` | `#15803D` | `#4ADE80` |
+| Warning | `--alo-warning` | `#B45309` | `#FBBF24` |
+| Error | `--alo-error` | `#B91C1C` | `#F87171` |
+| Information | `--alo-info` | `#1454B8` | `#60A5FA` |
+| Focus Ring | `--alo-focus` | `#1454B8` | `#60A5FA` |
 
-Status is shown by color plus an icon and a text label. Color alone never carries it.
+## 2. WCAG 2.2 AA Contrast Audit
 
-Filled primary buttons: the WCAG 1.4.11 requirement applies to the white label (4.5:1), so the fill itself is not required to reach 3:1. The test documents this.
+| Pairing | Ratio | Result | Usage Rule |
+|---|---|---|---|
+| `#FFFFFF` on `#101D50` (ALO Navy) | `15.9:1` | AAA | Primary dark buttons & brand emblem |
+| `#FFFFFF` on `#1454B8` (ALO Blue) | `7.15:1` | AAA | Primary buttons, links, active states |
+| `#FFFFFF` on `#C23E06` (Accessible Orange) | `5.09:1` | AA | Small CTA buttons (`AloButton variant="accent"`) |
+| `#101D50` on `#F4510B` (ALO Orange) | `4.50:1` | AA | Dark-text badges/highlights on orange |
+| `#FFFFFF` on `#F4510B` (ALO Orange) | `3.54:1` | AA Large/UI | Reserve raw `#F4510B` for icons, emblem dot, chart bars, and borders — not small body text |
+| `#526074` on `#F6F8FC` (Light Canvas) | `5.95:1` | AA | Preferred accessible muted text on light canvas |
+| `#94A3B8` on `#0B1020` (Dark Canvas) | `7.26:1` | AAA | Muted metadata & labels on dark canvas |
+| `#FB923C` on `#0B1020` (Dark Canvas) | `8.10:1` | AAA | Accessible orange accent text on dark backgrounds |
 
-## 3. Typography
+## 3. Typography System
 
-Families: **Space Grotesk** (display and headings), **Inter** (interface and body), **JetBrains Mono** (technical text). Loaded from Google Fonts.
+To respect existing loaded webfonts and zero-regression performance in ALO AI Gateway while keeping the ecosystem specification extensible:
 
-| Role | Class | Family | Size / line | Weight |
+- **Display (`--alo-font-display`):** `Plus Jakarta Sans` active (falls back to `Space Grotesk`, `system-ui`)
+- **Primary Body (`--alo-font-sans`):** `DM Sans` active (falls back to `Inter`, `system-ui`)
+- **Monospace (`--alo-font-mono`):** `JetBrains Mono` (with `font-variant-numeric: tabular-nums` on all numeric/KPI/table values)
+
+Downstream projects standardized on `Inter` + `Space Grotesk` can override `--alo-font-sans` and `--alo-font-display` at `:root` with no component changes.
+
+| Token | Size | Line Height | Weight | Tracking |
 |---|---|---|---|---|
-| Display | `type-display` | Space Grotesk | 32 / 40 | 600 |
-| H1 | `type-h1` | Space Grotesk | 24 / 32 | 600 |
-| H2 | `type-h2` | Space Grotesk | 20 / 28 | 600 |
-| H3 | `type-h3` | Space Grotesk | 16 / 24 | 600 |
-| Body large | `type-body-lg` | Inter | 16 / 24 | 400 |
-| Body | `type-body` | Inter | 14 / 20 | 400 |
-| Small | `type-small` | Inter | 13 / 18 | 400 |
-| Caption | `type-caption` | Inter | 12 / 16 | 500 |
-| Label | `type-label` | Inter | 12 / 16, uppercase | 600 |
-| Technical | `type-technical` | JetBrains Mono | 12 / 16 | 500 |
+| `display` | `clamp(1.875rem, 3vw, 2.5rem)` | `1.15` | `600` | `-0.025em` |
+| `h1` | `1.75rem` | `1.2` | `600` | `-0.02em` |
+| `h2` | `1.25rem` | `1.3` | `600` | `-0.015em` |
+| `h3` | `1rem` | `1.4` | `600` | `-0.01em` |
+| `body` | `0.875rem` | `1.55` | `400` | `0em` |
+| `bodySm` | `0.8125rem` | `1.5` | `400` | `0em` |
+| `caption` | `0.75rem` | `1.4` | `500` | `0.01em` |
+| `micro` | `0.6875rem` | `1.35` | `500` | `0.02em` |
+| `code` | `0.75rem` | `1.5` | `400` | `0em` |
 
-The minimum size is 12 px. The test checks that each `type-*` utility in the generated CSS matches `tokens.json`.
+## 4. 8px Spacing Scale & Responsive Grid
 
-Font loading: the sandbox blocks Google Fonts, so the captures use system fallbacks. Real font rendering on the owner's network is NOT TESTED.
-
-## 4. Spacing, radius, elevation, grid
-
-- **Spacing:** 8 px base. Tailwind's default spacing unit is 4 px, which sits on this scale. Tokens: `space.0`–`space.10` (0, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80 px).
-- **Radius:** sm 4, md 6, lg 8, xl 12, full. These match Tailwind v4 defaults.
-- **Elevation:** three levels per theme. Dark uses black shadows.
-- **Grid:** 4 columns below 768 px, 8 from 768 px, 12 from 1024 px. Gutters 16 / 20 / 24 px. Max width 1320 px. Margins 16 / 24 / 32 px.
-- **Touch targets:** 32 px desktop, 44 px below 640 px.
-- **Motion:** 120 ms fast, 200 ms base, removed under `prefers-reduced-motion`.
-
-## 5. Known gaps
-
-- No data-visualization palette (sequential or categorical). Charts reuse status and brand tokens. MISSING.
-- `info` and `primary` share the same blue on purpose. They differ by meaning.
+- **Base unit:** `8px` (`4px` micro half-step)
+- **Desktop (`>=1024px`):** 12-column grid, `24px` gap, `32px` page margin, `248px` fixed sidebar, `1320px` dashboard container
+- **Tablet (`768px–1023px`):** 8-column grid, `24px` gap, `24px` page margin, slide-over drawer navigation
+- **Mobile (`<768px`):** 4-column grid, `16px` gap, `16px` page margin, `>=44px` comfortable touch targets on primary actions
+- **Nested Radius Math:** `12px` card / `8px` control / `6px` inner tab (`r_inner ≈ r_outer - padding`)

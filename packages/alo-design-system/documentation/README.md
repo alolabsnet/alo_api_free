@@ -1,11 +1,20 @@
-# ALO Labs Design System: rules for product teams
+# `@alolabs/design-system`
 
-Entry point: `packages/alo-design-system/index.ts`. Stylesheet: `styles/index.css`, imported once by `src/index.css`.
+Centralized brand identity, semantic tokens, light/dark themes, typography, brand marks, and accessible React primitives for **ALO Labs** (`https://alolabs.net` / `https://api.alolabs.net`).
 
-1. Use semantic classes: `bg-surface`, `text-foreground`, `text-muted`, `border-line`, `border-line-strong`, `text-brand`, `bg-primary`, `bg-success-soft`, `type-body`, and so on. Do not use raw palette hues for brand or status.
-2. Every status shows an icon or a text label as well as color (`StatusBadge`, `Alert`).
-3. To change a color, edit `tokens/tokens.json`, then run `node packages/alo-design-system/scripts/build-tokens.mjs`. Never edit `styles/tokens.generated.css` by hand.
-4. Run `npm test`. The drift check, the contrast checks, and the off-palette scan fail on any regression.
-5. Import components from this package. Do not copy them into a product.
+## Usage
 
-Full documentation: `docs/brand/`.
+### 1. Tailwind v4 / React (e.g. ALO AI Gateway)
+```css
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "../packages/alo-design-system/styles/alo-tokens.css";
+@import "../packages/alo-design-system/styles/alo-tailwind-v4.css";
+```
+
+### 2. Framework-Agnostic Adapter (Vue, Svelte, Next.js, plain HTML)
+Import `styles/alo-tokens.css` directly and toggle `.dark` or `data-theme="dark"` on `<html>`.
+All semantic colors (`--alo-primary`, `--alo-accent`, `--alo-bg`, `--alo-surface`, `--alo-text`, `--alo-border`) update automatically.
+
+### 3. Official Brand Artwork Note
+SVGs in `assets/` are clean **provisional geometric emblems** constructed strictly from the official ALO Labs colors (`#101D50`, `#1454B8`, `#F4510B`, `#FFFFFF`). Replace them with the official master vector logo SVG when supplied.

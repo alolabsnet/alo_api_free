@@ -1,44 +1,77 @@
 import React from 'react';
-import { cx } from './cx';
 
-export interface PanelProps extends Omit<React.HTMLAttributes<HTMLElement>, 'title'> {
-  title?: React.ReactNode;
-  description?: React.ReactNode;
-  actions?: React.ReactNode;
-  elevation?: 0 | 1 | 2 | 3;
-  padded?: boolean;
+export interface AloCardProps extends React.HTMLAttributes<HTMLDivElement> {
+  padding?: 'none' | 'sm' | 'md' | 'lg';
 }
 
-const ELEVATION: Record<number, string> = {
-  0: '',
-  1: 'shadow-elevation-1',
-  2: 'shadow-elevation-2',
-  3: 'shadow-elevation-3',
+const PAD_CLASSES = {
+  none: '',
+  sm: 'p-4',
+  md: 'p-5',
+  lg: 'p-6',
 };
 
-// Panel: the standard card. A titled panel is a labelled region (landmark for screen readers).
-export function Panel({ title, description, actions, elevation = 0, padded = true, className, children, ...rest }: PanelProps) {
-  const headingId = React.useId();
+/**
+ * Single-elevation ALO Labs surface panel.
+ * Avoid nesting bordered cards inside cards; use whitespace and hairline dividers instead.
+ */
+export function AloCard({ padding = 'md', className = '', children, ...rest }: AloCardProps) {
   return (
-    <section
-      aria-labelledby={title ? headingId : undefined}
-      className={cx('rounded-xl border border-line bg-surface text-foreground', ELEVATION[elevation], className)}
+    <div
+      className={`rounded-xl border border-[#E2E8F0] dark:border-[#23304F] bg-white dark:bg-[#111830] ${PAD_CLASSES[padding]} ${className}`}
       {...rest}
     >
-      {(title || actions) && (
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="min-w-0">
-            {title && (
-              <h2 id={headingId} className="type-h3 text-foreground">
-                {title}
-              </h2>
-            )}
-            {description && <p className="type-small mt-1 text-muted">{description}</p>}
-          </div>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
-        </header>
+      {children}
+    </div>
+  );
+}
+
+export interface AloMetricCardProps {
+  label: string;
+  value: string | number;
+  meta?: string;
+  className?: string;
+}
+
+export function AloMetricCard({ label, value, meta, className = '' }: AloMetricCardProps) {
+  return (
+    <div className={`p-5 ${className}`}>
+      <p className="text-xs font-medium text-[#526074] dark:text-slate-400">{label}</p>
+      <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-[#101D50] dark:text-slate-100">
+        {value}
+      </p>
+      {meta && (
+        <p className="mt-1.5 text-xs text-[#526074] dark:text-slate-400 tabular-nums">{meta}</p>
       )}
-      <div className={cx(padded && 'p-5')}>{children}</div>
-    </section>
+    </div>
+  );
+}
+
+export interface AloSectionHeaderProps {
+  eyebrow?: string;
+  title: string;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+}
+
+export function AloSectionHeader({ eyebrow, title, description, actions }: AloSectionHeaderProps) {
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[#E2E8F0] dark:border-[#23304F] pb-5">
+      <div className="space-y-1.5 max-w-2xl">
+        {eyebrow && (
+          <p className="text-xs font-medium text-[#526074] dark:text-slate-400">{eyebrow}</p>
+        )}
+        <h1
+          className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#101D50] dark:text-slate-100"
+          style={{ textWrap: 'balance' }}
+        >
+          {title}
+        </h1>
+        {description && (
+          <p className="text-sm text-[#526074] dark:text-slate-400 leading-relaxed">{description}</p>
+        )}
+      </div>
+      {actions && <div className="flex items-center gap-2 shrink-0 flex-wrap">{actions}</div>}
+    </div>
   );
 }

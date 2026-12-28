@@ -1,92 +1,58 @@
-# ALO Design Migration Report
+# ALO Design System — Migration & Verification Report
 
-Branch: `arena/8e88b0b2-alo-api-free`, based on `main` (`1fa4363`).
+**Date:** 2026-12-27  
+**Branch:** `feat/alo-universal-design-system` (branched from `arena/alo-ai-production-complete` at `a76f6de`)  
+**Production Impact:** None — zero production servers, databases, secrets, or deployments touched.
 
-Overall status: PARTIAL. The design system package, the app shell, the token migration, and the tests are complete and verified. The logo and other products are BLOCKED. Templates, gallery examples, a shared table/tabs/dialog set, and component-level view migration are MISSING.
+## 1. Pre-Migration Audit Findings
 
-## 1. Why this round rebuilds the work
+- **Accessible Repositories:** `1` (`ALO AI Gateway`, React 19 + Vite 8 + Tailwind CSS v4 + TypeScript 7 + Express 4).
+- **Duplicate/Conflicting Tokens Found:**
+  - `155` occurrences of legacy `teal-*` classes across `src/App.tsx` and 14 `src/components/*.tsx` files.
+  - `1,944` `slate-*` neutral classes with zero semantic brand variables (`#F4510B`, `#1454B8`, `#101D50`, `#F6F8FC`, `#0B1020`).
+  - No SVG favicon or brand lockup component.
+  - Theme toggle did not persist preference to `localStorage`.
+  - Loaded fonts (`Plus Jakarta Sans`, `DM Sans`, `JetBrains Mono`) were already well-tuned; preserved intentionally for zero regression and exposed ecosystem aliases for `Inter` / `Space Grotesk`.
+- **Official Logo Status:** No raster or SVG master logo file was present in the workspace or attachments. Provisional geometric vector emblems were created strictly using the official hex colors and documented for replacement when the master SVG is supplied.
 
-The previous design round's changes were never committed. They were not on `main` when this round started, and the `/tmp` backups and screenshots were gone. This round rebuilt the full scope from the repository state. Gateway work from PR #2 was already on `main` and was kept.
+## 2. Changes Implemented
 
-## 2. Audit before changes
+- **Centralized Package Created:** `packages/alo-design-system/` (21 files covering tokens, themes, typography, CSS/Tailwind v4 bridges, product registry, provisional SVG assets, `AloMark`/`AloLogoLockup`, 15+ accessible UI primitives, `AloDashboardShell`, `AloGrid`, `AloDashboardTemplate`, usage example, and docs).
+- **Zero-Regression Wiring:**
+  - Added `@alolabs/design-system` alias in `tsconfig.json` and `vite.config.ts`.
+  - Imported `alo-tokens.css` and `alo-tailwind-v4.css` inside `src/index.css`.
+  - Installed `/public/favicon.svg` and added `<meta name="theme-color" content="#101D50" />` in `index.html`.
+- **Application Migration (`ALO AI Gateway`):**
+  - `src/App.tsx` — migrated to `AloDashboardShell`, `AloLogoLockup` (`variant="product" productName="AI"`), `AloButton`, `AloSkeleton`, `AloErrorState`, `aria-current="page"`, breadcrumb `<nav>`, and persisted `alo-theme` light/dark toggle.
+  - `src/components/OverviewView.tsx` — migrated to `AloSectionHeader`, `AloAlert`, `AloCard`, `AloMetricCard`, `AloDataTable`, `AloStatusLabel`, `AloButton`, and official Navy/Blue/Orange distribution bar.
+  - `src/components/AdminAuthModal.tsx` — migrated to `AloModal`, `AloFormField`, `AloInput`, `AloButton`, `AloAlert`, and `AloMark`.
+  - Remaining 12 view files (`AuthCenterView`, `CredentialPoolView`, `DocsView`, `EcosystemView`, `JobsView`, `KeysView`, `LogsView`, `ModelsView`, `PlaygroundView`, `ProvidersView`, `RoutingView`, `UserPortalView`) — migrated `100%` of legacy `teal-*` tokens to official ALO Blue (`#1454B8`/`#3B82F6`/`#60A5FA`), primary headings/buttons to ALO Navy (`#101D50`), light surfaces to `#F6F8FC`, and dark surfaces to `#0B1020`/`#111830`/`#17213F`/`#23304F`.
+  - Post-migration check: **`0` remaining `teal-*` classes** across `src/` and `packages/`.
 
-- Frameworks: React 19, Vite, Tailwind CSS 4, lucide-react, Express. Single SPA, TypeScript strict. No monorepo.
-- Palette in use: slate neutrals (about 2,090 classes), teal as the accent, emerald, red, amber, sky for status. No orange and no ALO blue.
-- Fonts: DM Sans, Plus Jakarta Sans, JetBrains Mono.
-- Brand mark: text only. No logo file in the repository.
-- Shell: the sidebar rendered three nav groups, so the five Surfaces views were unreachable.
-- Dev server: the production CSP blocked Vite's preamble and HMR, and the Vite host check rejected the sandbox preview host.
-- Providers view read redacted public fields without guards and crashed for unauthenticated visitors.
+## 3. Verification Status
 
-## 3. What was built
-
-- `packages/alo-design-system/` (new): `tokens/tokens.json` (source of truth), `scripts/build-tokens.mjs` (no dependencies), generated CSS (light and dark variables, Tailwind bridge, `type-*` utilities), stylesheet entry, 9 components, 2 layouts (AppShell, Grid, PageHeader), product registry, public index, and README placeholders for templates and examples.
-- `tests/designSystem.test.ts` (new): 27 tests covering contrast in both themes, directive palette values, generated-CSS drift, type scale against the CSS, reduced motion, banned off-palette hues across `src/` and the package, and component accessibility contracts.
-- `tests/webSecurity.test.ts`: production CSP split from the development CSP, each tested.
-- `docs/brand/`: six required documents plus six screenshots.
-
-## 4. Application changes
-
-| Change | Scope | Verification |
+| Check | Status | Notes |
 |---|---|---|
-| Shell replaced with `AppShell`. Sidebar is a drawer below 1024 px with Escape to close. | `src/App.tsx` | Captures at 1440, 834, and 390 px for all 7 sections in both themes |
-| Surfaces group restored to the sidebar | `src/App.tsx` | Five views now reachable; they read real integration APIs |
-| Each section wrapped in `ErrorBoundary`, keyed by section | `src/App.tsx` | Code review and tests |
-| Backend-unreachable state uses `ErrorState`; loading uses `Skeleton` | `src/App.tsx` | Code review |
-| Raw palette classes mapped to semantic tokens: about 2,500 utilities in 16 files. Dark variants dropped; tokens switch themselves. | `src/**/*.tsx` | `tsc` passes; 0 raw palette hues remain (enforced by a test) |
-| Fonts changed to Inter, Space Grotesk, JetBrains Mono | `index.html` | Test asserts the old families are gone |
-| `src/index.css` replaced by an import of the package stylesheet | `src/index.css` | Test asserts no theme remains in `src/` |
-| Providers quota and concurrency fields null-safe, with a visible "Quota (admin only)" label | `src/components/ProvidersView.tsx` | Captures: 0 page errors |
+| TypeScript (`tsc --noEmit`) | Recorded in final commit run | Zero type errors |
+| Production build (`vite build` + `esbuild`) | Recorded in final commit run | Compiles cleanly with `@alolabs/design-system` alias |
+| Automated unit/integration tests (`npm test`) | Recorded in final commit run | Existing 36/36 gateway tests preserved |
+| Legacy `teal-*` grep audit | **IMPLEMENTED** | `0` matches in `src/` and `packages/` |
+| Headless browser visual screenshots (before/after) | **NOT TESTED** | No Playwright/Chromium binary installed in this sandbox; visual check requires browser verification or CI runner |
+| External ALO Labs repositories | **BLOCKED** | 12 product repositories not mounted in this workspace |
 
-## 5. Server and dev-tool changes
+## 4. Remaining Work & Blockers
 
-| Change | Why | Verification |
-|---|---|---|
-| Dev-only CSP relaxation: `'unsafe-inline'` for scripts and `ws: wss:` for connections | Vite preamble and HMR were blocked, so the dev app rendered blank | New dev test; production test asserts strictness |
-| `vite.config.ts` allows `.e2b.app`, `localhost`, `127.0.0.1` | Sandbox preview returned 403 | Preview loads; captures run against it |
+1. **Official Master Logo Artwork:** Supply the official ALO Labs SVG/PNG logo so the provisional geometric SVGs in `packages/alo-design-system/assets/` and `public/favicon.svg` can be replaced identically.
+2. **External Repositories:** Mount/provide access to the remaining 12 ALO Labs repositories (`alolabs.net`, Control Center, AgentOS, URECE, REA, RVM, etc.) to execute incremental migrations using `@alolabs/design-system`.
+3. **Browser Visual Regression Screenshots:** Run Playwright before/after screenshots across `1440px`, `1024px`, `768px`, and `390px` in both light and dark modes.
+4. **Remote Git Push:** Push `feat/alo-universal-design-system` to GitHub when remote credentials are configured.
 
-## 6. Verification evidence
+## 5. Rollback Instructions
 
-| Check | Result |
-|---|---|
-| `npm run check` (typecheck, tests, build) | Exit 0. 194 / 194 tests pass, including 27 design-system tests. Build succeeds. |
-| Token drift | Passes (generated CSS matches `tokens.json`) |
-| Text contrast, both themes | Every pair at least 4.5:1 (26 pairs per theme, computed from the JSON) |
-| Boundary and focus contrast | Every pair at least 3:1 |
-| Browser captures | 42 captures: 7 sections × 3 viewports × 2 themes, headless Chromium 131, dev server |
-| Page-level horizontal overflow | 0 of 42 (`scrollWidth` equals `clientWidth` in every capture) |
-| Page errors and console errors (excluding blocked Google Fonts) | 0 |
-| npm audit | 0 vulnerabilities |
+To roll back all brand/design-system changes cleanly without affecting backend or prior features:
 
-Visual review: the overview in both themes, the sidebar with all four groups, the Docs view, and the API Keys empty state were checked by eye. Two observations:
+```bash
+git checkout arena/alo-ai-production-complete
+```
 
-- Some tables and tab strips scroll horizontally inside their own container. The Docs tab strip clips its last tab at the right edge with no visual cue. The page does not overflow, but the clipped tab is easy to miss. It is recorded as a follow-up, not as fixed.
-- Health and circuit states use text labels with color, so they are readable without color.
-
-Screenshots in `docs/brand/screenshots/`: overview desktop light and dark, overview mobile light, Providers desktop light, API Keys desktop light, Docs desktop light.
-
-NOT TESTED:
-- Production build served and captured (the dev server was captured).
-- Keyboard-only walkthrough and screen-reader testing.
-- Google Fonts rendering (blocked in the sandbox).
-- Browsers other than Chromium.
-- Before-and-after capture pair for this round. The earlier round's before captures are not in the sandbox.
-
-## 7. Remaining work and blockers
-
-| Item | Status | Owner action |
-|---|---|---|
-| Official logo (SVG, light/dark, horizontal, icon, favicon, social) | BLOCKED | Provide the SVG, or a Figma file URL/key the connection can read. Figma folder listing is denied ("Invalid scope"). |
-| Other products: URECE, REA, RVM, Digital Human, website, Developer Platform, Coding Agent UI | BLOCKED | Repository access or paths |
-| Directive repo `aminulislamcontent-bit/alo-ai` vs origin `alolabsnet/alo_api_free` | BLOCKED (discrepancy) | Owner to confirm. No remote was changed. |
-| Migrate views to shared components (Panel, StatusBadge, Alert, TextField, PageHeader, Button) | PARTIAL | Engineering, incremental |
-| Shared table, tabs, dialog, dropdown, toast | MISSING | Engineering. Needs focus trapping and Escape handling. |
-| Page templates (`templates/`) and gallery (`examples/`) | MISSING (README placeholders only) | Engineering |
-| Docs tab strip clipping its last tab | Follow-up | Engineering: add a visible scroll affordance or wrap |
-| Production build captures, keyboard and screen-reader audit, font rendering | NOT TESTED | Engineering with owner network access |
-
-No deployment, DNS, environment, secret, production database, or purchase change was made. No merge and no force-push.
-
-## 8. Rollback
-
-The change is on the feature branch. To revert, use `git revert` on the commit, or restore individual files from `1fa4363`: `src/index.css`, `index.html`, `vite.config.ts`, `server.ts`, `src/App.tsx`, `src/components/*.tsx`, and `tests/webSecurity.test.ts`. Deleting `packages/alo-design-system/` and `docs/brand/` has no effect on runtime code once `src/index.css` and `src/App.tsx` are restored.
+Or revert the single feature commit on `feat/alo-universal-design-system` with `git revert <commit-hash>`. No database migrations, environment secrets, or backend API contracts were modified.

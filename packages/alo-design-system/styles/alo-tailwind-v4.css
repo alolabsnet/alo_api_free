@@ -1,0 +1,31 @@
+/*
+ * ALO Labs Tailwind v4 Theme Bridge
+ * Import after `@import "tailwindcss";` in any Tailwind v4 application.
+ */
+
+@theme {
+  --font-display: var(--alo-font-display, "Plus Jakarta Sans", "Space Grotesk", system-ui, sans-serif);
+  --font-sans: var(--alo-font-sans, "DM Sans", "Inter", system-ui, sans-serif);
+  --font-mono: var(--alo-font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+
+  /* Official ALO Brand Tokens */
+  --color-alo-orange: #F4510B;
+  --color-alo-orange-hover: #DC4607;
+  --color-alo-orange-accessible: #C23E06;
+  --color-alo-blue: #1454B8;
+  --color-alo-blue-hover: #0F459A;
+  --color-alo-navy: #101D50;
+  --color-alo-bg-light: #F6F8FC;
+  --color-alo-bg-dark: #0B1020;
+  --color-alo-surface-dark: #111830;
+  --color-alo-elevated-dark: #17213F;
+  --color-alo-border-light: #E2E8F0;
+  --color-alo-border-dark: #23304F;
+  --color-alo-muted: #64748B;
+
+  /* Semantic Aliases */
+  --color-primary: var(--alo-primary);
+  --color-accent: var(--alo-accent);
+  --color-surface: var(--alo-surface);
+  --color-canvas: var(--alo-bg);
+}
