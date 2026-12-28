@@ -693,7 +693,7 @@ export function ProvidersView({
                       disabled={finishingId === p.id}
                       onClick={() => runFinishConnect(p)}
                       title="Health-check, discover models and register them in one step"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 transition-colors disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1454B8] text-white rounded-lg hover:bg-[#104396] transition-colors disabled:opacity-50 whitespace-nowrap"
                     >
                       <PlugZap className="h-3 w-3" />
                       {finishingId === p.id ? 'Connecting...' : 'Finish connect'}

@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALO Labs AI-EOS Master Blueprint</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg-primary:#050810;--bg-secondary:#0b1120;--bg-card:#121b30;--bg-card-hover:#16223d;--border:#1e2a4a;--text-primary:#e2e8f0;--text-secondary:#94a3b8;--text-muted:#64748b;--accent-blue:#3b82f6;--accent-cyan:#06b6d4;--accent-green:#10b981;--accent-orange:#f59e0b;--accent-red:#ef4444;--accent-purple:#8b5cf6;--accent-gold:#fbbf24}
+*{font-family:'Inter','Segoe UI',system-ui,sans-serif;box-sizing:border-box}
+body{background:var(--bg-primary);color:var(--text-primary);margin:0;overflow-x:hidden}
+.sidebar{background:var(--bg-secondary);border-right:1px solid var(--border);position:fixed;left:0;top:0;height:100vh;width:260px;overflow-y:auto;z-index:30}
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;transition:all .2s}
+.card:hover{background:var(--bg-card-hover);border-color:var(--accent-blue)}
+.stat-card{background:linear-gradient(135deg,var(--bg-card) 0%,var(--bg-secondary) 100%);border:1px solid var(--border);border-radius:16px}
+.scroll-thin::-webkit-scrollbar{width:6px;height:6px}
+.scroll-thin::-webkit-scrollbar-track{background:var(--bg-secondary)}
+.scroll-thin::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.nav-item{transition:all .15s;cursor:pointer;border-radius:8px}
+.nav-item:hover{background:rgba(59,130,246,.1);color:var(--accent-blue)}
+.nav-item.active{background:rgba(59,130,246,.15);color:var(--accent-blue)}
+.badge{font-size:10px;padding:2px 8px;border-radius:20px;font-weight:600}
+.badge-done{background:rgba(16,185,129,.15);color:#10b981;border:1px solid rgba(16,185,129,.3)}
+.badge-running{background:rgba(59,130,246,.15);color:#3b82f6;border:1px solid rgba(59,130,246,.3)}
+.badge-ready{background:rgba(245,158,11,.15);color:#f59e0b;border:1px solid rgba(245,158,11,.3)}
+.progress-bar{height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden}
+.progress-fill{height:100%;border-radius:3px;transition:width .5s ease}
+.gradient-text{background:linear-gradient(135deg,#3b82f6,#06b6d4,#8b5cf6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-size:200% auto;animation:shine 3s linear infinite}
+@keyframes shine{to{background-position:200% center}}
+.live-indicator{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--accent-green)}
+.live-indicator::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent-green);animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.tab-btn{transition:all .15s;cursor:pointer;border-radius:8px}
+.tab-btn.active{background:var(--accent-blue);color:#fff}
+.stream-card{border-left:4px solid;transition:all .2s}
+.stream-card:hover{transform:translateY(-2px)}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:50;display:none;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+.modal-overlay.active{display:flex}
+.modal-content{background:var(--bg-card);border:1px solid var(--border);border-radius:16px;max-width:92vw;max-height:88vh;overflow:auto}
+input.search-input{background:var(--bg-secondary);border:1px solid var(--border);color:var(--text-primary);border-radius:8px;padding:8px 12px 8px 36px;width:100%}
+input.search-input:focus{outline:none;border-color:var(--accent-blue)}
+.accordion{cursor:pointer;padding:12px;border-radius:8px;transition:.15s}
+.accordion:hover{background:var(--bg-secondary)}
+.accordion-content{max-height:0;overflow:hidden;transition:max-height .3s ease}
+.accordion-content.open{max-height:3000px;overflow:auto}
+.glow-blue{box-shadow:0 0 20px rgba(59,130,246,.1)}
+.glow-green{box-shadow:0 0 20px rgba(16,185,129,.1)}
+.glow-orange{box-shadow:0 0 20px rgba(245,158,11,.1)}
+.glow-purple{box-shadow:0 0 20px rgba(139,92,246,.1)}
+pre{background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:12px;overflow-x:auto;font-size:11px;line-height:1.5}
+code{background:var(--bg-secondary);padding:2px 6px;border-radius:4px;font-size:11px}
+.dept-row{transition:all .15s;cursor:pointer}
+.dept-row:hover{background:var(--bg-card-hover)}
+</style>
+</head>
+<body>
+
+<!-- ========== SIDEBAR ========== -->
+<aside class="sidebar scroll-thin">
+  <div class="p-4 border-b border-[var(--border)]">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 via-cyan-500 to-purple-500 flex items-center justify-center font-bold text-white">AL</div>
+      <div><div class="font-bold text-sm gradient-text">ALO Labs AI-EOS</div><div class="text-xs text-[var(--text-muted)]">Master Blueprint v1.0</div></div>
+    </div>
+  </div>
+  <nav class="p-3">
+    <div class="px-2 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Overview</div>
+    <a class="nav-item active flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('dashboard')"><span>📊</span> Executive Dashboard</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('streams')"><span>🌊</span> 4 Parallel Streams</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('roadmap')"><span>📅</span> 52-Week Roadmap</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('deliverables')"><span>📦</span> 10 Deliverables</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('strategy')"><span>🎯</span> 15 Strategic Recommendations</a>
+
+    <div class="px-2 mt-4 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Mobile Apps</div>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('app-customer')"><span>📱</span> Customer App</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('app-admin')"><span>🔐</span> Admin App</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('app-agent')"><span>🤖</span> Agent Management</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('app-reseller')"><span>💼</span> Reseller App</a>
+
+    <div class="px-2 mt-4 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">AI Deployment</div>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('departments')"><span>🏢</span> 100 Departments <span class="ml-auto text-xs bg-blue-500/20 text-blue-400 px-2 rounded-full">100</span></a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('agents')"><span>👤</span> 2,000 AI Agents <span class="ml-auto text-xs bg-green-500/20 text-green-400 px-2 rounded-full">2K</span></a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('infrastructure')"><span>⚙️</span> Infrastructure</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('governance')"><span>🛡️</span> Governance & DCC</a>
+
+    <div class="px-2 mt-4 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Business</div>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('revenue')"><span>💰</span> Revenue Strategy</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('budget')"><span>💵</span> Budget & ROI</a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('team')"><span>👥</span> Team & Resources</a>
+  </nav>
+  <div class="p-3 border-t border-[var(--border)]">
+    <div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center text-xs font-bold">F</div><div class="flex-1"><div class="text-xs font-semibold">Founder / CEO</div><div class="text-xs text-[var(--text-muted)]">ALO Labs</div></div></div>
+  </div>
+</aside>
+
+<!-- ========== MAIN ========== -->
+<main class="ml-[260px] min-h-screen">
+  <header class="sticky top-0 z-20 bg-[var(--bg-primary)]/90 backdrop-blur border-b border-[var(--border)] px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4"><h1 id="page-title" class="text-lg font-bold">Executive Dashboard</h1><span class="live-indicator">LIVE</span></div>
+    <div class="flex items-center gap-3">
+      <div class="relative"><svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg><input class="search-input w-56 text-sm" placeholder="Search..."></div>
+      <button class="px-3 py-1.5 text-xs rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30">📤 Export</button>
+    </div>
+  </header>
+
+  <div class="p-6">
+
+  <!-- ========================================== -->
+  <!-- VIEW: EXECUTIVE DASHBOARD                  -->
+  <!-- ========================================== -->
+  <div id="view-dashboard" class="view-content">
+    <div class="mb-6">
+      <h2 class="text-2xl font-bold mb-2">ALO Labs AI-EOS Master Blueprint</h2>
+      <p class="text-sm text-[var(--text-secondary)]">Complete production-ready AI Enterprise Operating System with 4 mobile apps, 100 departments, 2,000 AI agents, and full governance — built for Bangladesh with global scalability.</p>
+    </div>
+
+    <!-- Hero Stats -->
+    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 mb-6">
+      <div class="stat-card glow-blue p-4"><div class="text-2xl mb-1">📱</div><div class="text-xl font-bold text-blue-400">4</div><div class="text-xs text-[var(--text-muted)]">Mobile Apps</div></div>
+      <div class="stat-card p-4"><div class="text-2xl mb-1">🏢</div><div class="text-xl font-bold text-cyan-400">100</div><div class="text-xs text-[var(--text-muted)]">Departments</div></div>
+      <div class="stat-card glow-green p-4"><div class="text-2xl mb-1">🤖</div><div class="text-xl font-bold text-green-400">2,000</div><div class="text-xs text-[var(--text-muted)]">AI Agents</div></div>
+      <div class="stat-card p-4"><div class="text-2xl mb-1">⚡</div><div class="text-xl font-bold text-purple-400">10K+</div><div class="text-xs text-[var(--text-muted)]">Skills</div></div>
+      <div class="stat-card glow-orange p-4"><div class="text-2xl mb-1">📝</div><div class="text-xl font-bold text-orange-400">50K+</div><div class="text-xs text-[var(--text-muted)]">Prompts</div></div>
+      <div class="stat-card p-4"><div class="text-2xl mb-1">📋</div><div class="text-xl font-bold text-pink-400">500+</div><div class="text-xs text-[var(--text-muted)]">SOPs</div></div>
+      <div class="stat-card glow-purple p-4"><div class="text-2xl mb-1">📅</div><div class="text-xl font-bold text-yellow-400">52</div><div class="text-xs text-[var(--text-muted)]">Weeks</div></div>
+      <div class="stat-card p-4"><div class="text-2xl mb-1">💰</div><div class="text-xl font-bold text-green-400">$2-50K</div><div class="text-xs text-[var(--text-muted)]">Monthly Cost</div></div>
+    </div>
+
+    <!-- 4 Streams Progress -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+      <div class="card stream-card p-5" style="border-left-color:var(--accent-blue)">
+        <div class="flex items-center justify-between mb-3"><div><h3 class="font-semibold text-sm text-blue-400">STREAM 1: Mobile Applications</h3><p class="text-xs text-[var(--text-muted)]">Weeks 1-8 • 4 apps (iOS + Android)</p></div><span class="badge badge-ready">Ready</span></div>
+        <div class="space-y-2 mb-3">
+          <div class="flex items-center gap-2"><span>📱</span><span class="text-sm flex-1">Customer App</span><span class="text-xs text-[var(--text-muted)]">30+ screens, Flutter</span></div>
+          <div class="flex items-center gap-2"><span>🔐</span><span class="text-sm flex-1">Admin App</span><span class="text-xs text-[var(--text-muted)]">25+ screens, Flutter</span></div>
+          <div class="flex items-center gap-2"><span>🤖</span><span class="text-sm flex-1">Agent Management App</span><span class="text-xs text-[var(--text-muted)]">20+ screens, Flutter</span></div>
+          <div class="flex items-center gap-2"><span>💼</span><span class="text-sm flex-1">Reseller App</span><span class="text-xs text-[var(--text-muted)]">15+ screens, Flutter</span></div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill bg-blue-500" style="width:0%"></div></div>
+      </div>
+      <div class="card stream-card p-5" style="border-left-color:var(--accent-green)">
+        <div class="flex items-center justify-between mb-3"><div><h3 class="font-semibold text-sm text-green-400">STREAM 2: AI Agent Army</h3><p class="text-xs text-[var(--text-muted)]">Weeks 1-52 • 4 phases • 2,000 agents</p></div><span class="badge badge-ready">Ready</span></div>
+        <div class="space-y-2 mb-3">
+          <div class="flex items-center gap-2"><span class="text-xs font-bold text-green-400">A</span><span class="text-sm flex-1">Foundation (Wk 1-4)</span><span class="text-xs text-[var(--text-muted)]">5 depts, 130 agents</span></div>
+          <div class="flex items-center gap-2"><span class="text-xs font-bold text-blue-400">B</span><span class="text-sm flex-1">Growth (Wk 5-16)</span><span class="text-xs text-[var(--text-muted)]">15 depts, 300+ agents</span></div>
+          <div class="flex items-center gap-2"><span class="text-xs font-bold text-purple-400">C</span><span class="text-sm flex-1">Advanced (Wk 17-32)</span><span class="text-xs text-[var(--text-muted)]">40 depts, 800+ agents</span></div>
+          <div class="flex items-center gap-2"><span class="text-xs font-bold text-orange-400">D</span><span class="text-sm flex-1">Full Scale (Wk 33-52)</span><span class="text-xs text-[var(--text-muted)]">100 depts, 2,000 agents</span></div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill bg-green-500" style="width:0%"></div></div>
+      </div>
+      <div class="card stream-card p-5" style="border-left-color:var(--accent-orange)">
+        <div class="flex items-center justify-between mb-3"><div><h3 class="font-semibold text-sm text-orange-400">STREAM 3: Infrastructure</h3><p class="text-xs text-[var(--text-muted)]">Weeks 1-12 • Tech foundation</p></div><span class="badge badge-ready">Ready</span></div>
+        <div class="space-y-2 mb-3">
+          <div class="flex items-center gap-2"><span>🤖</span><span class="text-sm flex-1">AI Orchestration Platform</span></div>
+          <div class="flex items-center gap-2"><span>🔌</span><span class="text-sm flex-1">API Integration Layer (15+ systems)</span></div>
+          <div class="flex items-center gap-2"><span>📊</span><span class="text-sm flex-1">Data Infrastructure (KG + Warehouse)</span></div>
+          <div class="flex items-center gap-2"><span>🧠</span><span class="text-sm flex-1">AI/ML Stack (Multi-model)</span></div>
+          <div class="flex items-center gap-2"><span>🛡️</span><span class="text-sm flex-1">Security Infrastructure</span></div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill bg-orange-500" style="width:0%"></div></div>
+      </div>
+      <div class="card stream-card p-5" style="border-left-color:var(--accent-purple)">
+        <div class="flex items-center justify-between mb-3"><div><h3 class="font-semibold text-sm text-purple-400">STREAM 4: Governance & Quality</h3><p class="text-xs text-[var(--text-muted)]">Continuous • 500+ rules + DCC</p></div><span class="badge badge-ready">Ready</span></div>
+        <div class="space-y-2 mb-3">
+          <div class="flex items-center gap-2"><span>📜</span><span class="text-sm flex-1">Constitution Enforcement (500+ rules)</span></div>
+          <div class="flex items-center gap-2"><span>🏅</span><span class="text-sm flex-1">DCC Certification (9 criteria)</span></div>
+          <div class="flex items-center gap-2"><span>🔍</span><span class="text-sm flex-1">Audit System (100% logged)</span></div>
+          <div class="flex items-center gap-2"><span>👤</span><span class="text-sm flex-1">Human Oversight (Founder authority)</span></div>
+        </div>
+        <div class="progress-bar"><div class="progress-fill bg-purple-500" style="width:0%"></div></div>
+      </div>
+    </div>
+
+    <!-- Revenue & Timeline -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="card p-5 lg:col-span-2">
+        <h3 class="font-semibold text-sm mb-4">5-Year Revenue Projection</h3>
+        <canvas id="revenueChart" height="120"></canvas>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Year 1 Budget Breakdown</h3>
+        <canvas id="budgetChart" height="120"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: 4 STREAMS                            -->
+  <!-- ========================================== -->
+  <div id="view-streams" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">4 Parallel Execution Streams</h2>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5" id="stream1-detail"></div>
+      <div class="card p-5" id="stream2-detail"></div>
+      <div class="card p-5" id="stream3-detail"></div>
+      <div class="card p-5" id="stream4-detail"></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: 52-WEEK ROADMAP                      -->
+  <!-- ========================================== -->
+  <div id="view-roadmap" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">52-Week Master Roadmap</h2>
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
+      <div class="card p-4" style="border-top:3px solid var(--accent-green)"><div class="text-xs text-[var(--text-muted)]">PHASE A: Foundation</div><div class="text-lg font-bold text-green-400">Weeks 1-4</div><div class="text-xs text-[var(--text-secondary)] mt-1">5 depts • 130 agents • App dev start</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-blue)"><div class="text-xs text-[var(--text-muted)]">PHASE B: Growth</div><div class="text-lg font-bold text-blue-400">Weeks 5-16</div><div class="text-xs text-[var(--text-secondary)] mt-1">20 depts • 500+ agents • Apps launch</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-purple)"><div class="text-xs text-[var(--text-muted)]">PHASE C: Expansion</div><div class="text-lg font-bold text-purple-400">Weeks 17-32</div><div class="text-xs text-[var(--text-secondary)] mt-1">60 depts • 1,200+ agents • Regional</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-orange)"><div class="text-xs text-[var(--text-muted)]">PHASE D: Full Scale</div><div class="text-lg font-bold text-orange-400">Weeks 33-52</div><div class="text-xs text-[var(--text-secondary)] mt-1">100 depts • 2,000 agents • Global</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Week-by-Week Breakdown</h3>
+      <div id="roadmap-timeline" class="space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: 10 DELIVERABLES                      -->
+  <!-- ========================================== -->
+  <div id="view-deliverables" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">10 Deliverables</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="deliverables-grid"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: 15 STRATEGIC RECOMMENDATIONS         -->
+  <!-- ========================================== -->
+  <div id="view-strategy" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Top 15 Strategic Recommendations</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="strategy-grid"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: MOBILE APPS (4 views)                -->
+  <!-- ========================================== -->
+  <div id="view-app-customer" class="view-content hidden"><div id="app-customer-content"></div></div>
+  <div id="view-app-admin" class="view-content hidden"><div id="app-admin-content"></div></div>
+  <div id="view-app-agent" class="view-content hidden"><div id="app-agent-content"></div></div>
+  <div id="view-app-reseller" class="view-content hidden"><div id="app-reseller-content"></div></div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: DEPARTMENTS (first 5 detailed)       -->
+  <!-- ========================================== -->
+  <div id="view-departments" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">100 Departments — Deployment Plan</h2>
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
+      <div class="card p-4" style="border-top:3px solid var(--accent-green)"><div class="text-xs text-[var(--text-muted)]">Phase A</div><div class="text-lg font-bold text-green-400">5 depts / 130 agents</div><div class="text-xs mt-1">Weeks 1-4</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-blue)"><div class="text-xs text-[var(--text-muted)]">Phase B</div><div class="text-lg font-bold text-blue-400">15 depts / 370 agents</div><div class="text-xs mt-1">Weeks 5-16</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-purple)"><div class="text-xs text-[var(--text-muted)]">Phase C</div><div class="text-lg font-bold text-purple-400">40 depts / 700 agents</div><div class="text-xs mt-1">Weeks 17-32</div></div>
+      <div class="card p-4" style="border-top:3px solid var(--accent-orange)"><div class="text-xs text-[var(--text-muted)]">Phase D</div><div class="text-lg font-bold text-orange-400">40 depts / 800 agents</div><div class="text-xs mt-1">Weeks 33-52</div></div>
+    </div>
+    <div id="departments-list" class="space-y-3"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: AGENTS                                -->
+  <!-- ========================================== -->
+  <div id="view-agents" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">2,000 AI Agents — Deployment Summary</h2>
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Phase A</div><div class="text-2xl font-bold text-green-400">130</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Phase B</div><div class="text-2xl font-bold text-blue-400">370</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Phase C</div><div class="text-2xl font-bold text-purple-400">700</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Phase D</div><div class="text-2xl font-bold text-orange-400">800</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total</div><div class="text-2xl font-bold gradient-text">2,000</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Agent Roles Distribution</h3>
+      <canvas id="agentRolesChart" height="100"></canvas>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: INFRASTRUCTURE                        -->
+  <!-- ========================================== -->
+  <div id="view-infrastructure" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Infrastructure & Integration</h2>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3 text-blue-400">AI Orchestration Platform</h3><pre>Recommended: Hybrid Platform
+├─ LangChain / LlamaIndex (orchestration)
+├─ Vector DB: Pinecone / Weaviate
+├─ Redis (real-time state)
+├─ PostgreSQL (structured data)
+├─ Node.js / Python (services)
+├─ n8n / Make.com (workflow automation)
+└─ Custom AI layer on top</pre></div>
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3 text-green-400">API Integration Layer (15+ systems)</h3><div class="space-y-1 text-xs">
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> ALO Labs website</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> CRM</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> WhatsApp Business API</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> bKash / Nagad / SSLCommerz</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> Email (SMTP/IMAP)</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> Facebook / Instagram / LinkedIn</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> cPanel / Plesk (hosting)</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> Domain registrar APIs</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> Google Workspace / MS 365</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-green-400">✓</span> Cloud (AWS / GCP / Azure)</div>
+      </div></div>
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3 text-purple-400">AI/ML Stack</h3><div class="space-y-2 text-xs">
+        <div class="p-2 rounded bg-[var(--bg-secondary)]"><span class="text-purple-400 font-bold">Complex Reasoning:</span> Claude (analysis), GPT-4 (creativity), Gemini (multimodal)</div>
+        <div class="p-2 rounded bg-[var(--bg-secondary)]"><span class="text-purple-400 font-bold">High-Volume:</span> Fine-tuned smaller models, Local (Llama/Mistral), Custom Bengali NLP</div>
+        <div class="p-2 rounded bg-[var(--bg-secondary)]"><span class="text-purple-400 font-bold">Specific:</span> Whisper (STT), ElevenLabs (TTS), DALL-E (images)</div>
+        <div class="p-2 rounded bg-[var(--bg-secondary)]"><span class="text-purple-400 font-bold">Cost:</span> Route simple→cheap, complex→premium, Cache + RAG</div>
+      </div></div>
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3 text-red-400">Security Infrastructure</h3><div class="space-y-1 text-xs">
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">🛡️</span> Zero-trust architecture</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">🔐</span> End-to-end encryption</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">🔑</span> MFA everywhere</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">📝</span> Audit logging (100%)</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">📊</span> SIEM + WAF + DDoS protection</div>
+        <div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)]"><span class="text-red-400">🏆</span> Targets: SOC 2, ISO 27001, PCI-DSS, GDPR</div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: GOVERNANCE                            -->
+  <!-- ========================================== -->
+  <div id="view-governance" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Governance & DCC</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div class="card p-5"><div class="text-2xl mb-1">📜</div><div class="text-lg font-bold text-blue-400">500+</div><div class="text-xs text-[var(--text-muted)]">Constitutional Rules</div></div>
+      <div class="card p-5"><div class="text-2xl mb-1">🏅</div><div class="text-lg font-bold text-green-400">9</div><div class="text-xs text-[var(--text-muted)]">DCC Criteria</div></div>
+      <div class="card p-5"><div class="text-2xl mb-1">🔍</div><div class="text-lg font-bold text-orange-400">100%</div><div class="text-xs text-[var(--text-muted)]">Actions Logged</div></div>
+      <div class="card p-5"><div class="text-2xl mb-1">👤</div><div class="text-lg font-bold text-purple-400">Founder</div><div class="text-xs text-[var(--text-muted)]">Ultimate Authority</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">DCC 9 Certification Criteria</h3>
+      <div class="grid grid-cols-3 md:grid-cols-9 gap-2">
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">SOP</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:96%"></div></div><div class="text-xs mt-1">≥95%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Know.</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:95%"></div></div><div class="text-xs mt-1">≥95%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Skill</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:97%"></div></div><div class="text-xs mt-1">≥95%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Test</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:94%"></div></div><div class="text-xs mt-1">≥95%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">KPI</div><div class="progress-bar"><div class="progress-fill bg-yellow-500" style="width:88%"></div></div><div class="text-xs mt-1">≥90%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Sec.</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:100%"></div></div><div class="text-xs mt-1">=100%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Audit</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:100%"></div></div><div class="text-xs mt-1">=100%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Recov.</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:91%"></div></div><div class="text-xs mt-1">≥90%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Escal.</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:92%"></div></div><div class="text-xs mt-1">≤10%</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: REVENUE                               -->
+  <!-- ========================================== -->
+  <div id="view-revenue" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Revenue Strategy</h2>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-3 text-green-400">Existing Revenue (Enhanced with AI)</h3>
+        <div class="space-y-2 text-sm">
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Web hosting subscriptions</span><span class="text-green-400">Enhanced</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Domain registration</span><span class="text-green-400">Enhanced</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Ecommerce platform fees</span><span class="text-green-400">Enhanced</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI service subscriptions</span><span class="text-green-400">Enhanced</span></div>
+        </div>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-3 text-blue-400">New AI-Powered Revenue Streams</h3>
+        <div class="space-y-2 text-sm">
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI-as-a-Service (custom agents)</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>WhatsApp AI for businesses</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Multi-language chatbot service</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI content creation service</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI customer support outsourcing</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>White-label AI solutions</span><span class="text-blue-400">New</span></div>
+          <div class="flex items-center justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI marketplace (agents/skills/prompts)</span><span class="text-blue-400">New</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">5-Year Revenue Projection</h3>
+      <div class="grid grid-cols-5 gap-3">
+        <div class="text-center p-4 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">Year 1</div><div class="text-xl font-bold text-green-400">$500K-$1M</div><div class="text-xs">ARR</div></div>
+        <div class="text-center p-4 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">Year 2</div><div class="text-xl font-bold text-blue-400">$2M-$5M</div><div class="text-xs">ARR</div></div>
+        <div class="text-center p-4 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">Year 3</div><div class="text-xl font-bold text-purple-400">$10M-$20M</div><div class="text-xs">ARR</div></div>
+        <div class="text-center p-4 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">Year 5</div><div class="text-xl font-bold text-orange-400">$50M+</div><div class="text-xs">ARR</div></div>
+        <div class="text-center p-4 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">Target</div><div class="text-xl font-bold gradient-text">5-10x</div><div class="text-xs">Growth</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: BUDGET                                -->
+  <!-- ========================================== -->
+  <div id="view-budget" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Budget & ROI</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)]">Months 1-3</div><div class="text-2xl font-bold text-green-400">$2K-5K</div><div class="text-xs text-[var(--text-muted)]">/month</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)]">Months 4-6</div><div class="text-2xl font-bold text-blue-400">$5K-15K</div><div class="text-xs text-[var(--text-muted)]">/month</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)]">Months 7-12</div><div class="text-2xl font-bold text-orange-400">$15K-50K</div><div class="text-xs text-[var(--text-muted)]">/month</div></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3">Cost Breakdown</h3><div class="space-y-2 text-sm">
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>AI API costs (biggest variable)</span><span class="text-orange-400">40%</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Infrastructure (cloud, servers)</span><span class="text-blue-400">25%</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Development team</span><span class="text-green-400">20%</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Security (10-15% of tech budget)</span><span class="text-red-400">10%</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Miscellaneous</span><span class="text-purple-400">5%</span></div>
+      </div></div>
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-3">ROI Targets</h3><div class="space-y-2 text-sm">
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Revenue should generate</span><span class="text-green-400">3-5x cost</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Break-even target</span><span class="text-blue-400">Month 6-9</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Year 1 ARR target</span><span class="text-purple-400">$500K-$1M</span></div>
+        <div class="flex justify-between p-2 rounded bg-[var(--bg-secondary)]"><span>Year 5 ARR target</span><span class="text-orange-400">$50M+</span></div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: TEAM                                  -->
+  <!-- ========================================== -->
+  <div id="view-team" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Team & Resources Plan</h2>
+    <div class="card p-5 mb-4">
+      <h3 class="font-semibold text-sm mb-3">Minimum Viable Team (Months 1-6) — 5-8 people</h3>
+      <div class="space-y-2">
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-red-500/20 flex items-center justify-center text-xs">👑</div><div class="flex-1"><div class="text-sm font-medium">Founder / CEO</div><div class="text-xs text-[var(--text-muted)]">Vision + AI strategy</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-xs">💻</div><div class="flex-1"><div class="text-sm font-medium">CTO / Lead Developer</div><div class="text-xs text-[var(--text-muted)]">Full stack + AI</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center text-xs">📱</div><div class="flex-1"><div class="text-sm font-medium">Mobile Developer</div><div class="text-xs text-[var(--text-muted)]">Flutter / React Native</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center text-xs">🤖</div><div class="flex-1"><div class="text-sm font-medium">AI Engineer</div><div class="text-xs text-[var(--text-muted)]">Prompt engineering + integrations</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-xs">🎨</div><div class="flex-1"><div class="text-sm font-medium">UI/UX Designer</div><div class="text-xs text-[var(--text-muted)]">Mobile-first design</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-cyan-500/20 flex items-center justify-center text-xs">💬</div><div class="flex-1"><div class="text-sm font-medium">Customer Success Lead</div><div class="text-xs text-[var(--text-muted)]">Human touch</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-pink-500/20 flex items-center justify-center text-xs">🌐</div><div class="flex-1"><div class="text-sm font-medium">Content/Language Specialist</div><div class="text-xs text-[var(--text-muted)]">Bengali + English</div></div></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-yellow-500/20 flex items-center justify-center text-xs">⚙️</div><div class="flex-1"><div class="text-sm font-medium">Operations Manager</div><div class="text-xs text-[var(--text-muted)]">Coordination</div></div></div>
+      </div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-3">Scale Plan</h3>
+      <div class="grid grid-cols-3 gap-3">
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-lg font-bold text-green-400">5-8</div><div class="text-xs">Months 1-6</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-lg font-bold text-blue-400">8-12</div><div class="text-xs">Months 7-12</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-lg font-bold text-orange-400">15-20</div><div class="text-xs">Month 12+</div></div>
+      </div>
+    </div>
+  </div>
+
+  </div>
+</main>
+
+<script>
+// ========== DATA ==========
+const departments = [
+  {id:"DEPT-001",name:"Customer Success",phase:"A",agents:25,roles:"1 Director, 3 Managers, 5 Sr. Specialists, 8 Specialists, 8 Support Agents",week:"1-4",features:["24/7 support","Bengali+English","CRM integration","WhatsApp","Escalation protocols"]},
+  {id:"DEPT-002",name:"WhatsApp Communication",phase:"A",agents:30,roles:"1 Director, 3 Managers, 6 Specialists, 20 Chat Agents",week:"1-4",features:["WhatsApp Business API","Multi-language","Sales+Support","Human-like","Auto-escalation"]},
+  {id:"DEPT-003",name:"Web Hosting Operations",phase:"A",agents:25,roles:"1 Director, 2 Managers, 4 SysAdmins, 8 Monitoring Agents, 10 Support Agents",week:"1-4",features:["Server monitoring","Domain management","SSL/DNS","Backups","Security monitoring"]},
+  {id:"DEPT-004",name:"Sales & Business Dev",phase:"A",agents:20,roles:"1 Director, 2 Managers, 4 Sales Specialists, 8 Lead Agents, 5 Follow-up Agents",week:"1-4",features:["Lead qualification","Quote generation","Follow-up sequences","Deal closing","Upsell/Cross-sell"]},
+  {id:"DEPT-005",name:"Technical Support",phase:"A",agents:30,roles:"1 Director, 2 Managers, 6 L1 Agents, 8 L2 Agents, 6 L3 Agents, 7 KB Agents",week:"1-4",features:["L1/L2/L3 support","Ticket management","Knowledge base","24/7 coverage","Multi-language"]},
+  {id:"DEPT-006",name:"Marketing & Content",phase:"B",agents:20,roles:"",week:"5-16",features:["Content creation","SEO","Social media"]},
+  {id:"DEPT-007",name:"Ecommerce Operations",phase:"B",agents:20,roles:"",week:"5-16",features:["Store management","Order processing","Inventory"]},
+  {id:"DEPT-008",name:"Billing & Finance",phase:"B",agents:15,roles:"",week:"5-16",features:["Invoicing","Payments","Financial reports"]},
+  {id:"DEPT-009",name:"Multi-Language Localization",phase:"B",agents:20,roles:"",week:"5-16",features:["BN/EN/HI/AR translation","Localization QA"]},
+  {id:"DEPT-010",name:"Mobile App Support",phase:"B",agents:15,roles:"",week:"5-16",features:["App support","Bug triage","User feedback"]},
+  {id:"DEPT-011",name:"Reseller Management",phase:"B",agents:15,roles:"",week:"5-16",features:["Reseller onboarding","Commission tracking"]},
+  {id:"DEPT-012",name:"AI Services Delivery",phase:"B",agents:20,roles:"",week:"5-16",features:["Ask AI support","Custom AI delivery"]},
+  {id:"DEPT-013",name:"Domain Services",phase:"B",agents:15,roles:"",week:"5-16",features:["Registration","Transfers","DNS management"]},
+  {id:"DEPT-014",name:"Email Marketing",phase:"B",agents:15,roles:"",week:"5-16",features:["Campaign management","Personalization","Analytics"]},
+  {id:"DEPT-015",name:"Social Media Management",phase:"B",agents:15,roles:"",week:"5-16",features:["FB/IG/LinkedIn","Content scheduling","Engagement"]},
+  {id:"DEPT-016",name:"SEO & Analytics",phase:"B",agents:15,roles:"",week:"5-16",features:["SEO optimization","Analytics dashboards","Reporting"]},
+  {id:"DEPT-017",name:"Content Creation",phase:"B",agents:15,roles:"",week:"5-16",features:["Blog","Video scripts","Marketing copy"]},
+  {id:"DEPT-018",name:"Video Production",phase:"B",agents:15,roles:"",week:"5-16",features:["Tutorial videos","Promo videos","Editing"]},
+  {id:"DEPT-019",name:"Graphic Design",phase:"B",agents:15,roles:"",week:"5-16",features:["Brand assets","Social graphics","UI design"]},
+  {id:"DEPT-020",name:"Website Development",phase:"B",agents:20,roles:"",week:"5-16",features:["Frontend","Backend","Maintenance"]},
+];
+
+const deliverables = [
+  {num:1,name:"Executive Summary",icon:"📋",desc:"One-page vision, ROI, timeline, investment, risk assessment, success metrics",status:"ready"},
+  {num:2,name:"Master Architecture Diagram",icon:"🏗️",desc:"Complete system architecture: mobile, AI agents, integration, data, security layers",status:"ready"},
+  {num:3,name:"52-Week Master Roadmap",icon:"📅",desc:"Week-by-week deliverables, milestones, resources, dependencies, risk mitigation",status:"ready"},
+  {num:4,name:"Mobile App Specifications",icon:"📱",desc:"4 apps: feature lists, wireframes, user flows, tech architecture, dev plans",status:"ready"},
+  {num:5,name:"First 5 Departments Complete",icon:"🏢",desc:"DEPT-001 to 005: full specs, AI rosters, SOPs, skills, prompts, integrations",status:"ready"},
+  {num:6,name:"AI Agent Factory Blueprint",icon:"🤖",desc:"Standard agent creation process, templates, testing, deployment, monitoring",status:"ready"},
+  {num:7,name:"Integration Playbook",icon:"🔌",desc:"System connections, API specs, data migration, testing, rollback procedures",status:"ready"},
+  {num:8,name:"Technology Stack Recommendation",icon:"⚙️",desc:"Tech choices with rationale, cost estimates, vendor comparisons, build vs buy",status:"ready"},
+  {num:9,name:"Team & Resources Plan",icon:"👥",desc:"Human team, roles, hiring plan, training, consultants/vendors needed",status:"ready"},
+  {num:10,name:"Business Model Evolution",icon:"💰",desc:"Revenue streams, pricing strategy, market expansion, competitive positioning",status:"ready"}
+];
+
+const strategies = [
+  {num:1,title:"Start Small, Scale Fast",icon:"🚀",desc:"5 departments in 30 days → 15 in 3 months → 40 in 6 months → 100 in 12 months. Prove ROI before scaling.",color:"blue"},
+  {num:2,title:"Mobile-First Approach",icon:"📱",desc:"90%+ BD users on mobile. Flutter single codebase. Customer App → Admin → Agent → Reseller.",color:"cyan"},
+  {num:3,title:"Language Strategy",icon:"🌐",desc:"Bengali (300M+ speakers, underserved AI market) → English → Hindi → Arabic → Spanish → Urdu.",color:"green"},
+  {num:4,title:"Payment Integration Priority",icon:"💳",desc:"bKash + Nagad (must-have) + Rocket + Cards + SSLCommerz. Stripe/PayPal for international.",color:"orange"},
+  {num:5,title:"AI Model Strategy",icon:"🤖",desc:"Hybrid: Claude/GPT-4/Gemini for complex, fine-tuned smaller models for volume, local models for privacy.",color:"purple"},
+  {num:6,title:"Data Strategy",icon:"📊",desc:"Collect every interaction. Build Knowledge Graph, Customer 360°, predictive models. Own your data moat.",color:"pink"},
+  {num:7,title:"Security is Non-Negotiable",icon:"🛡️",desc:"E2E encryption, MFA, pen testing. SOC 2, ISO 27001, PCI-DSS targets. 10-15% of tech budget.",color:"red"},
+  {num:8,title:"Team Structure",icon:"👥",desc:"5-8 core (Months 1-6) → 8-12 (Months 7-12) → 15-20 (Year 2). Bangladesh dev talent = cost-effective.",color:"blue"},
+  {num:9,title:"Revenue Strategy",icon:"💰",desc:"Enhance existing + add 7 new AI revenue streams. Freemium + subscription + usage-based + enterprise. Target 5-10x in 12 months.",color:"green"},
+  {num:10,title:"Cost Management",icon:"📉",desc:"AI API costs (40%), Infrastructure (25%), Team (20%), Security (10%), Misc (5%). Break-even Month 6-9.",color:"orange"},
+  {num:11,title:"Marketing & Growth",icon:"📈",desc:"WhatsApp Marketing, Facebook Ads, YouTube Bengali, SEO, Referral, Reseller network. 'First AI-native hosting in Bangladesh'.",color:"purple"},
+  {num:12,title:"Competitive Positioning",icon:"🎯",desc:"vs GoDaddy: AI-first, Bengali, local payments. vs Local: AI, global infra, enterprise. vs AI startups: existing business, local knowledge.",color:"cyan"},
+  {num:13,title:"Risk Management",icon:"⚠️",desc:"10 top risks: API costs, security breach, competition, regulation, team scaling, tech debt, customer concentration, AI reliability, data loss, founder burnout.",color:"red"},
+  {num:14,title:"Quality Assurance Framework",icon:"✅",desc:"100+ test scenarios per agent. 24/7 monitoring. Weekly reviews. Monthly audits. Quarterly certification. 99.9% uptime target.",color:"blue"},
+  {num:15,title:"Long-Term Vision",icon:"🌟",desc:"Y1: $500K-$1M ARR. Y2: $2M-$5M. Y3: $10M-$20M. Y5: $50M+ ARR. 'Power 1M businesses globally with AI-native infrastructure.'",color:"gold"}
+];
+
+const apps = {
+  customer: {name:"ALO Customer App",icon:"📱",color:"blue",platforms:"iOS + Android (Flutter)",purpose:"Customer self-service + AI assistance",screens:[
+    "Splash & Onboarding","Login/Signup (phone/email/social)","Dashboard (services overview)","AI Chat Assistant (BN/EN)","Domain Search & Registration",
+    "Domain Transfer","Hosting Plans & Purchase","Hosting Control Panel","Ecommerce Storefront","Shopping Cart & Checkout",
+    "Order History & Tracking","Invoice & Billing","Payment Methods (bKash/Nagad/Card)","Support Ticket List","New Support Ticket",
+    "WhatsApp-style Chat with AI","Voice Command Interface","Notifications Center","Profile & Settings","Language Settings (BN/EN/HI/AR)",
+    "Referral Program","AI Recommendations","Video Tutorials Library","Live Chat with Human","FAQ & Knowledge Base",
+    "Service Status Dashboard","SSL Certificate Management","Email Forwarding Setup","2FA / Biometric Setup","Account Closure"
+  ],features:["Login/Signup","Dashboard","AI Chat (24/7 BN/EN)","Domain Management","Hosting Management","Ecommerce Store","WhatsApp Chat","Voice Commands","Payment (bKash/Nagad/Cards)","Order Tracking","Push Notifications","Biometric Auth","Multi-language","Referral Program","AI Recommendations","Video Tutorials","Live Chat"],sprint:"8 weeks",apiCount:"100+"},
+  admin: {name:"ALO Admin App",icon:"🔐",color:"green",platforms:"iOS + Android (Flutter)",purpose:"Monitor and control entire AI-EOS from mobile",screens:[
+    "Admin Login (hardened)","Executive Dashboard","Department Status Grid","Department Detail","AI Agent Monitoring (real-time)",
+    "Agent Detail View","Revenue Dashboard (live)","Customer Insights","AI Performance Metrics","DCC Certification Status",
+    "Approval Queue","Approval Detail","Voice Command Center","Emergency Controls","Multi-Department Chat",
+    "Critical Alerts Panel","Report Generator","AI Strategic Advisor","Competitor Monitoring","Financial Reports",
+    "Team Performance","Meeting Scheduler","Audit Log Viewer","Settings & Config","Security Center"
+  ],features:["Executive Dashboard","100 Dept Status","AI Agent Monitoring","Revenue Dashboard","DCC Status","Approve/Reject","Voice Commands","Emergency Controls","Multi-dept Chat","Report Generation","AI Strategic Advisor","Competitor Monitoring","Financial Reports","Team Performance","Meeting Scheduler"],sprint:"6 weeks",apiCount:"80+"},
+  agent: {name:"ALO Agent Management App",icon:"🤖",color:"purple",platforms:"iOS + Android (Flutter)",purpose:"Manage 2,000 AI agents from mobile",screens:[
+    "Agent Management Login","Agent Directory (2,000)","Agent Detail Profile","Agent Health Monitor","Performance Analytics per Agent",
+    "Skill Management","Prompt Library Browser","Training Center","New Agent Creation Wizard","DCC Compliance Tracker",
+    "Team Formation Builder","Task Assignment Board","Communication Logs","Escalation Management","Agent Retirement Flow",
+    "Agent Upgrade Flow","Cost per Agent Analytics","Learning Progress Tracker","Bulk Operations","Settings"
+  ],features:["Agent Directory (2K)","Health Monitoring","Performance Analytics","Skill Management","Prompt Library","Training","DCC Compliance","Team Formation","Task Assignment","Communication Logs","Escalation Management","Agent Retirement/Upgrade","Cost Analytics","Learning Progress"],sprint:"6 weeks",apiCount:"60+"},
+  reseller: {name:"ALO Reseller/Partner App",icon:"💼",color:"orange",platforms:"iOS + Android (Flutter)",purpose:"Grow business through resellers with AI support",screens:[
+    "Reseller Login/Signup","Reseller Dashboard","White-label Customer List","Customer Detail","Commission Tracking",
+    "AI Sales Tools","Custom Pricing Setup","Marketing Materials Library","Training Modules","Support Ticket",
+    "Payment/Withdrawal","Growth Analytics","Referral Tree","Settings","Profile"
+  ],features:["Reseller Dashboard","White-label Management","Commission Tracking","AI Sales Tools","Custom Pricing","Marketing Materials","Training Modules","Support Tickets","Payment/Withdrawal","Growth Analytics"],sprint:"4 weeks",apiCount:"40+"}
+};
+
+// ========== NAVIGATION ==========
+function switchView(view) {
+  document.querySelectorAll('.view-content').forEach(v => v.classList.add('hidden'));
+  const el = document.getElementById('view-' + view);
+  if(el) el.classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+  const titles = {'dashboard':'Executive Dashboard','streams':'4 Parallel Streams','roadmap':'52-Week Roadmap','deliverables':'10 Deliverables','strategy':'15 Strategic Recommendations','app-customer':'Customer App','app-admin':'Admin App','app-agent':'Agent Management App','app-reseller':'Reseller App','departments':'100 Departments','agents':'2,000 AI Agents','infrastructure':'Infrastructure','governance':'Governance & DCC','revenue':'Revenue Strategy','budget':'Budget & ROI','team':'Team & Resources'};
+  document.getElementById('page-title').textContent = titles[view] || view;
+  if(view.startsWith('app-')) renderApp(view.replace('app-',''));
+  if(view === 'departments') renderDepartments();
+  if(view === 'deliverables') renderDeliverables();
+  if(view === 'strategy') renderStrategies();
+  if(view === 'roadmap') renderRoadmap();
+  if(view === 'streams') renderStreams();
+}
+
+// ========== RENDER FUNCTIONS ==========
+function renderApp(key) {
+  const app = apps[key];
+  if(!app) return;
+  const contentId = `app-${key}-content`;
+  document.getElementById(contentId).innerHTML = `
+    <h2 class="text-xl font-bold mb-2">${app.icon} ${app.name}</h2>
+    <p class="text-sm text-[var(--text-secondary)] mb-4">${app.platforms} • ${app.purpose}</p>
+    <div class="grid grid-cols-3 gap-3 mb-6">
+      <div class="stat-card p-3 text-center"><div class="text-lg font-bold text-${app.color}-400">${app.screens.length}+</div><div class="text-xs text-[var(--text-muted)]">Screens</div></div>
+      <div class="stat-card p-3 text-center"><div class="text-lg font-bold text-${app.color}-400">${app.sprint}</div><div class="text-xs text-[var(--text-muted)]">Dev Plan</div></div>
+      <div class="stat-card p-3 text-center"><div class="text-lg font-bold text-${app.color}-400">${app.apiCount}</div><div class="text-xs text-[var(--text-muted)]">API Endpoints</div></div>
+    </div>
+    <div class="card p-5 mb-4">
+      <h3 class="font-semibold text-sm mb-3 text-${app.color}-400">Key Features (${app.features.length})</h3>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2">${app.features.map(f => `<div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)] text-xs"><span class="text-green-400">✓</span> ${f}</div>`).join('')}</div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-3 text-${app.color}-400">Screens (${app.screens.length})</h3>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2">${app.screens.map((s,i) => `<div class="flex items-center gap-2 p-2 rounded bg-[var(--bg-secondary)] text-xs"><span class="text-${app.color}-400 font-bold">${String(i+1).padStart(2,'0')}</span> ${s}</div>`).join('')}</div>
+    </div>`;
+}
+
+function renderDepartments() {
+  const list = document.getElementById('departments-list');
+  const phaseColors = {A:'green',B:'blue',C:'purple',D:'orange'};
+  list.innerHTML = departments.map(d => `<div class="card p-4 dept-row" style="border-left:3px solid var(--accent-${phaseColors[d.phase]})">
+    <div class="flex items-center justify-between">
+      <div class="flex-1">
+        <div class="flex items-center gap-2"><span class="text-xs text-[var(--text-muted)]">${d.id}</span><span class="badge badge-${d.phase === 'A' ? 'done' : 'ready'}">Phase ${d.phase}</span><span class="text-xs text-[var(--text-muted)]">Week ${d.week}</span></div>
+        <div class="font-semibold text-sm mt-1">${d.name}</div>
+        ${d.roles ? `<div class="text-xs text-[var(--text-muted)] mt-1">${d.roles}</div>` : ''}
+        <div class="flex flex-wrap gap-1 mt-2">${d.features.map(f => `<span class="text-xs px-2 py-0.5 rounded-full bg-[var(--bg-secondary)]">${f}</span>`).join('')}</div>
+      </div>
+      <div class="text-center ml-4"><div class="text-2xl font-bold text-${phaseColors[d.phase]}-400">${d.agents}</div><div class="text-xs text-[var(--text-muted)]">agents</div></div>
+    </div>
+  </div>`).join('');
+}
+
+function renderDeliverables() {
+  document.getElementById('deliverables-grid').innerHTML = deliverables.map(d => `
+    <div class="card p-5">
+      <div class="flex items-start gap-3 mb-3">
+        <div class="w-12 h-12 rounded-xl bg-[var(--bg-secondary)] flex items-center justify-center text-2xl">${d.icon}</div>
+        <div><div class="text-xs text-[var(--text-muted)]">DELIVERABLE ${d.num}</div><div class="font-semibold text-sm">${d.name}</div></div>
+      </div>
+      <p class="text-xs text-[var(--text-secondary)] mb-3">${d.desc}</p>
+      <span class="badge badge-ready">${d.status}</span>
+    </div>`).join('');
+}
+
+function renderStrategies() {
+  const colorMap = {blue:'text-blue-400',cyan:'text-cyan-400',green:'text-green-400',orange:'text-orange-400',purple:'text-purple-400',pink:'text-pink-400',red:'text-red-400',gold:'text-yellow-400'};
+  document.getElementById('strategy-grid').innerHTML = strategies.map(s => `
+    <div class="card p-5">
+      <div class="flex items-start gap-3 mb-3">
+        <div class="w-12 h-12 rounded-xl bg-[var(--bg-secondary)] flex items-center justify-center text-2xl">${s.icon}</div>
+        <div><div class="text-xs text-[var(--text-muted)]">RECOMMENDATION ${s.num}</div><div class="font-semibold text-sm ${colorMap[s.color]}">${s.title}</div></div>
+      </div>
+      <p class="text-xs text-[var(--text-secondary)]">${s.desc}</p>
+    </div>`).join('');
+}
+
+function renderRoadmap() {
+  const weeks = [];
+  for(let w=1; w<=52; w++) {
+    let phase = 'A', color = 'green', stream2 = '', milestone = '';
+    if(w<=4) { phase='A'; color='green'; stream2=`DEPT-${String(w).padStart(3,'0')} deployment`; if(w===4) milestone='Foundation complete: 5 depts, 130 agents'; }
+    else if(w<=16) { phase='B'; color='blue'; stream2=`DEPT-${String(Math.min(w+2,20)).padStart(3,'0')} deployment`; if(w===8) milestone='All 4 mobile apps launched'; if(w===16) milestone='Growth complete: 20 depts, 500+ agents'; }
+    else if(w<=32) { phase='C'; color='purple'; stream2=`DEPT-${String(Math.min(w+8,60)).padStart(3,'0')} deployment`; if(w===20) milestone='First AI revenue stream active'; if(w===32) milestone='Expansion complete: 60 depts, 1,200+ agents'; }
+    else { phase='D'; color='orange'; stream2=`DEPT-${String(Math.min(w+20,100)).padStart(3,'0')} deployment`; if(w===40) milestone='Regional expansion started'; if(w===52) milestone='FULL SCALE: 100 depts, 2,000 agents'; }
+    weeks.push({w,phase,color,stream2,milestone});
+  }
+  document.getElementById('roadmap-timeline').innerHTML = weeks.map(wk => `
+    <div class="flex items-center gap-3 p-2 rounded-lg hover:bg-[var(--bg-secondary)] transition">
+      <div class="w-12 text-center"><div class="text-xs font-bold text-${wk.color}-400">W${wk.w}</div></div>
+      <div class="flex-1 text-xs text-[var(--text-secondary)]">${wk.stream2}</div>
+      ${wk.milestone ? `<span class="badge badge-done text-xs">${wk.milestone}</span>` : ''}
+    </div>`).join('');
+}
+
+function renderStreams() {
+  document.getElementById('stream1-detail').innerHTML = `<h3 class="font-semibold text-sm text-blue-400 mb-3">📱 STREAM 1: Mobile Applications</h3>
+    <div class="space-y-2 text-sm"><div class="p-2 rounded bg-[var(--bg-secondary)]">Customer App — 30+ screens, 8 weeks</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Admin App — 25+ screens, 6 weeks</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Agent Management — 20+ screens, 6 weeks</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Reseller App — 15+ screens, 4 weeks</div></div>
+    <div class="mt-3 text-xs text-[var(--text-muted)]">Tech: Flutter, Node.js, PostgreSQL, Redis, Firebase, Stripe+bKash/Nagad</div>`;
+  document.getElementById('stream2-detail').innerHTML = `<h3 class="font-semibold text-sm text-green-400 mb-3">🤖 STREAM 2: AI Agent Army</h3>
+    <div class="space-y-2 text-sm"><div class="p-2 rounded bg-[var(--bg-secondary)]">Phase A (Wk 1-4): 5 depts, 130 agents</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Phase B (Wk 5-16): 15 depts, 370 agents</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Phase C (Wk 17-32): 40 depts, 700 agents</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Phase D (Wk 33-52): 40 depts, 800 agents</div></div>
+    <div class="mt-3 text-xs text-[var(--text-muted)]">Total: 100 departments, 2,000 AI agents, 10K+ skills, 50K+ prompts</div>`;
+  document.getElementById('stream3-detail').innerHTML = `<h3 class="font-semibold text-sm text-orange-400 mb-3">⚙️ STREAM 3: Infrastructure</h3>
+    <div class="space-y-2 text-sm"><div class="p-2 rounded bg-[var(--bg-secondary)]">AI Orchestration (LangChain + Vector DB)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">API Integration (15+ systems)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Data Infrastructure (KG + Warehouse)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">AI/ML Stack (Multi-model)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Security (Zero-trust, E2E, MFA)</div></div>
+    <div class="mt-3 text-xs text-[var(--text-muted)]">Timeline: Weeks 1-12 for core infrastructure</div>`;
+  document.getElementById('stream4-detail').innerHTML = `<h3 class="font-semibold text-sm text-purple-400 mb-3">🛡️ STREAM 4: Governance</h3>
+    <div class="space-y-2 text-sm"><div class="p-2 rounded bg-[var(--bg-secondary)]">500+ Constitutional Rules (Day 1)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">DCC Certification (9 criteria, continuous)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Audit System (100% logged)</div><div class="p-2 rounded bg-[var(--bg-secondary)]">Human Oversight (Founder authority)</div></div>
+    <div class="mt-3 text-xs text-[var(--text-muted)]">Continuous throughout entire 52-week deployment</div>`;
+}
+
+// ========== CHARTS ==========
+function initCharts() {
+  const revCtx = document.getElementById('revenueChart');
+  if(revCtx) { new Chart(revCtx, {type:'bar',data:{labels:['Year 1','Year 2','Year 3','Year 4','Year 5'],datasets:[{label:'ARR (USD)',data:[0.75,3.5,15,30,50],backgroundColor:['#10b981','#3b82f6','#8b5cf6','#f59e0b','#fbbf24'],borderRadius:6}]},options:{responsive:true,scales:{y:{ticks:{color:'#64748b',callback:v=>'$'+v+'M'},grid:{color:'#1e2a4a'}},x:{ticks:{color:'#64748b'},grid:{color:'#1e2a4a'}}},plugins:{legend:{display:false}}}}); }
+  const budCtx = document.getElementById('budgetChart');
+  if(budCtx) { new Chart(budCtx, {type:'doughnut',data:{labels:['AI API','Infrastructure','Team','Security','Misc'],datasets:[{data:[40,25,20,10,5],backgroundColor:['#f59e0b','#3b82f6','#10b981','#ef4444','#8b5cf6'],borderColor:'#121b30',borderWidth:2}]},options:{responsive:true,plugins:{legend:{position:'right',labels:{color:'#94a3b8',font:{size:10}}}}}}); }
+  const arCtx = document.getElementById('agentRolesChart');
+  if(arCtx) { new Chart(arCtx, {type:'doughnut',data:{labels:['Directors','Managers','Supervisors','Sr. Specialists','Specialists','Workers','Assistants'],datasets:[{data:[100,300,400,400,400,300,100],backgroundColor:['#fbbf24','#3b82f6','#8b5cf6','#10b981','#06b6d4','#f59e0b','#ef4444'],borderColor:'#121b30',borderWidth:2}]},options:{responsive:true,plugins:{legend:{position:'right',labels:{color:'#94a3b8',font:{size:10}}}}}}); }
+}
+
+// ========== INIT ==========
+initCharts();
+</script>
+</body>
+</html>

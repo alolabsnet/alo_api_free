@@ -1,0 +1,1194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ALO Enterprise Command Center — Super Admin Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg-primary: #0a0e17;
+  --bg-secondary: #111827;
+  --bg-card: #1a2036;
+  --bg-card-hover: #1e2844;
+  --border: #2a3454;
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-blue: #3b82f6;
+  --accent-cyan: #06b6d4;
+  --accent-green: #10b981;
+  --accent-orange: #f59e0b;
+  --accent-red: #ef4444;
+  --accent-purple: #8b5cf6;
+  --accent-gold: #fbbf24;
+  --accent-silver: #cbd5e1;
+  --accent-bronze: #d97706;
+}
+* { font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow-x: hidden;
+}
+.sidebar { background: var(--bg-secondary); border-right: 1px solid var(--border); }
+.card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; transition: all 0.2s; }
+.card:hover { background: var(--bg-card-hover); border-color: var(--accent-blue); }
+.stat-card { background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-secondary) 100%); border: 1px solid var(--border); border-radius: 16px; }
+.glow-blue { box-shadow: 0 0 20px rgba(59,130,246,0.15); }
+.glow-green { box-shadow: 0 0 20px rgba(16,185,129,0.15); }
+.glow-orange { box-shadow: 0 0 20px rgba(245,158,11,0.15); }
+.glow-purple { box-shadow: 0 0 20px rgba(139,92,246,0.15); }
+.scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+.scroll-thin::-webkit-scrollbar-track { background: var(--bg-secondary); }
+.scroll-thin::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.scroll-thin::-webkit-scrollbar-thumb:hover { background: var(--accent-blue); }
+.badge-platinum { background: rgba(251,191,36,0.15); color: #fbbf24; border: 1px solid rgba(251,191,36,0.3); }
+.badge-gold { background: rgba(251,191,36,0.1); color: #fcd34d; border: 1px solid rgba(251,191,36,0.25); }
+.badge-silver { background: rgba(203,213,225,0.1); color: #cbd5e1; border: 1px solid rgba(203,213,225,0.25); }
+.badge-bronze { background: rgba(217,119,6,0.1); color: #d97706; border: 1px solid rgba(217,119,6,0.25); }
+.badge-pending { background: rgba(239,68,68,0.1); color: #ef4444; border: 1px solid rgba(239,68,68,0.25); }
+.badge-operational { background: rgba(16,185,129,0.15); color: #10b981; }
+.badge-degraded { background: rgba(245,158,11,0.15); color: #f59e0b; }
+.badge-offline { background: rgba(239,68,68,0.15); color: #ef4444; }
+.nav-item { transition: all 0.15s; cursor: pointer; }
+.nav-item:hover { background: rgba(59,130,246,0.1); color: var(--accent-blue); }
+.nav-item.active { background: rgba(59,130,246,0.15); color: var(--accent-blue); border-right: 3px solid var(--accent-blue); }
+.tab-btn { transition: all 0.15s; }
+.tab-btn.active { background: var(--accent-blue); color: white; }
+.pulse-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+.progress-bar { height: 6px; background: var(--bg-secondary); border-radius: 3px; overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 3px; transition: width 0.5s ease; }
+.gradient-text { background: linear-gradient(135deg, #3b82f6, #06b6d4); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 50; display: none; align-items: center; justify-content: center; }
+.modal-overlay.active { display: flex; }
+.modal-content { background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; max-width: 90vw; max-height: 85vh; overflow: auto; }
+.dept-row { transition: all 0.15s; cursor: pointer; }
+.dept-row:hover { background: var(--bg-card-hover); }
+.engine-card { transition: all 0.2s; }
+.engine-card:hover { transform: translateY(-2px); }
+.kpi-gauge { position: relative; width: 120px; height: 120px; }
+.cert-ring { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: bold; }
+.ring-platinum { background: conic-gradient(#fbbf24 0% 100%, var(--bg-secondary) 100% 100%); }
+.ring-gold { background: conic-gradient(#fcd34d 0% 85%, var(--bg-secondary) 85% 100%); }
+.ring-silver { background: conic-gradient(#cbd5e1 0% 70%, var(--bg-secondary) 70% 100%); }
+.ring-bronze { background: conic-gradient(#d97706 0% 55%, var(--bg-secondary) 55% 100%); }
+.ring-pending { background: conic-gradient(#ef4444 0% 30%, var(--bg-secondary) 30% 100%); }
+.live-indicator { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--accent-green); }
+.live-indicator::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-green); animation: pulse 1.5s infinite; }
+input.search-input { background: var(--bg-secondary); border: 1px solid var(--border); color: var(--text-primary); border-radius: 8px; padding: 8px 12px 8px 36px; }
+input.search-input:focus { outline: none; border-color: var(--accent-blue); }
+</style>
+</head>
+<body class="min-h-screen">
+
+<!-- ========== SIDEBAR ========== -->
+<aside class="sidebar fixed left-0 top-0 h-screen w-64 overflow-y-auto scroll-thin z-30">
+  <div class="p-5 border-b border-[var(--border)]">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center font-bold text-white text-lg">A</div>
+      <div>
+        <div class="font-bold text-sm">ALO Enterprise</div>
+        <div class="text-xs text-[var(--text-muted)]">Command Center v4.0</div>
+      </div>
+    </div>
+  </div>
+
+  <nav class="py-4">
+    <div class="px-4 mb-2 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Overview</div>
+    <a class="nav-item active flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('command-center')">
+      <span>🛡️</span> Command Center
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('departments')">
+      <span>🏛️</span> Departments
+      <span class="ml-auto text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">100</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('agents')">
+      <span>🤖</span> AI Employees
+      <span class="ml-auto text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full">2,000</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('skills')">
+      <span>⚡</span> Skills
+      <span class="ml-auto text-xs bg-purple-500/20 text-purple-400 px-2 py-0.5 rounded-full">10,000+</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('prompts')">
+      <span>📝</span> Prompt Templates
+      <span class="ml-auto text-xs bg-orange-500/20 text-orange-400 px-2 py-0.5 rounded-full">50,000+</span>
+    </a>
+
+    <div class="px-4 mt-4 mb-2 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Governance</div>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('constitutional')">
+      <span>📜</span> Constitutional Rules
+      <span class="ml-auto text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">500+</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('sops')">
+      <span>📋</span> SOPs
+      <span class="ml-auto text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">500+</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('dcc')">
+      <span>🏅</span> DCC Certification
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('audit')">
+      <span>🔍</span> Audit & Compliance
+    </a>
+
+    <div class="px-4 mt-4 mb-2 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Engines</div>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('engines')">
+      <span>⚙️</span> Enterprise Engines
+      <span class="ml-auto text-xs bg-cyan-500/20 text-cyan-400 px-2 py-0.5 rounded-full">28</span>
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('memory')">
+      <span>🧠</span> Memory & Knowledge
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('security')">
+      <span>🔐</span> Security Center
+    </a>
+
+    <div class="px-4 mt-4 mb-2 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">System</div>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('monitoring')">
+      <span>📊</span> Observability
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('rbac')">
+      <span>👥</span> Identity & RBAC
+    </a>
+    <a class="nav-item flex items-center gap-3 px-4 py-2.5 text-sm" onclick="switchTab('settings')">
+      <span>⚙️</span> Settings
+    </a>
+  </nav>
+
+  <div class="p-4 border-t border-[var(--border)] mt-4">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center text-xs font-bold">SA</div>
+      <div class="flex-1">
+        <div class="text-xs font-semibold">Super Admin</div>
+        <div class="text-xs text-[var(--text-muted)]">admin@alolabs.net</div>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- ========== MAIN CONTENT ========== -->
+<main class="ml-64 min-h-screen">
+
+  <!-- TOP BAR -->
+  <header class="sticky top-0 z-20 bg-[var(--bg-primary)]/90 backdrop-blur border-b border-[var(--border)] px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <h1 id="page-title" class="text-lg font-bold">Command Center</h1>
+      <span class="live-indicator">LIVE</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <div class="relative">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <input class="search-input w-64 text-sm" placeholder="Search departments, agents, skills...">
+      </div>
+      <button class="px-3 py-1.5 text-xs rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 transition">📤 Export Report</button>
+      <button class="px-3 py-1.5 text-xs rounded-lg bg-green-500/20 text-green-400 hover:bg-green-500/30 transition">⚡ Deploy Agent</button>
+      <button class="relative px-3 py-1.5 text-sm rounded-lg hover:bg-[var(--bg-card)] transition">🔔<span class="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">3</span></button>
+    </div>
+  </header>
+
+  <div class="p-6">
+
+  <!-- ========================================== -->
+  <!-- TAB: COMMAND CENTER (Overview Dashboard)    -->
+  <!-- ========================================== -->
+  <div id="tab-command-center" class="tab-content">
+    <!-- Hero Stats -->
+    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+      <div class="stat-card glow-blue p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Departments</div>
+        <div class="text-3xl font-bold gradient-text">100</div>
+        <div class="text-xs text-green-400 mt-1">↑ All operational</div>
+      </div>
+      <div class="stat-card glow-green p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">AI Employees</div>
+        <div class="text-3xl font-bold text-green-400">2,000</div>
+        <div class="text-xs text-[var(--text-muted)] mt-1">20 per department</div>
+      </div>
+      <div class="stat-card glow-purple p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Skills</div>
+        <div class="text-3xl font-bold text-purple-400">10,000+</div>
+        <div class="text-xs text-[var(--text-muted)] mt-1">~100 per department</div>
+      </div>
+      <div class="stat-card glow-orange p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Prompt Templates</div>
+        <div class="text-3xl font-bold text-orange-400">50,000+</div>
+        <div class="text-xs text-[var(--text-muted)] mt-1">~500 per department</div>
+      </div>
+      <div class="stat-card glow-blue p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Constitutional Rules</div>
+        <div class="text-3xl font-bold text-blue-400">500+</div>
+        <div class="text-xs text-[var(--text-muted)] mt-1">Enterprise-wide</div>
+      </div>
+      <div class="stat-card glow-green p-5">
+        <div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">SOPs</div>
+        <div class="text-3xl font-bold text-cyan-400">500+</div>
+        <div class="text-xs text-[var(--text-muted)] mt-1">~5 per department</div>
+      </div>
+    </div>
+
+    <!-- System Health & Charts Row -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+      <!-- System Health Gauge -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-semibold text-sm">System Health</h3>
+          <span class="text-xs badge-operational px-2 py-1 rounded-full">Operational</span>
+        </div>
+        <div class="flex items-center justify-center mb-4">
+          <div class="relative">
+            <svg width="160" height="160" viewBox="0 0 160 160">
+              <circle cx="80" cy="80" r="65" fill="none" stroke="var(--bg-secondary)" stroke-width="12"/>
+              <circle cx="80" cy="80" r="65" fill="none" stroke="url(#healthGrad)" stroke-width="12" stroke-linecap="round" stroke-dasharray="408" stroke-dashoffset="20" transform="rotate(-90 80 80)"/>
+              <defs><linearGradient id="healthGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#06b6d4"/></linearGradient></defs>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center">
+              <div class="text-3xl font-bold text-green-400">98.5%</div>
+              <div class="text-xs text-[var(--text-muted)]">Overall</div>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-green-500"></span> All Systems: 26/28</div>
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-yellow-500"></span> Degraded: 2/28</div>
+        </div>
+      </div>
+
+      <!-- Department Distribution Chart -->
+      <div class="card p-5 lg:col-span-2">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-semibold text-sm">Department Distribution by Category</h3>
+          <div class="flex gap-2 text-xs">
+            <button class="tab-btn active px-3 py-1 rounded-lg bg-blue-500 text-white">By Count</button>
+          </div>
+        </div>
+        <canvas id="deptChart" height="180"></canvas>
+      </div>
+    </div>
+
+    <!-- DCC Certification Overview -->
+    <div class="card p-5 mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="font-semibold text-sm">Department Capability Certification (DCC) Overview</h3>
+          <p class="text-xs text-[var(--text-muted)] mt-1">Only certified departments can create new AI agents</p>
+        </div>
+        <button class="text-xs px-3 py-1.5 rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30">View Details</button>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]">
+          <div class="cert-ring ring-platinum mx-auto mb-2 text-yellow-400">P</div>
+          <div class="text-xl font-bold text-yellow-400">12</div>
+          <div class="text-xs text-[var(--text-muted)]">Platinum</div>
+        </div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]">
+          <div class="cert-ring ring-gold mx-auto mb-2 text-yellow-300">G</div>
+          <div class="text-xl font-bold text-yellow-300">28</div>
+          <div class="text-xs text-[var(--text-muted)]">Gold</div>
+        </div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]">
+          <div class="cert-ring ring-silver mx-auto mb-2 text-slate-300">S</div>
+          <div class="text-xl font-bold text-slate-300">35</div>
+          <div class="text-xs text-[var(--text-muted)]">Silver</div>
+        </div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]">
+          <div class="cert-ring ring-bronze mx-auto mb-2 text-orange-600">B</div>
+          <div class="text-xl font-bold text-orange-600">18</div>
+          <div class="text-xs text-[var(--text-muted)]">Bronze</div>
+        </div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]">
+          <div class="cert-ring ring-pending mx-auto mb-2 text-red-400">!</div>
+          <div class="text-xl font-bold text-red-400">7</div>
+          <div class="text-xs text-[var(--text-muted)]">Pending</div>
+        </div>
+      </div>
+      <!-- DCC Criteria Bar -->
+      <div class="grid grid-cols-3 md:grid-cols-9 gap-2">
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">SOP</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:96%"></div></div><div class="text-xs mt-1">96%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Knowledge</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:95%"></div></div><div class="text-xs mt-1">95%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Skill</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:97%"></div></div><div class="text-xs mt-1">97%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Test Pass</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:94%"></div></div><div class="text-xs mt-1">94%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">KPI</div><div class="progress-bar"><div class="progress-fill bg-yellow-500" style="width:88%"></div></div><div class="text-xs mt-1">88%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Security</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:100%"></div></div><div class="text-xs mt-1">100%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Audit</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:100%"></div></div><div class="text-xs mt-1">100%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Recovery</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:91%"></div></div><div class="text-xs mt-1">91%</div></div>
+        <div class="text-center"><div class="text-xs text-[var(--text-muted)] mb-1">Escalation</div><div class="progress-bar"><div class="progress-fill bg-green-500" style="width:92%"></div></div><div class="text-xs mt-1">8% ↑</div></div>
+      </div>
+    </div>
+
+    <!-- Active Workflows & Recent Activity -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Active Workflows</h3>
+        <div class="space-y-3" id="active-workflows">
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+            <div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-sm">🔄</div>
+            <div class="flex-1"><div class="text-sm font-medium">Lead Qualification Pipeline</div><div class="text-xs text-[var(--text-muted)]">CRM & Automation Dept • 12 agents</div></div>
+            <span class="text-xs badge-operational px-2 py-1 rounded-full">Running</span>
+          </div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+            <div class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center text-sm">📊</div>
+            <div class="flex-1"><div class="text-sm font-medium">Q3 Analytics Report Generation</div><div class="text-xs text-[var(--text-muted)]">Data & Analytics Dept • 8 agents</div></div>
+            <span class="text-xs badge-operational px-2 py-1 rounded-full">Running</span>
+          </div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+            <div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center text-sm">🎓</div>
+            <div class="flex-1"><div class="text-sm font-medium">Student Admission Processing</div><div class="text-xs text-[var(--text-muted)]">Education Agency Dept • 15 agents</div></div>
+            <span class="text-xs badge-operational px-2 py-1 rounded-full">Running</span>
+          </div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+            <div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-sm">🔍</div>
+            <div class="flex-1"><div class="text-sm font-medium">Security Audit Scan</div><div class="text-xs text-[var(--text-muted)]">Security Monitoring Dept • 6 agents</div></div>
+            <span class="text-xs badge-degraded px-2 py-1 rounded-full">Degraded</span>
+          </div>
+        </div>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Recent System Events</h3>
+        <div class="space-y-2" id="recent-events">
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-green-400 mt-0.5">●</span><div><span class="font-medium">Agent AGT-0342</span> completed task: University Research Report<div class="text-xs text-[var(--text-muted)]">2 minutes ago • University Research Dept</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-blue-400 mt-0.5">●</span><div><span class="font-medium">DCC Audit</span> passed for Department DEPT-012<div class="text-xs text-[var(--text-muted)]">15 minutes ago • Gold certified</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-orange-400 mt-0.5">●</span><div><span class="font-medium">Self-Healing Engine</span> recovered 3 failed tasks<div class="text-xs text-[var(--text-muted)]">32 minutes ago • Auto-recovery</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-red-400 mt-0.5">●</span><div><span class="font-medium">Security Engine</span> blocked unauthorized access attempt<div class="text-xs text-[var(--text-muted)]">1 hour ago • Threat prevented</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-purple-400 mt-0.5">●</span><div><span class="font-medium">Agent Factory</span> created 20 new agents for DEPT-087<div class="text-xs text-[var(--text-muted)]">2 hours ago • AI Research Lab</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-cyan-400 mt-0.5">●</span><div><span class="font-medium">Memory Engine</span> consolidated 15,000 memories<div class="text-xs text-[var(--text-muted)]">3 hours ago • Hot → Warm migration</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: DEPARTMENTS                            -->
+  <!-- ========================================== -->
+  <div id="tab-departments" class="tab-content hidden">
+    <div class="flex items-center justify-between mb-4">
+      <div class="flex gap-2 flex-wrap" id="dept-category-filters">
+        <button class="tab-btn active px-3 py-1.5 text-xs rounded-lg bg-blue-500 text-white" onclick="filterDepartments('all')">All (100)</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Core Operations')">Core Operations</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Marketing & Sales')">Marketing & Sales</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Web & Tech')">Web & Tech</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Creative Studios')">Creative Studios</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Education')">Education</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Business Operations')">Business Operations</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Specialized Services')">Specialized Services</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Infrastructure')">Infrastructure</button>
+        <button class="tab-btn px-3 py-1.5 text-xs rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)]" onclick="filterDepartments('Innovation & R&D')">Innovation & R&D</button>
+      </div>
+    </div>
+    <div id="departments-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <!-- Populated by JS -->
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: AI EMPLOYEES                           -->
+  <!-- ========================================== -->
+  <div id="tab-agents" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Agents</div><div class="text-2xl font-bold text-green-400">2,000</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Active Now</div><div class="text-2xl font-bold text-blue-400">1,847</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">In Tasks</div><div class="text-2xl font-bold text-purple-400">342</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Idle</div><div class="text-2xl font-bold text-orange-400">153</div></div>
+    </div>
+    <div class="card p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="font-semibold text-sm">Agent Roster (showing first 50 of 2,000)</h3>
+        <div class="flex gap-2">
+          <select class="bg-[var(--bg-secondary)] border border-[var(--border)] text-xs rounded-lg px-3 py-1.5"><option>All Departments</option><option>Core Operations</option><option>Marketing & Sales</option></select>
+          <select class="bg-[var(--bg-secondary)] border border-[var(--border)] text-xs rounded-lg px-3 py-1.5"><option>All Roles</option><option>Manager</option><option>Planner</option><option>Executor</option><option>QA</option></select>
+        </div>
+      </div>
+      <div class="overflow-x-auto scroll-thin">
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-[var(--text-muted)] border-b border-[var(--border)]">
+            <th class="py-2 pr-4">Agent ID</th><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Department</th><th class="py-2 pr-4">Role</th><th class="py-2 pr-4">Status</th><th class="py-2 pr-4">Tasks Today</th><th class="py-2 pr-4">Success Rate</th>
+          </tr></thead>
+          <tbody id="agents-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: SKILLS                                 -->
+  <!-- ========================================== -->
+  <div id="tab-skills" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Skills</div><div class="text-2xl font-bold text-purple-400">10,247</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Active</div><div class="text-2xl font-bold text-green-400">9,832</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">In Quarantine</div><div class="text-2xl font-bold text-red-400">12</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Pending Approval</div><div class="text-2xl font-bold text-yellow-400">47</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Skill Categories</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3" id="skills-categories"></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: PROMPTS                                -->
+  <!-- ========================================== -->
+  <div id="tab-prompts" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Templates</div><div class="text-2xl font-bold text-orange-400">52,384</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Most Used</div><div class="text-2xl font-bold text-blue-400">Email Draft</div><div class="text-xs text-[var(--text-muted)]">3,421 uses</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">New This Week</div><div class="text-2xl font-bold text-green-400">127</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Avg Quality Score</div><div class="text-2xl font-bold text-purple-400">94.2%</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Top Prompt Templates</h3>
+      <div class="space-y-2" id="prompts-list"></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: CONSTITUTIONAL RULES                   -->
+  <!-- ========================================== -->
+  <div id="tab-constitutional" class="tab-content hidden">
+    <div class="card p-5 mb-4">
+      <h3 class="font-semibold text-sm mb-2">Constitutional Rules Engine</h3>
+      <p class="text-xs text-[var(--text-muted)] mb-4">500+ enterprise-wide rules governing all AI agent behavior. These rules supersede all department-level instructions.</p>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+        <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-blue-400">147</div><div class="text-xs text-[var(--text-muted)]">Safety Rules</div></div>
+        <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-green-400">89</div><div class="text-xs text-[var(--text-muted)]">Privacy Rules</div></div>
+        <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-purple-400">76</div><div class="text-xs text-[var(--text-muted)]">Compliance</div></div>
+        <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-orange-400">112</div><div class="text-xs text-[var(--text-muted)]">Operational</div></div>
+        <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-cyan-400">76</div><div class="text-xs text-[var(--text-muted)]">Ethics</div></div>
+      </div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Rule Enforcement (Last 24h)</h3>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm"><span class="text-green-400">✓</span> Rules passed</div><div class="text-sm font-bold text-green-400">14,832</div></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm"><span class="text-orange-400">⚠</span> Rules warned</div><div class="text-sm font-bold text-orange-400">47</div></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm"><span class="text-red-400">✗</span> Rules blocked</div><div class="text-sm font-bold text-red-400">3</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: SOPs                                   -->
+  <!-- ========================================== -->
+  <div id="tab-sops" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total SOPs</div><div class="text-2xl font-bold text-cyan-400">512</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Avg Coverage</div><div class="text-2xl font-bold text-green-400">96.4%</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Updated This Month</div><div class="text-2xl font-bold text-blue-400">38</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Pending Review</div><div class="text-2xl font-bold text-orange-400">12</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">SOP Execution Stats (Last 7 Days)</h3>
+      <canvas id="sopChart" height="100"></canvas>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: DCC CERTIFICATION                      -->
+  <!-- ========================================== -->
+  <div id="tab-dcc" class="tab-content hidden">
+    <div class="card p-5 mb-4">
+      <h3 class="font-semibold text-sm mb-2">Department Capability Certification (DCC)</h3>
+      <p class="text-xs text-[var(--text-muted)] mb-4">A department may only create new AI agents when it passes all 9 certification criteria below.</p>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-green-400">Certification Criteria</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between"><span>SOP Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Knowledge Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Skill Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Test Pass Rate</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>KPI Achievement</span><span class="text-green-400">≥ 90%</span></div>
+            <div class="flex justify-between"><span>Security Compliance</span><span class="text-green-400">= 100%</span></div>
+            <div class="flex justify-between"><span>Audit Compliance</span><span class="text-green-400">= 100%</span></div>
+            <div class="flex justify-between"><span>Self-Recovery Success</span><span class="text-green-400">≥ 90%</span></div>
+            <div class="flex justify-between"><span>Human Escalation Rate</span><span class="text-green-400">≤ 10%</span></div>
+          </div>
+        </div>
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-yellow-400">Certification Levels</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex items-center gap-2"><span class="cert-ring ring-platinum text-yellow-400">P</span> Platinum — All 9 exceeded by 3%+</div>
+            <div class="flex items-center gap-2"><span class="cert-ring ring-gold text-yellow-300">G</span> Gold — All 9 criteria met</div>
+            <div class="flex items-center gap-2"><span class="cert-ring ring-silver text-slate-300">S</span> Silver — 7/9 met, 2 within 5%</div>
+            <div class="flex items-center gap-2"><span class="cert-ring ring-bronze text-orange-600">B</span> Bronze — 5/9 criteria met</div>
+            <div class="flex items-center gap-2"><span class="cert-ring ring-pending text-red-400">!</span> Pending — Below 5 criteria</div>
+          </div>
+        </div>
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-blue-400">Agent Creation Permission</h4>
+          <div class="space-y-2 text-sm text-[var(--text-secondary)]">
+            <p><span class="text-green-400">Bronze+</span> — Can create new agents</p>
+            <p><span class="text-green-400">Silver+</span> — Can create up to 50 agents</p>
+            <p><span class="text-green-400">Gold+</span> — Can create up to 100 agents</p>
+            <p><span class="text-green-400">Platinum</span> — Unlimited agent creation</p>
+            <p><span class="text-red-400">Pending</span> — Cannot create new agents</p>
+          </div>
+          <div class="mt-3 pt-3 border-t border-[var(--border)] text-xs text-[var(--text-muted)]">
+            Recertification: Quarterly (every 90 days)
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">All 100 Departments — DCC Status</h3>
+      <div class="overflow-x-auto scroll-thin">
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-[var(--text-muted)] border-b border-[var(--border)]">
+            <th class="py-2 pr-3">Dept ID</th><th class="py-2 pr-3">Name</th><th class="py-2 pr-3">Level</th>
+            <th class="py-2 pr-3">SOP</th><th class="py-2 pr-3">Know.</th><th class="py-2 pr-3">Skill</th><th class="py-2 pr-3">Test</th><th class="py-2 pr-3">KPI</th><th class="py-2 pr-3">Sec.</th><th class="py-2 pr-3">Audit</th><th class="py-2 pr-3">Recov.</th><th class="py-2 pr-3">Escal.</th>
+          </tr></thead>
+          <tbody id="dcc-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: ENGINES                                -->
+  <!-- ========================================== -->
+  <div id="tab-engines" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Engines</div><div class="text-2xl font-bold text-cyan-400">28</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Operational</div><div class="text-2xl font-bold text-green-400">26</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Degraded</div><div class="text-2xl font-bold text-yellow-400">2</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Avg Health</div><div class="text-2xl font-bold text-blue-400">97.3%</div></div>
+    </div>
+    <div id="engines-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: AUDIT                                  -->
+  <!-- ========================================== -->
+  <div id="tab-audit" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Audit Logs (24h)</div><div class="text-2xl font-bold text-blue-400">48,231</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Compliance Score</div><div class="text-2xl font-bold text-green-400">100%</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Open Findings</div><div class="text-2xl font-bold text-orange-400">3</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Overdue Actions</div><div class="text-2xl font-bold text-red-400">0</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Recent Audit Events</h3>
+      <div class="space-y-2" id="audit-events"></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: MEMORY & KNOWLEDGE                     -->
+  <!-- ========================================== -->
+  <div id="tab-memory" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Memories</div><div class="text-2xl font-bold text-purple-400">2.4M</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Hot Memory</div><div class="text-2xl font-bold text-red-400">340K</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Warm Memory</div><div class="text-2xl font-bold text-yellow-400">890K</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Cold Archive</div><div class="text-2xl font-bold text-blue-400">1.17M</div></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Knowledge Graph Stats</h3>
+        <div class="space-y-3">
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Nodes</span><span class="font-bold text-blue-400">2.4M</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Edges</span><span class="font-bold text-green-400">18.7M</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Queries/sec</span><span class="font-bold text-purple-400">4,500</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Avg Latency</span><span class="font-bold text-cyan-400">12ms</span></div>
+        </div>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">RAG Performance</h3>
+        <div class="space-y-3">
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Documents Indexed</span><span class="font-bold text-blue-400">1.2M</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Retrieval Accuracy</span><span class="font-bold text-green-400">96.8%</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Avg Query Time</span><span class="font-bold text-purple-400">45ms</span></div>
+          <div class="flex justify-between items-center p-3 rounded-lg bg-[var(--bg-secondary)]"><span class="text-sm">Index Freshness</span><span class="font-bold text-cyan-400">Real-time</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: SECURITY                               -->
+  <!-- ========================================== -->
+  <div id="tab-security" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Threats Blocked (24h)</div><div class="text-2xl font-bold text-red-400">47</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Security Score</div><div class="text-2xl font-bold text-green-400">100%</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Active Sessions</div><div class="text-2xl font-bold text-blue-400">23</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Vulnerabilities</div><div class="text-2xl font-bold text-green-400">0</div></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Protection Mode</h3>
+        <div class="space-y-2 text-sm">
+          <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><span>Credential Theft Protection</span><span class="badge-operational px-2 py-1 rounded-full text-xs">Active</span></div>
+          <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><span>Shell Command Validation</span><span class="badge-operational px-2 py-1 rounded-full text-xs">Active</span></div>
+          <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><span>Network Exfiltration Prevention</span><span class="badge-operational px-2 py-1 rounded-full text-xs">Active</span></div>
+          <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><span>Payment Guard</span><span class="badge-operational px-2 py-1 rounded-full text-xs">Active</span></div>
+          <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><span>Prompt Injection Protection</span><span class="badge-operational px-2 py-1 rounded-full text-xs">Active</span></div>
+        </div>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Recent Security Events</h3>
+        <div class="space-y-2" id="security-events"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: MONITORING                             -->
+  <!-- ========================================== -->
+  <div id="tab-monitoring" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Uptime (30d)</div><div class="text-2xl font-bold text-green-400">99.97%</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Avg Response</div><div class="text-2xl font-bold text-blue-400">23ms</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Active Alerts</div><div class="text-2xl font-bold text-orange-400">2</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Data Processed</div><div class="text-2xl font-bold text-purple-400">4.2TB</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">System Metrics (Last 24 Hours)</h3>
+      <canvas id="monitoringChart" height="100"></canvas>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: RBAC                                   -->
+  <!-- ========================================== -->
+  <div id="tab-rbac" class="tab-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Users</div><div class="text-2xl font-bold text-blue-400">47</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Roles</div><div class="text-2xl font-bold text-green-400">8</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Permission Sets</div><div class="text-2xl font-bold text-purple-400">24</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Active Sessions</div><div class="text-2xl font-bold text-orange-400">23</div></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Role Hierarchy</h3>
+      <div class="space-y-2">
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-red-500/20 flex items-center justify-center text-xs">👑</div><div class="flex-1"><div class="text-sm font-medium">Super Admin</div><div class="text-xs text-[var(--text-muted)]">Full system access</div></div><span class="text-xs text-[var(--text-muted)]">1 user</span></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-xs">🛡️</div><div class="flex-1"><div class="text-sm font-medium">Admin</div><div class="text-xs text-[var(--text-muted)]">Department management</div></div><span class="text-xs text-[var(--text-muted)]">5 users</span></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-xs">👤</div><div class="flex-1"><div class="text-sm font-medium">Manager</div><div class="text-xs text-[var(--text-muted)]">Team & task management</div></div><span class="text-xs text-[var(--text-muted)]">12 users</span></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center text-xs">✏️</div><div class="flex-1"><div class="text-sm font-medium">Operator</div><div class="text-xs text-[var(--text-muted)]">Daily operations</div></div><span class="text-xs text-[var(--text-muted)]">18 users</span></div>
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center text-xs">👁️</div><div class="flex-1"><div class="text-sm font-medium">Viewer</div><div class="text-xs text-[var(--text-muted)]">Read-only access</div></div><span class="text-xs text-[var(--text-muted)]">11 users</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- TAB: SETTINGS                               -->
+  <!-- ========================================== -->
+  <div id="tab-settings" class="tab-content hidden">
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">System Configuration</h3>
+      <div class="space-y-3">
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">Protection Mode</div><div class="text-xs text-[var(--text-muted)]">Blocks credential theft, unsafe commands, exfiltration</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">Payment Guard</div><div class="text-xs text-[var(--text-muted)]">Prevents unauthorized paid API calls</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">Self-Healing Engine</div><div class="text-xs text-[var(--text-muted)]">Auto-recovery from task failures</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">Self-Optimization</div><div class="text-xs text-[var(--text-muted)]">Continuous performance tuning</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">DCC Enforcement</div><div class="text-xs text-[var(--text-muted)]">Only certified departments can create agents</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+        <div class="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-secondary)]"><div><div class="text-sm font-medium">Owner Approval Required</div><div class="text-xs text-[var(--text-muted)]">Risky actions require owner confirmation</div></div><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-11 h-6 bg-gray-700 peer-checked:bg-green-500 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div></label></div>
+      </div>
+    </div>
+  </div>
+
+  </div>
+</main>
+
+<!-- ========== DEPARTMENT DETAIL MODAL ========== -->
+<div id="dept-modal" class="modal-overlay" onclick="if(event.target===this)closeModal()">
+  <div class="modal-content p-6 w-3xl">
+    <div id="dept-modal-content"></div>
+  </div>
+</div>
+
+<script>
+// ========== DATA ==========
+const departments = [
+  {id:"DEPT-001",name:"Command Center & Governance",cat:"Core Operations",desc:"Master control and governance",agents:20,skills:120,prompts:520,sops:5,dcc:{sop:98,know:97,skill:98,test:96,kpi:93,sec:100,audit:100,recov:94,esc:6,level:"Platinum"}},
+  {id:"DEPT-002",name:"AI Engineering",cat:"Core Operations",desc:"Local AI model management",agents:20,skills:115,prompts:480,sops:5,dcc:{sop:97,know:96,skill:97,test:95,kpi:92,sec:100,audit:100,recov:93,esc:7,level:"Platinum"}},
+  {id:"DEPT-003",name:"Memory & Knowledge Core",cat:"Core Operations",desc:"Vector memory and knowledge base",agents:20,skills:100,prompts:450,sops:5,dcc:{sop:96,know:98,skill:96,test:94,kpi:91,sec:100,audit:100,recov:92,esc:8,level:"Gold"}},
+  {id:"DEPT-004",name:"CRM & Automation",cat:"Core Operations",desc:"Lead/contact management and automation",agents:20,skills:110,prompts:530,sops:5,dcc:{sop:95,know:95,skill:95,test:95,kpi:90,sec:100,audit:100,recov:91,esc:9,level:"Gold"}},
+  {id:"DEPT-005",name:"WhatsApp Business",cat:"Core Operations",desc:"WhatsApp integration and messaging",agents:20,skills:95,prompts:460,sops:5,dcc:{sop:94,know:93,skill:92,test:90,kpi:88,sec:100,audit:100,recov:89,esc:11,level:"Silver"}},
+  {id:"DEPT-006",name:"API Gateway",cat:"Core Operations",desc:"Unified API access layer",agents:20,skills:90,prompts:440,sops:5,dcc:{sop:96,know:95,skill:94,test:93,kpi:90,sec:100,audit:100,recov:90,esc:9,level:"Gold"}},
+  {id:"DEPT-007",name:"Event Bus",cat:"Core Operations",desc:"Event-driven messaging backbone",agents:20,skills:85,prompts:420,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:91,esc:8,level:"Gold"}},
+  {id:"DEPT-008",name:"MCP Integration Layer",cat:"Core Operations",desc:"Model Context Protocol integration",agents:20,skills:88,prompts:430,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:12,level:"Silver"}},
+  {id:"DEPT-009",name:"Workflow Orchestration",cat:"Core Operations",desc:"Multi-agent workflow coordination",agents:20,skills:105,prompts:490,sops:5,dcc:{sop:97,know:96,skill:96,test:95,kpi:92,sec:100,audit:100,recov:93,esc:7,level:"Platinum"}},
+  {id:"DEPT-010",name:"Enterprise Data Lake",cat:"Core Operations",desc:"Centralized data storage and processing",agents:20,skills:92,prompts:450,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:90,esc:9,level:"Gold"}},
+  {id:"DEPT-011",name:"Digital Marketing",cat:"Marketing & Sales",desc:"Strategy and campaign management",agents:20,skills:100,prompts:550,sops:5,dcc:{sop:96,know:95,skill:94,test:93,kpi:90,sec:100,audit:100,recov:90,esc:8,level:"Gold"}},
+  {id:"DEPT-012",name:"Social Media",cat:"Marketing & Sales",desc:"Post scheduling and engagement",agents:20,skills:85,prompts:480,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:10,level:"Silver"}},
+  {id:"DEPT-013",name:"Paid Ads",cat:"Marketing & Sales",desc:"Ad planning and execution",agents:20,skills:80,prompts:440,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:13,level:"Silver"}},
+  {id:"DEPT-014",name:"Content Writing",cat:"Marketing & Sales",desc:"Copy and article production",agents:20,skills:95,prompts:520,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:90,esc:9,level:"Gold"}},
+  {id:"DEPT-015",name:"SEO",cat:"Marketing & Sales",desc:"Search engine optimization",agents:20,skills:78,prompts:400,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:11,level:"Silver"}},
+  {id:"DEPT-016",name:"Email Marketing",cat:"Marketing & Sales",desc:"Email campaign automation",agents:20,skills:72,prompts:380,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:14,level:"Silver"}},
+  {id:"DEPT-017",name:"Brand Strategy",cat:"Marketing & Sales",desc:"Brand positioning and identity",agents:20,skills:70,prompts:360,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:15,level:"Bronze"}},
+  {id:"DEPT-018",name:"Lead Generation",cat:"Marketing & Sales",desc:"Prospect identification and qualification",agents:20,skills:82,prompts:430,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:88,sec:100,audit:100,recov:89,esc:10,level:"Silver"}},
+  {id:"DEPT-019",name:"Sales Operations",cat:"Marketing & Sales",desc:"Sales pipeline and forecasting",agents:20,skills:88,prompts:460,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:90,sec:100,audit:100,recov:91,esc:8,level:"Gold"}},
+  {id:"DEPT-020",name:"Customer Success",cat:"Marketing & Sales",desc:"Customer onboarding and retention",agents:20,skills:84,prompts:420,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-021",name:"Website Design",cat:"Web & Tech",desc:"UI/UX design for web",agents:20,skills:90,prompts:450,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:90,esc:8,level:"Gold"}},
+  {id:"DEPT-022",name:"Website Development",cat:"Web & Tech",desc:"Frontend and backend development",agents:20,skills:110,prompts:500,sops:5,dcc:{sop:97,know:96,skill:97,test:95,kpi:92,sec:100,audit:100,recov:93,esc:6,level:"Platinum"}},
+  {id:"DEPT-023",name:"Software Development",cat:"Web & Tech",desc:"Custom application development",agents:20,skills:105,prompts:490,sops:5,dcc:{sop:96,know:95,skill:96,test:94,kpi:91,sec:100,audit:100,recov:92,esc:7,level:"Gold"}},
+  {id:"DEPT-024",name:"DevOps & Security",cat:"Web & Tech",desc:"Infrastructure and security operations",agents:20,skills:98,prompts:470,sops:5,dcc:{sop:97,know:96,skill:95,test:94,kpi:91,sec:100,audit:100,recov:93,esc:6,level:"Platinum"}},
+  {id:"DEPT-025",name:"Data & Analytics",cat:"Web & Tech",desc:"Dashboards and business intelligence",agents:20,skills:95,prompts:480,sops:5,dcc:{sop:95,know:95,skill:94,test:93,kpi:90,sec:100,audit:100,recov:91,esc:8,level:"Gold"}},
+  {id:"DEPT-026",name:"Mobile App Development",cat:"Web & Tech",desc:"iOS and Android development",agents:20,skills:92,prompts:460,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-027",name:"API Development",cat:"Web & Tech",desc:"REST and GraphQL API engineering",agents:20,skills:88,prompts:440,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-028",name:"Cloud Infrastructure",cat:"Web & Tech",desc:"AWS/GCP/Azure management",agents:20,skills:85,prompts:420,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-029",name:"Database Engineering",cat:"Web & Tech",desc:"Database design and optimization",agents:20,skills:82,prompts:410,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-030",name:"QA & Testing",cat:"Web & Tech",desc:"Quality assurance and test automation",agents:20,skills:78,prompts:390,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-031",name:"Avatar Video",cat:"Creative Studios",desc:"Human-like video generation",agents:20,skills:75,prompts:380,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-032",name:"Design & Creative",cat:"Creative Studios",desc:"Graphics and branding",agents:20,skills:88,prompts:440,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-033",name:"Image AI",cat:"Creative Studios",desc:"AI image generation",agents:20,skills:82,prompts:420,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-034",name:"Video Production",cat:"Creative Studios",desc:"Video creation and editing",agents:20,skills:80,prompts:400,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-035",name:"Song & Music",cat:"Creative Studios",desc:"Music generation",agents:20,skills:65,prompts:340,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:84,esc:14,level:"Bronze"}},
+  {id:"DEPT-036",name:"Human Avatar & Voice",cat:"Creative Studios",desc:"Avatar and voice synthesis",agents:20,skills:70,prompts:360,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-037",name:"3D Modeling",cat:"Creative Studios",desc:"3D asset creation",agents:20,skills:60,prompts:320,sops:5,dcc:{sop:88,know:87,skill:86,test:85,kpi:82,sec:100,audit:100,recov:83,esc:15,level:"Bronze"}},
+  {id:"DEPT-038",name:"Animation Studio",cat:"Creative Studios",desc:"2D/3D animation production",agents:20,skills:62,prompts:330,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-039",name:"Photography AI",cat:"Creative Studios",desc:"AI photo editing and generation",agents:20,skills:68,prompts:350,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:84,esc:14,level:"Bronze"}},
+  {id:"DEPT-040",name:"Creative Writing",cat:"Creative Studios",desc:"Storytelling and creative content",agents:20,skills:72,prompts:370,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-041",name:"Study & Academic AI",cat:"Education",desc:"Learning support and tutoring",agents:20,skills:95,prompts:480,sops:5,dcc:{sop:96,know:95,skill:94,test:93,kpi:90,sec:100,audit:100,recov:91,esc:7,level:"Gold"}},
+  {id:"DEPT-042",name:"Education Agency",cat:"Education",desc:"Student support and counseling",agents:20,skills:100,prompts:510,sops:5,dcc:{sop:97,know:96,skill:95,test:94,kpi:91,sec:100,audit:100,recov:92,esc:6,level:"Platinum"}},
+  {id:"DEPT-043",name:"Student Visa Consultancy",cat:"Education",desc:"Visa guidance and processing",agents:20,skills:88,prompts:450,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:90,esc:8,level:"Gold"}},
+  {id:"DEPT-044",name:"University Research",cat:"Education",desc:"Program and university research",agents:20,skills:82,prompts:420,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-045",name:"LMS & Course",cat:"Education",desc:"Course creation and management",agents:20,skills:90,prompts:460,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-046",name:"Exam & Assessment",cat:"Education",desc:"Testing and evaluation",agents:20,skills:85,prompts:430,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-047",name:"Curriculum Design",cat:"Education",desc:"Educational curriculum development",agents:20,skills:78,prompts:400,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-048",name:"Tutoring AI",cat:"Education",desc:"AI-powered tutoring",agents:20,skills:72,prompts:380,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:84,esc:14,level:"Bronze"}},
+  {id:"DEPT-049",name:"Academic Research",cat:"Education",desc:"Research paper analysis",agents:20,skills:80,prompts:410,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-050",name:"Student Analytics",cat:"Education",desc:"Performance tracking and insights",agents:20,skills:75,prompts:390,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-051",name:"HR & Recruitment",cat:"Business Operations",desc:"Hiring and onboarding",agents:20,skills:85,prompts:440,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-052",name:"Employee Productivity",cat:"Business Operations",desc:"Task management and tracking",agents:20,skills:80,prompts:420,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-053",name:"Finance & Accounting",cat:"Business Operations",desc:"Financial tracking and reporting",agents:20,skills:88,prompts:450,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:90,sec:100,audit:100,recov:91,esc:8,level:"Gold"}},
+  {id:"DEPT-054",name:"Business Strategy",cat:"Business Operations",desc:"Strategic planning and analysis",agents:20,skills:75,prompts:390,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-055",name:"Sales & Leads",cat:"Business Operations",desc:"Lead generation and conversion",agents:20,skills:82,prompts:430,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-056",name:"Proposals & Contracts",cat:"Business Operations",desc:"Document generation and review",agents:20,skills:78,prompts:410,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-057",name:"Project Management",cat:"Business Operations",desc:"Project tracking and coordination",agents:20,skills:85,prompts:440,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-058",name:"Operations",cat:"Business Operations",desc:"Process optimization",agents:20,skills:80,prompts:420,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-059",name:"Legal & Compliance",cat:"Business Operations",desc:"Legal documents and compliance",agents:20,skills:90,prompts:460,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:90,sec:100,audit:100,recov:91,esc:7,level:"Gold"}},
+  {id:"DEPT-060",name:"Procurement",cat:"Business Operations",desc:"Vendor procurement and POs",agents:20,skills:65,prompts:340,sops:5,dcc:{sop:88,know:87,skill:86,test:85,kpi:82,sec:100,audit:100,recov:83,esc:15,level:"Bronze"}},
+  {id:"DEPT-061",name:"Asset Management",cat:"Business Operations",desc:"Asset tracking and lifecycle",agents:20,skills:62,prompts:330,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-062",name:"Inventory Control",cat:"Business Operations",desc:"Stock management",agents:20,skills:60,prompts:320,sops:5,dcc:{sop:86,know:85,skill:84,test:83,kpi:80,sec:100,audit:100,recov:81,esc:17,level:"Bronze"}},
+  {id:"DEPT-063",name:"Supply Chain",cat:"Business Operations",desc:"Supply chain optimization",agents:20,skills:68,premots:350,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:84,esc:14,level:"Bronze"}},
+  {id:"DEPT-064",name:"Vendor Management",cat:"Business Operations",desc:"Vendor relationships and evaluation",agents:20,skills:64,prompts:335,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-065",name:"Corporate Communications",cat:"Business Operations",desc:"Internal and external comms",agents:20,skills:70,prompts:360,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-066",name:"Real Estate",cat:"Specialized Services",desc:"Property marketing and management",agents:20,skills:72,prompts:370,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-067",name:"Travel & Immigration",cat:"Specialized Services",desc:"Travel support and immigration",agents:20,skills:75,prompts:380,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-068",name:"Local Business",cat:"Specialized Services",desc:"Small business automation",agents:20,skills:68,prompts:350,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:84,esc:14,level:"Bronze"}},
+  {id:"DEPT-069",name:"Agency Delivery",cat:"Specialized Services",desc:"Client project delivery",agents:20,skills:80,prompts:410,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-070",name:"AI Training",cat:"Specialized Services",desc:"Model training and knowledge",agents:20,skills:92,prompts:460,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:90,esc:8,level:"Gold"}},
+  {id:"DEPT-071",name:"Healthcare AI",cat:"Specialized Services",desc:"Healthcare AI solutions",agents:20,skills:78,prompts:400,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-072",name:"Legal AI",cat:"Specialized Services",desc:"Legal AI assistance",agents:20,skills:82,prompts:420,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-073",name:"Financial Advisory",cat:"Specialized Services",desc:"AI financial advisory",agents:20,skills:76,prompts:390,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-074",name:"Insurance AI",cat:"Specialized Services",desc:"Insurance processing AI",agents:20,skills:70,prompts:360,sops:5,dcc:{sop:88,know:87,skill:86,test:85,kpi:82,sec:100,audit:100,recov:83,esc:15,level:"Bronze"}},
+  {id:"DEPT-075",name:"E-commerce AI",cat:"Specialized Services",desc:"E-commerce optimization",agents:20,skills:84,prompts:430,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-076",name:"Logistics AI",cat:"Specialized Services",desc:"Logistics and shipping AI",agents:20,skills:72,prompts:370,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-077",name:"Hospitality AI",cat:"Specialized Services",desc:"Hospitality industry AI",agents:20,skills:66,prompts:340,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-078",name:"Manufacturing AI",cat:"Specialized Services",desc:"Manufacturing process AI",agents:20,skills:74,prompts:380,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-079",name:"Agriculture AI",cat:"Specialized Services",desc:"Agricultural AI solutions",agents:20,skills:60,prompts:310,sops:5,dcc:{sop:85,know:84,skill:83,test:82,kpi:79,sec:100,audit:100,recov:80,esc:18,level:"Pending"}},
+  {id:"DEPT-080",name:"Energy & Utilities AI",cat:"Specialized Services",desc:"Energy sector AI",agents:20,skills:64,prompts:330,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-081",name:"Security Monitoring",cat:"Infrastructure",desc:"Threat detection and response",agents:20,skills:95,prompts:480,sops:5,dcc:{sop:97,know:96,skill:97,test:95,kpi:92,sec:100,audit:100,recov:94,esc:5,level:"Platinum"}},
+  {id:"DEPT-082",name:"Server Automation",cat:"Infrastructure",desc:"Auto-deployment and scaling",agents:20,skills:88,prompts:440,sops:5,dcc:{sop:95,know:94,skill:93,test:92,kpi:89,sec:100,audit:100,recov:91,esc:8,level:"Gold"}},
+  {id:"DEPT-083",name:"Product Management",cat:"Infrastructure",desc:"Product strategy and roadmap",agents:20,skills:82,prompts:420,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-084",name:"Quality Assurance",cat:"Infrastructure",desc:"Testing and validation",agents:20,skills:80,prompts:410,sops:5,dcc:{sop:92,know:91,skill:90,test:89,kpi:86,sec:100,audit:100,recov:87,esc:11,level:"Silver"}},
+  {id:"DEPT-085",name:"CEO Control",cat:"Infrastructure",desc:"Executive dashboard",agents:20,skills:90,prompts:460,sops:5,dcc:{sop:96,know:95,skill:95,test:94,kpi:91,sec:100,audit:100,recov:92,esc:7,level:"Platinum"}},
+  {id:"DEPT-086",name:"AI Website Builder",cat:"Infrastructure",desc:"No-code web builder",agents:20,skills:85,prompts:430,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-087",name:"Network Operations",cat:"Infrastructure",desc:"Network monitoring and management",agents:20,skills:78,prompts:400,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-088",name:"Backup & Recovery",cat:"Infrastructure",desc:"Data backup and disaster recovery",agents:20,skills:72,prompts:370,sops:5,dcc:{sop:89,know:88,skill:87,test:86,kpi:83,sec:100,audit:100,recov:88,esc:12,level:"Silver"}},
+  {id:"DEPT-089",name:"Identity & Access Management",cat:"Infrastructure",desc:"IAM and SSO",agents:20,skills:84,prompts:430,sops:5,dcc:{sop:93,know:92,skill:91,test:90,kpi:87,sec:100,audit:100,recov:88,esc:10,level:"Silver"}},
+  {id:"DEPT-090",name:"Monitoring & Alerting",cat:"Infrastructure",desc:"System monitoring and alerts",agents:20,skills:80,prompts:410,sops:5,dcc:{sop:91,know:90,skill:89,test:88,kpi:85,sec:100,audit:100,recov:86,esc:12,level:"Silver"}},
+  {id:"DEPT-091",name:"AI Research Lab",cat:"Innovation & R&D",desc:"Cutting-edge AI research",agents:20,skills:98,prompts:500,sops:5,dcc:{sop:96,know:97,skill:96,test:95,kpi:92,sec:100,audit:100,recov:93,esc:6,level:"Platinum"}},
+  {id:"DEPT-092",name:"Blockchain & Web3",cat:"Innovation & R&D",desc:"Blockchain solutions",agents:20,skills:75,prompts:390,sops:5,dcc:{sop:90,know:89,skill:88,test:87,kpi:84,sec:100,audit:100,recov:85,esc:13,level:"Bronze"}},
+  {id:"DEPT-093",name:"IoT & Edge Computing",cat:"Innovation & R&D",desc:"IoT device management",agents:20,skills:70,prompts:360,sops:5,dcc:{sop:88,know:87,skill:86,test:85,kpi:82,sec:100,audit:100,recov:83,esc:15,level:"Bronze"}},
+  {id:"DEPT-094",name:"Robotics AI",cat:"Innovation & R&D",desc:"Robotics and automation",agents:20,skills:68,prompts:350,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-095",name:"Quantum Computing AI",cat:"Innovation & R&D",desc:"Quantum algorithm research",agents:20,skills:55,prompts:280,sops:5,dcc:{sop:84,know:83,skill:82,test:81,kpi:78,sec:100,audit:100,recov:79,esc:19,level:"Pending"}},
+  {id:"DEPT-096",name:"AR/VR Studio",cat:"Innovation & R&D",desc:"Augmented and virtual reality",agents:20,skills:65,prompts:330,sops:5,dcc:{sop:87,know:86,skill:85,test:84,kpi:81,sec:100,audit:100,recov:82,esc:16,level:"Bronze"}},
+  {id:"DEPT-097",name:"Data Science Lab",cat:"Innovation & R&D",desc:"Advanced data science",agents:20,skills:88,prompts:450,sops:5,dcc:{sop:94,know:93,skill:92,test:91,kpi:88,sec:100,audit:100,recov:89,esc:9,level:"Silver"}},
+  {id:"DEPT-098",name:"Innovation Pipeline",cat:"Innovation & R&D",desc:"Innovation idea management",agents:20,skills:62,prompts:320,sops:5,dcc:{sop:86,know:85,skill:84,test:83,kpi:80,sec:100,audit:100,recov:81,esc:17,level:"Bronze"}},
+  {id:"DEPT-099",name:"Patent & IP Management",cat:"Innovation & R&D",desc:"IP portfolio management",agents:20,skills:58,prompts:300,sops:5,dcc:{sop:84,know:83,skill:82,test:81,kpi:78,sec:100,audit:100,recov:80,esc:18,level:"Pending"}},
+  {id:"DEPT-100",name:"Future Technologies",cat:"Innovation & R&D",desc:"Emerging tech research",agents:20,skills:60,prompts:310,sops:5,dcc:{sop:85,know:84,skill:83,test:82,kpi:79,sec:100,audit:100,recov:80,esc:18,level:"Pending"}}
+];
+
+const engines = [
+  {id:"ENG-01",name:"Enterprise Knowledge Graph",cat:"Core Intelligence",status:"operational",health:98,desc:"Graph-based knowledge connecting all departments",metrics:{nodes:"2.4M",edges:"18.7M",qps:"4,500",latency:"12ms"},v:"3.0.1"},
+  {id:"ENG-02",name:"Enterprise RAG",cat:"Core Intelligence",status:"operational",health:97,desc:"Retrieval-augmented generation for enterprise data",metrics:{docs:"1.2M",accuracy:"96.8%",qps:"3,200",latency:"45ms"},v:"2.4.0"},
+  {id:"ENG-03",name:"Multi-Agent Collaboration",cat:"Orchestration",status:"operational",health:96,desc:"Coordinates multiple agents on complex tasks",metrics:{active:"342",completed:"48K",avgAgents:"5.2",success:"94%"},v:"2.1.3"},
+  {id:"ENG-04",name:"Memory Engine",cat:"Core Intelligence",status:"operational",health:99,desc:"Multi-tier memory (hot/warm/cold) for all agents",metrics:{total:"2.4M",hot:"340K",warm:"890K",cold:"1.17M"},v:"3.2.0"},
+  {id:"ENG-05",name:"Planning Engine",cat:"Orchestration",status:"operational",health:97,desc:"Task decomposition and planning",metrics:{plans:"12K",steps:"84K",avgSteps:"7",success:"95%"},v:"2.0.1"},
+  {id:"ENG-06",name:"Reflection Engine",cat:"Self-Improvement",status:"operational",health:95,desc:"Self-evaluation and learning from outcomes",metrics:{reflections:"8.4K",improvements:"1.2K",accuracy:"92%",coverage:"88%"},v:"1.8.0"},
+  {id:"ENG-07",name:"Self-Healing Engine",cat:"Self-Improvement",status:"operational",health:98,desc:"Auto-recovery from task failures",metrics:{recovered:"847",successRate:"91%",avgTime:"3.2s",falsePos:"2%"},v:"2.3.1"},
+  {id:"ENG-08",name:"Self-Optimization Engine",cat:"Self-Improvement",status:"operational",health:96,desc:"Continuous performance tuning",metrics:{optimizations:"234",gains:"12%",autoApplied:"89%",rolledBack:"3%"},v:"2.0.0"},
+  {id:"ENG-09",name:"Evaluation Engine",cat:"Quality",status:"operational",health:97,desc:"Quality scoring and evaluation",metrics:{evaluated:"48K",avgScore:"94.2%",flagged:"3.1%",autoFix:"87%"},v:"2.1.0"},
+  {id:"ENG-10",name:"Governance Engine",cat:"Governance",status:"operational",health:99,desc:"Policy enforcement and governance",metrics:{policies:"500+",enforced:"14.8K",blocked:"3",overrides:"0"},v:"3.0.0"},
+  {id:"ENG-11",name:"Security Engine",cat:"Security",status:"operational",health:100,desc:"Threat detection and prevention",metrics:{threats:"47",blocked:"47",score:"100%",vulns:"0"},v:"3.1.0"},
+  {id:"ENG-12",name:"Audit Engine",cat:"Compliance",status:"operational",health:100,desc:"Comprehensive audit logging",metrics:{logs:"48.2K",compliance:"100%",findings:"3",overdue:"0"},v:"2.4.0"},
+  {id:"ENG-13",name:"Compliance Engine",cat:"Compliance",status:"operational",health:98,desc:"Regulatory compliance monitoring",metrics:{frameworks:"12",controls:"847",passing:"845",gaps:"2"},v:"2.0.1"},
+  {id:"ENG-14",name:"Observability & Monitoring",cat:"Operations",status:"operational",health:97,desc:"System-wide observability",metrics:{uptime:"99.97%",response:"23ms",alerts:"2",dataScanned:"4.2TB"},v:"3.0.2"},
+  {id:"ENG-15",name:"Workflow Orchestration",cat:"Orchestration",status:"operational",health:96,desc:"Multi-step workflow coordination",metrics:{active:"28",completed:"8.4K",success:"94%",avgTime:"2.3m"},v:"2.2.0"},
+  {id:"ENG-16",name:"Event Bus",cat:"Infrastructure",status:"operational",health:98,desc:"Event-driven messaging backbone",metrics:{events:"2.4M/s",topics:"340",subscribers:"1.8K",latency:"2ms"},v:"3.1.0"},
+  {id:"ENG-17",name:"API Gateway",cat:"Infrastructure",status:"operational",health:99,desc:"Unified API access layer",metrics:{requests:"12M",endpoints:"847",avgLatency:"18ms",errors:"0.02%"},v:"2.5.0"},
+  {id:"ENG-18",name:"MCP Integration Layer",cat:"Infrastructure",status:"degraded",health:92,desc:"Model Context Protocol integration",metrics:{connections:"23",active:"21",failed:"2",retries:"14"},v:"1.9.0"},
+  {id:"ENG-19",name:"Enterprise Data Lake",cat:"Data",status:"operational",health:97,desc:"Centralized data storage",metrics:{storage:"48TB",tables:"1,240",queries:"450K",ingest:"2.1GB/s"},v:"3.0.0"},
+  {id:"ENG-20",name:"Identity & RBAC",cat:"Security",status:"operational",health:100,desc:"Role-based access control",metrics:{users:"47",roles:"8",permissions:"24",sessions:"23"},v:"2.3.0"},
+  {id:"ENG-21",name:"Constitutional Rules Engine",cat:"Governance",status:"operational",health:99,desc:"500+ enterprise-wide rules",metrics:{rules:"500+",passed:"14.8K",warned:"47",blocked:"3"},v:"3.0.0"},
+  {id:"ENG-22",name:"SOP Execution Engine",cat:"Operations",status:"operational",health:96,desc:"Standard Operating Procedure execution",metrics:{sops:"512",executed:"24K",success:"96.4%",coverage:"95%"},v:"2.1.0"},
+  {id:"ENG-23",name:"Prompt Template Engine",cat:"Core Intelligence",status:"operational",health:98,desc:"50,000+ prompt templates",metrics:{templates:"52.4K",used:"8.2K",quality:"94.2%",new:"127/wk"},v:"2.4.0"},
+  {id:"ENG-24",name:"Skill Registry Engine",cat:"Core Intelligence",status:"operational",health:97,desc:"10,000+ skill management",metrics:{skills:"10,247",active:"9,832",quarantined:"12",pending:"47"},v:"3.0.1"},
+  {id:"ENG-25",name:"Agent Factory Engine",cat:"Operations",status:"operational",health:95,desc:"Agent creation and lifecycle",metrics:{created:"2,000",active:"1,847",retired:"12",avgLifetime:"45d"},v:"2.2.0"},
+  {id:"ENG-26",name:"DCC Certification Engine",cat:"Governance",status:"operational",health:98,desc:"Department capability certification",metrics:{certified:"93",pending:"7",audits:"100",revocations:"0"},v:"1.5.0"},
+  {id:"ENG-27",name:"Human Escalation Engine",cat:"Operations",status:"degraded",health:93,desc:"Human-in-the-loop escalation",metrics:{escalated:"847",resolved:"812",avgTime:"4.2m",pending:"35"},v:"1.8.0"},
+  {id:"ENG-28",name:"Cost Optimization Engine",cat:"Operations",status:"operational",health:96,desc:"Resource cost optimization",metrics:{saved:"$12.4K",optimizations:"234",efficiency:"87%",budget:"98%"},v:"2.0.0"}
+];
+
+// ========== NAVIGATION ==========
+function switchTab(tab) {
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
+  document.getElementById('tab-' + tab).classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+  const titles = {
+    'command-center':'Command Center','departments':'Departments','agents':'AI Employees',
+    'skills':'Skills','prompts':'Prompt Templates','constitutional':'Constitutional Rules',
+    'sops':'SOPs','dcc':'DCC Certification','audit':'Audit & Compliance',
+    'engines':'Enterprise Engines','memory':'Memory & Knowledge','security':'Security Center',
+    'monitoring':'Observability','rbac':'Identity & RBAC','settings':'Settings'
+  };
+  document.getElementById('page-title').textContent = titles[tab] || tab;
+}
+
+// ========== DEPARTMENTS ==========
+function renderDepartments(filter='all') {
+  const grid = document.getElementById('departments-grid');
+  const filtered = filter === 'all' ? departments : departments.filter(d => d.cat === filter);
+  grid.innerHTML = filtered.map(d => {
+    const badgeClass = `badge-${d.dcc.level.toLowerCase()}`;
+    const ringClass = `ring-${d.dcc.level.toLowerCase()}`;
+    return `<div class="card p-4 dept-row" onclick="showDeptDetail('${d.id}')">
+      <div class="flex items-start justify-between mb-2">
+        <div>
+          <div class="text-xs text-[var(--text-muted)]">${d.id}</div>
+          <div class="font-semibold text-sm mt-0.5">${d.name}</div>
+          <div class="text-xs text-[var(--text-muted)] mt-0.5">${d.cat}</div>
+        </div>
+        <div class="cert-ring ${ringClass}">${d.dcc.level[0]}</div>
+      </div>
+      <div class="text-xs text-[var(--text-secondary)] mb-3">${d.desc}</div>
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="p-2 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm font-bold text-green-400">${d.agents}</div><div class="text-xs text-[var(--text-muted)]">Agents</div></div>
+        <div class="p-2 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm font-bold text-purple-400">${d.skills}</div><div class="text-xs text-[var(--text-muted)]">Skills</div></div>
+        <div class="p-2 rounded-lg bg-[var(--bg-secondary)]"><div class="text-sm font-bold text-orange-400">${d.prompts}</div><div class="text-xs text-[var(--text-muted)]">Prompts</div></div>
+      </div>
+      <div class="mt-3 flex items-center justify-between">
+        <span class="${badgeClass} text-xs px-2 py-1 rounded-full">${d.dcc.level}</span>
+        <span class="text-xs text-[var(--text-muted)]">SOPs: ${d.sops}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function filterDepartments(cat) {
+  renderDepartments(cat);
+  document.querySelectorAll('#dept-category-filters button').forEach(b => {
+    b.classList.remove('active','bg-blue-500','text-white');
+    b.classList.add('bg-[var(--bg-card)]');
+  });
+  event.currentTarget.classList.add('active','bg-blue-500','text-white');
+  event.currentTarget.classList.remove('bg-[var(--bg-card)]');
+}
+
+function showDeptDetail(id) {
+  const d = departments.find(x => x.id === id);
+  if(!d) return;
+  const modal = document.getElementById('dept-modal');
+  const content = document.getElementById('dept-modal-content');
+  const badgeClass = `badge-${d.dcc.level.toLowerCase()}`;
+  content.innerHTML = `
+    <div class="flex items-start justify-between mb-4">
+      <div>
+        <div class="text-xs text-[var(--text-muted)]">${d.id}</div>
+        <h2 class="text-xl font-bold mt-1">${d.name}</h2>
+        <div class="text-sm text-[var(--text-muted)]">${d.cat} • ${d.desc}</div>
+      </div>
+      <button onclick="closeModal()" class="text-2xl text-[var(--text-muted)] hover:text-white">×</button>
+    </div>
+    <div class="grid grid-cols-4 gap-3 mb-4">
+      <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-green-400">${d.agents}</div><div class="text-xs">Agents</div></div>
+      <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-purple-400">${d.skills}</div><div class="text-xs">Skills</div></div>
+      <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-orange-400">${d.prompts}</div><div class="text-xs">Prompts</div></div>
+      <div class="p-3 rounded-xl bg-[var(--bg-secondary)] text-center"><div class="text-xl font-bold text-cyan-400">${d.sops}</div><div class="text-xs">SOPs</div></div>
+    </div>
+    <div class="p-4 rounded-xl bg-[var(--bg-secondary)] mb-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-semibold text-sm">DCC Certification</h3>
+        <span class="${badgeClass} text-xs px-3 py-1 rounded-full">${d.dcc.level}</span>
+      </div>
+      <div class="grid grid-cols-3 gap-3 text-sm">
+        ${dccMetric('SOP Coverage',d.dcc.sop,95,'%')}
+        ${dccMetric('Knowledge',d.dcc.know,95,'%')}
+        ${dccMetric('Skill',d.dcc.skill,95,'%')}
+        ${dccMetric('Test Pass',d.dcc.test,95,'%')}
+        ${dccMetric('KPI',d.dcc.kpi,90,'%')}
+        ${dccMetric('Security',d.dcc.sec,100,'%')}
+        ${dccMetric('Audit',d.dcc.audit,100,'%')}
+        ${dccMetric('Recovery',d.dcc.recov,90,'%')}
+        ${dccMetric('Escalation',d.dcc.esc,10,'%',true)}
+      </div>
+    </div>
+    <div>
+      <h3 class="font-semibold text-sm mb-2">20 AI Employees</h3>
+      <div class="grid grid-cols-2 gap-2">
+        ${generateAgents(d.id).map(a => `<div class="flex items-center gap-2 p-2 rounded-lg bg-[var(--bg-secondary)] text-xs"><span class="pulse-dot bg-green-500"></span><span class="font-medium">${a.name}</span><span class="text-[var(--text-muted)]">${a.role}</span></div>`).join('')}
+      </div>
+    </div>`;
+  modal.classList.add('active');
+}
+
+function dccMetric(label,val,threshold,unit,inverse) {
+  const pass = inverse ? val <= threshold : val >= threshold;
+  const color = pass ? 'text-green-400' : 'text-red-400';
+  return `<div><div class="text-xs text-[var(--text-muted)]">${label}</div><div class="font-bold ${color}">${val}${unit}</div><div class="text-xs ${pass?'text-green-400':'text-red-400'}">${pass?'✓ Pass':'✗ Fail'} (≥ ${threshold}${unit})</div></div>`;
+}
+
+function generateAgents(deptId) {
+  const roles = ['Manager','Planner','Executor','QA','Reporter','Automation','Safety','Memory','Productivity','Approval','Specialist I','Specialist II','Specialist III','Specialist IV','Specialist V','Specialist VI','Analyst','Coordinator','Monitor','Engineer'];
+  const names = ['Alpha','Beta','Gamma','Delta','Epsilon','Zeta','Eta','Theta','Iota','Kappa','Lambda','Mu','Nu','Xi','Omicron','Pi','Rho','Sigma','Tau','Upsilon'];
+  return roles.map((r,i) => ({name:`Agent-${deptId.split('-')[1]}-${String(i+1).padStart(2,'0')}`,role:r}));
+}
+
+function closeModal() { document.getElementById('dept-modal').classList.remove('active'); }
+
+// ========== AGENTS TABLE ==========
+function renderAgentsTable() {
+  const tbody = document.getElementById('agents-table-body');
+  let html = '';
+  for(let i=0; i<50; i++) {
+    const dept = departments[i % 100];
+    const agentId = `AGT-${String(i+1).padStart(4,'0')}`;
+    const roles = ['Manager','Planner','Executor','QA','Reporter','Automation','Safety','Memory'];
+    const role = roles[i % roles.length];
+    const status = i < 40 ? 'active' : (i < 47 ? 'idle' : 'busy');
+    const statusBadge = status === 'active' ? '<span class="badge-operational text-xs px-2 py-0.5 rounded-full">Active</span>' : status === 'idle' ? '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/15 text-yellow-400">Idle</span>' : '<span class="text-xs px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400">Busy</span>';
+    const tasks = Math.floor(Math.random()*8)+1;
+    const success = Math.floor(Math.random()*15)+84;
+    html += `<tr class="border-b border-[var(--border)] hover:bg-[var(--bg-card-hover)]"><td class="py-2 pr-4 text-xs">${agentId}</td><td class="py-2 pr-4">Agent-${String(i+1).padStart(4,'0')}</td><td class="py-2 pr-4 text-xs text-[var(--text-muted)]">${dept.name}</td><td class="py-2 pr-4 text-xs">${role}</td><td class="py-2 pr-4">${statusBadge}</td><td class="py-2 pr-4">${tasks}</td><td class="py-2 pr-4"><span class="text-green-400">${success}%</span></td></tr>`;
+  }
+  tbody.innerHTML = html;
+}
+
+// ========== ENGINES GRID ==========
+function renderEngines() {
+  const grid = document.getElementById('engines-grid');
+  grid.innerHTML = engines.map(e => {
+    const statusBadge = e.status === 'operational' ? 'badge-operational' : e.status === 'degraded' ? 'badge-degraded' : 'badge-offline';
+    const healthColor = e.health >= 97 ? 'text-green-400' : e.health >= 93 ? 'text-yellow-400' : 'text-red-400';
+    const metricKeys = Object.keys(e.metrics);
+    return `<div class="card engine-card p-4">
+      <div class="flex items-start justify-between mb-2">
+        <div class="flex-1">
+          <div class="text-xs text-[var(--text-muted)]">${e.id} • v${e.v}</div>
+          <div class="font-semibold text-sm mt-0.5">${e.name}</div>
+          <div class="text-xs text-[var(--text-muted)] mt-0.5">${e.cat}</div>
+        </div>
+        <span class="${statusBadge} text-xs px-2 py-1 rounded-full capitalize">${e.status}</span>
+      </div>
+      <div class="text-xs text-[var(--text-secondary)] mb-3">${e.desc}</div>
+      <div class="flex items-center gap-2 mb-3">
+        <div class="flex-1"><div class="progress-bar"><div class="progress-fill ${e.health>=97?'bg-green-500':e.health>=93?'bg-yellow-500':'bg-red-500'}" style="width:${e.health}%"></div></div></div>
+        <span class="text-xs font-bold ${healthColor}">${e.health}%</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        ${metricKeys.map(k => `<div class="p-2 rounded-lg bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">${k}</div><div class="text-sm font-bold">${e.metrics[k]}</div></div>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ========== DCC TABLE ==========
+function renderDCCTable() {
+  const tbody = document.getElementById('dcc-table-body');
+  tbody.innerHTML = departments.map(d => {
+    const badgeClass = `badge-${d.dcc.level.toLowerCase()}`;
+    const valColor = (v,t,inverse) => {
+      const pass = inverse ? v <= t : v >= t;
+      return pass ? 'text-green-400' : 'text-red-400';
+    };
+    return `<tr class="border-b border-[var(--border)] hover:bg-[var(--bg-card-hover)] dept-row" onclick="showDeptDetail('${d.id}')">
+      <td class="py-1.5 pr-3 text-xs">${d.id}</td>
+      <td class="py-1.5 pr-3 text-xs">${d.name}</td>
+      <td class="py-1.5 pr-3"><span class="${badgeClass} text-xs px-2 py-0.5 rounded-full">${d.dcc.level}</span></td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.sop,95)}">${d.dcc.sop}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.know,95)}">${d.dcc.know}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.skill,95)}">${d.dcc.skill}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.test,95)}">${d.dcc.test}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.kpi,90)}">${d.dcc.kpi}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.sec,100)}">${d.dcc.sec}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.audit,100)}">${d.dcc.audit}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.recov,90)}">${d.dcc.recov}%</td>
+      <td class="py-1.5 pr-3 text-xs ${valColor(d.dcc.esc,10,true)}">${d.dcc.esc}%</td>
+    </tr>`;
+  }).join('');
+}
+
+// ========== SKILLS ==========
+function renderSkills() {
+  const cats = [
+    {name:'Automation & Workflows',count:1240,icon:'⚡',color:'blue'},
+    {name:'Communication & Messaging',count:980,icon:'💬',color:'cyan'},
+    {name:'Data & Analytics',count:1150,icon:'📊',color:'green'},
+    {name:'Design & Creative',count:870,icon:'🎨',color:'purple'},
+    {name:'Development & Code',count:1340,icon:'💻',color:'blue'},
+    {name:'Education & Training',count:720,icon:'🎓',color:'orange'},
+    {name:'Finance & Accounting',count:560,icon:'💰',color:'green'},
+    {name:'HR & Recruitment',count:480,icon:'👤',color:'cyan'},
+    {name:'Legal & Compliance',count:420,icon:'⚖️',color:'purple'},
+    {name:'Marketing & SEO',count:920,icon:'📈',color:'orange'},
+    {name:'Research & Analysis',count:680,icon:'🔍',color:'blue'},
+    {name:'Security & Monitoring',count:540,icon:'🔐',color:'red'},
+    {name:'Writing & Content',count:847,icon:'✏️',color:'cyan'}
+  ];
+  document.getElementById('skills-categories').innerHTML = cats.map(c => `
+    <div class="p-4 rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-card-hover)] cursor-pointer transition">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-${c.color}-500/20 flex items-center justify-center text-lg">${c.icon}</div>
+        <div class="flex-1"><div class="text-sm font-medium">${c.name}</div><div class="text-xs text-[var(--text-muted)]">${c.count} skills</div></div>
+      </div>
+    </div>`).join('');
+}
+
+// ========== PROMPTS ==========
+function renderPrompts() {
+  const prompts = [
+    {name:'Email Draft — Professional Outreach',uses:3421,quality:96,cat:'Communication'},
+    {name:'Lead Qualification Summary',uses:2890,quality:94,cat:'Sales'},
+    {name:'Social Media Post Generator',uses:2456,quality:93,cat:'Marketing'},
+    {name:'Student Admission Checklist',uses:2103,quality:97,cat:'Education'},
+    {name:'Bug Report Template',uses:1872,quality:95,cat:'Development'},
+    {name:'SEO Keyword Analysis',uses:1654,quality:92,cat:'Marketing'},
+    {name:'Financial Summary Report',uses:1432,quality:96,cat:'Finance'},
+    {name:'Meeting Notes Summary',uses:1320,quality:94,cat:'Operations'},
+    {name:'Customer Onboarding Guide',uses:1198,quality:95,cat:'Customer Success'},
+    {name:'Security Incident Report',uses:987,quality:98,cat:'Security'}
+  ];
+  document.getElementById('prompts-list').innerHTML = prompts.map((p,i) => `
+    <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)] hover:bg-[var(--bg-card-hover)] transition">
+      <div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-xs font-bold text-orange-400">${i+1}</div>
+      <div class="flex-1"><div class="text-sm font-medium">${p.name}</div><div class="text-xs text-[var(--text-muted)]">${p.cat} • ${p.uses.toLocaleString()} uses</div></div>
+      <div class="text-right"><div class="text-sm font-bold text-green-400">${p.quality}%</div><div class="text-xs text-[var(--text-muted)]">quality</div></div>
+    </div>`).join('');
+}
+
+// ========== AUDIT ==========
+function renderAudit() {
+  const events = [
+    {time:'2 min ago',type:'info',msg:'DCC quarterly audit completed for DEPT-012',icon:'✓'},
+    {time:'15 min ago',type:'warning',msg:'MCP Integration Layer degraded — 2 connections failed',icon:'⚠'},
+    {time:'32 min ago',type:'info',msg:'Self-Healing Engine recovered 3 failed tasks',icon:'🔄'},
+    {time:'1 hour ago',type:'critical',msg:'Security Engine blocked unauthorized access from 192.168.x.x',icon:'🔒'},
+    {time:'2 hours ago',type:'info',msg:'Agent Factory created 20 new agents for DEPT-087',icon:'🤖'},
+    {time:'3 hours ago',type:'info',msg:'Memory Engine completed hot→warm migration (15,000 memories)',icon:'🧠'},
+    {time:'4 hours ago',type:'warning',msg:'Human Escalation queue backlog growing (35 pending)',icon:'⚠'},
+    {time:'5 hours ago',type:'info',msg:'Cost Optimization Engine saved $340 in API costs',icon:'💰'},
+    {time:'6 hours ago',type:'info',msg:'Constitutional Rules Engine: 14,832 rules passed, 3 blocked',icon:'📜'},
+    {time:'8 hours ago',type:'info',msg:'Daily backup completed successfully (48TB)',icon:'💾'}
+  ];
+  const colors = {info:'text-blue-400',warning:'text-yellow-400',critical:'text-red-400'};
+  document.getElementById('audit-events').innerHTML = events.map(e => `
+    <div class="flex items-start gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+      <span class="${colors[e.type]} text-lg">${e.icon}</span>
+      <div class="flex-1"><div class="text-sm">${e.msg}</div><div class="text-xs text-[var(--text-muted)]">${e.time}</div></div>
+    </div>`).join('');
+}
+
+// ========== SECURITY ==========
+function renderSecurity() {
+  const events = [
+    {time:'1 hour ago',severity:'critical',msg:'Blocked credential exfiltration attempt',detail:'Agent AGT-0543 attempted to access .env file — blocked by Protection Mode'},
+    {time:'2 hours ago',severity:'warning',msg:'Shell command validation triggered',detail:'Agent AGT-0312 attempted curl | bash — blocked and logged'},
+    {time:'4 hours ago',severity:'info',msg:'Security scan completed',detail:'0 vulnerabilities found across 2,000 agents'},
+    {time:'6 hours ago',severity:'warning',msg:'Network exfiltration prevention triggered',detail:'Agent AGT-0789 attempted external upload — blocked and quarantined'},
+    {time:'8 hours ago',severity:'info',msg:'Payment Guard activated',detail:'Blocked unauthorized OpenAI API call — $0.00 charged'},
+    {time:'12 hours ago',severity:'info',msg:'RBAC policy updated',detail:'New permission set "DCC-Reviewer" created'}
+  ];
+  const colors = {info:'text-blue-400',warning:'text-yellow-400',critical:'text-red-400'};
+  document.getElementById('security-events').innerHTML = events.map(e => `
+    <div class="flex items-start gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]">
+      <span class="${colors[e.severity]} text-lg">●</span>
+      <div class="flex-1"><div class="text-sm font-medium">${e.msg}</div><div class="text-xs text-[var(--text-muted)]">${e.detail}</div><div class="text-xs text-[var(--text-muted)] mt-0.5">${e.time}</div></div>
+    </div>`).join('');
+}
+
+// ========== CHARTS ==========
+function initCharts() {
+  // Department chart
+  const deptCtx = document.getElementById('deptChart');
+  if(deptCtx) {
+    new Chart(deptCtx, {
+      type: 'doughnut',
+      data: {
+        labels: ['Core Operations','Marketing & Sales','Web & Tech','Creative Studios','Education','Business Operations','Specialized Services','Infrastructure','Innovation & R&D'],
+        datasets: [{
+          data: [10,10,10,10,10,15,15,10,10],
+          backgroundColor: ['#3b82f6','#8b5cf6','#06b6d4','#ec4899','#f59e0b','#10b981','#ef4444','#6366f1','#14b8a6'],
+          borderColor: '#1a2036',
+          borderWidth: 2
+        }]
+      },
+      options: { responsive: true, plugins: { legend: { position: 'right', labels: { color: '#94a3b8', font: { size: 11 } } } } }
+    });
+  }
+
+  // SOP chart
+  const sopCtx = document.getElementById('sopChart');
+  if(sopCtx) {
+    new Chart(sopCtx, {
+      type: 'line',
+      data: {
+        labels: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],
+        datasets: [
+          {label:'SOPs Executed',data:[3200,3400,3100,3600,3500,2800,2900],borderColor:'#06b6d4',backgroundColor:'rgba(6,182,212,0.1)',fill:true,tension:0.4},
+          {label:'Success Rate %',data:[95,96,94,97,96,93,95],borderColor:'#10b981',yAxisID:'y1',tension:0.4}
+        ]
+      },
+      options: {
+        responsive: true,
+        scales: {
+          y: { type:'log', ticks: { color:'#64748b' }, grid: { color:'#2a3454' } },
+          y1: { position:'right', min:80, max:100, ticks: { color:'#64748b' }, grid: { display:false } },
+          x: { ticks: { color:'#64748b' }, grid: { color:'#2a3454' } }
+        },
+        plugins: { legend: { labels: { color: '#94a3b8' } } }
+      }
+    });
+  }
+
+  // Monitoring chart
+  const monCtx = document.getElementById('monitoringChart');
+  if(monCtx) {
+    const hours = Array.from({length:24},(_,i)=>`${i}:00`);
+    new Chart(monCtx, {
+      type: 'line',
+      data: {
+        labels: hours,
+        datasets: [
+          {label:'CPU %',data:Array.from({length:24},()=>Math.floor(Math.random()*30)+20),borderColor:'#3b82f6',tension:0.4},
+          {label:'Memory %',data:Array.from({length:24},()=>Math.floor(Math.random()*20)+50),borderColor:'#8b5cf6',tension:0.4},
+          {label:'Active Agents',data:Array.from({length:24},()=>Math.floor(Math.random()*200)+1600),borderColor:'#10b981',tension:0.4}
+        ]
+      },
+      options: {
+        responsive: true,
+        scales: { y: { ticks: { color:'#64748b' }, grid: { color:'#2a3454' } }, x: { ticks: { color:'#64748b' }, grid: { color:'#2a3454' } } },
+        plugins: { legend: { labels: { color: '#94a3b8' } } }
+      }
+    });
+  }
+}
+
+// ========== INIT ==========
+renderDepartments();
+renderAgentsTable();
+renderEngines();
+renderDCCTable();
+renderSkills();
+renderPrompts();
+renderAudit();
+renderSecurity();
+initCharts();
+</script>
+</body>
+</html>

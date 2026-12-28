@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI-EOS Builder Portal — Enterprise Operating System</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg-primary: #060912;
+  --bg-secondary: #0d1320;
+  --bg-card: #141c2e;
+  --bg-card-hover: #1a2440;
+  --border: #243056;
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-blue: #3b82f6;
+  --accent-cyan: #06b6d4;
+  --accent-green: #10b981;
+  --accent-orange: #f59e0b;
+  --accent-red: #ef4444;
+  --accent-purple: #8b5cf6;
+  --accent-pink: #ec4899;
+  --accent-gold: #fbbf24;
+}
+*{font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;box-sizing:border-box}
+body{background:var(--bg-primary);color:var(--text-primary);overflow-x:hidden;margin:0}
+.sidebar{background:var(--bg-secondary);border-right:1px solid var(--border);position:fixed;left:0;top:0;height:100vh;width:280px;overflow-y:auto;z-index:30}
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;transition:all .2s}
+.card:hover{background:var(--bg-card-hover);border-color:var(--accent-blue)}
+.stat-card{background:linear-gradient(135deg,var(--bg-card) 0%,var(--bg-secondary) 100%);border:1px solid var(--border);border-radius:16px}
+.scroll-thin::-webkit-scrollbar{width:6px;height:6px}
+.scroll-thin::-webkit-scrollbar-track{background:var(--bg-secondary)}
+.scroll-thin::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.nav-item{transition:all .15s;cursor:pointer;border-radius:8px}
+.nav-item:hover{background:rgba(59,130,246,.1);color:var(--accent-blue)}
+.nav-item.active{background:rgba(59,130,246,.15);color:var(--accent-blue)}
+.phase-item{transition:all .15s;cursor:pointer;border-radius:10px;border:1px solid transparent}
+.phase-item:hover{background:var(--bg-card);border-color:var(--border)}
+.phase-item.active{background:var(--bg-card);border-color:var(--accent-blue);box-shadow:0 0 12px rgba(59,130,246,.15)}
+.phase-item.completed{border-left:3px solid var(--accent-green)}
+.phase-item.running{border-left:3px solid var(--accent-blue)}
+.phase-item.ready{border-left:3px solid var(--accent-orange)}
+.badge{font-size:10px;padding:2px 8px;border-radius:20px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.badge-ready{background:rgba(245,158,11,.15);color:#f59e0b;border:1px solid rgba(245,158,11,.3)}
+.badge-running{background:rgba(59,130,246,.15);color:#3b82f6;border:1px solid rgba(59,130,246,.3)}
+.badge-done{background:rgba(16,185,129,.15);color:#10b981;border:1px solid rgba(16,185,129,.3)}
+.badge-locked{background:rgba(100,116,139,.15);color:#64748b;border:1px solid rgba(100,116,139,.3)}
+.badge-critical{background:rgba(239,68,68,.15);color:#ef4444}
+.badge-high{background:rgba(245,158,11,.15);color:#f59e0b}
+.badge-medium{background:rgba(59,130,246,.15);color:#3b82f6}
+.badge-low{background:rgba(100,116,139,.15);color:#94a3b8}
+.progress-bar{height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden}
+.progress-fill{height:100%;border-radius:3px;transition:width .5s ease}
+.gradient-text{background:linear-gradient(135deg,#3b82f6,#06b6d4,#8b5cf6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-size:200% auto;animation:shine 3s linear infinite}
+@keyframes shine{to{background-position:200% center}}
+.pulse-dot{width:8px;height:8px;border-radius:50%;display:inline-block;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.live-indicator{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--accent-green)}
+.live-indicator::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent-green);animation:pulse 1.5s infinite}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:50;display:none;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+.modal-overlay.active{display:flex}
+.modal-content{background:var(--bg-card);border:1px solid var(--border);border-radius:16px;max-width:92vw;max-height:88vh;overflow:auto}
+.tab-btn{transition:all .15s;cursor:pointer;border-radius:8px}
+.tab-btn.active{background:var(--accent-blue);color:#fff}
+.tab-btn:not(.active):hover{background:var(--bg-card-hover)}
+.pipeline-line{position:relative}
+.pipeline-line::after{content:'';position:absolute;left:50%;top:100%;width:2px;height:20px;background:var(--border);transform:translateX(-50%)}
+.pipeline-line:last-child::after{display:none}
+.glow{box-shadow:0 0 20px rgba(59,130,246,.1)}
+.rule-card{transition:all .15s;cursor:pointer}
+.rule-card:hover{border-color:var(--accent-blue);transform:translateY(-1px)}
+input.search-input{background:var(--bg-secondary);border:1px solid var(--border);color:var(--text-primary);border-radius:8px;padding:8px 12px 8px 36px;width:100%}
+input.search-input:focus{outline:none;border-color:var(--accent-blue)}
+.accordion-content{max-height:0;overflow:hidden;transition:max-height .3s ease}
+.accordion-content.open{max-height:2000px;overflow:auto}
+.gauge-ring{transform:rotate(-90deg)}
+.section-anchor{scroll-margin-top:80px}
+pre{background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:12px;overflow-x:auto;font-size:12px;line-height:1.5}
+code{background:var(--bg-secondary);padding:2px 6px;border-radius:4px;font-size:12px}
+</style>
+</head>
+<body>
+
+<!-- ========== SIDEBAR ========== -->
+<aside class="sidebar scroll-thin">
+  <div class="p-5 border-b border-[var(--border)]">
+    <div class="flex items-center gap-3">
+      <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500 via-cyan-500 to-purple-500 flex items-center justify-center font-bold text-white text-lg">AI</div>
+      <div>
+        <div class="font-bold text-sm gradient-text">AI-EOS Builder</div>
+        <div class="text-xs text-[var(--text-muted)]">Enterprise OS v4.0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overview nav -->
+  <nav class="p-3">
+    <div class="px-2 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Overview</div>
+    <a class="nav-item active flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('pipeline')">
+      <span>🔄</span> Builder Pipeline
+    </a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('command-center')">
+      <span>🛡️</span> Command Center
+    </a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('metrics')">
+      <span>📊</span> Enterprise Metrics
+    </a>
+
+    <div class="px-2 mt-4 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">13 Phases</div>
+    <div id="phase-nav" class="space-y-1"></div>
+
+    <div class="px-2 mt-4 mb-1 text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">System</div>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('dcc')">
+      <span>🏅</span> DCC Certification
+    </a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('engines')">
+      <span>⚙️</span> Enterprise Engines
+    </a>
+    <a class="nav-item flex items-center gap-3 px-3 py-2 text-sm" onclick="switchView('reference')">
+      <span>📚</span> Quick Reference
+    </a>
+  </nav>
+
+  <div class="p-3 border-t border-[var(--border)] mt-2">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-red-500 flex items-center justify-center text-xs font-bold">SA</div>
+      <div class="flex-1">
+        <div class="text-xs font-semibold">Super Admin</div>
+        <div class="text-xs text-[var(--text-muted)]">admin@alolabs.net</div>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- ========== MAIN ========== -->
+<main class="ml-[280px] min-h-screen">
+  <header class="sticky top-0 z-20 bg-[var(--bg-primary)]/90 backdrop-blur border-b border-[var(--border)] px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <h1 id="page-title" class="text-lg font-bold">Builder Pipeline</h1>
+      <span class="live-indicator">LIVE</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <div class="relative">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <input class="search-input w-64 text-sm" placeholder="Search phases, rules, departments...">
+      </div>
+      <button class="px-3 py-1.5 text-xs rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 transition" onclick="exportProgress()">📤 Export Progress</button>
+      <button class="px-3 py-1.5 text-xs rounded-lg bg-green-500/20 text-green-400 hover:bg-green-500/30 transition" onclick="startPipeline()">▶ Start Pipeline</button>
+    </div>
+  </header>
+
+  <div class="p-6">
+
+  <!-- ========================================== -->
+  <!-- VIEW: PIPELINE OVERVIEW                     -->
+  <!-- ========================================== -->
+  <div id="view-pipeline" class="view-content">
+    <!-- Hero -->
+    <div class="mb-6">
+      <h2 class="text-2xl font-bold mb-2">AI Enterprise Operating System — Builder Pipeline</h2>
+      <p class="text-sm text-[var(--text-secondary)]">13-phase structured pipeline to build a complete AI Enterprise: 500+ Rules → 100 Departments → 2,000 AI Employees → 10,000 Skills → 50,000 Prompts → Knowledge Graph → Multi-Agent Collaboration → Self-Improvement → Governance → Dashboards → Master Builder Agent</p>
+    </div>
+
+    <!-- Top Stats -->
+    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
+      <div class="stat-card glow p-4 text-center">
+        <div class="text-2xl">🏛️</div>
+        <div class="text-xl font-bold text-blue-400 mt-1">500+</div>
+        <div class="text-xs text-[var(--text-muted)]">Constitutional Rules</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">🏢</div>
+        <div class="text-xl font-bold text-cyan-400 mt-1">100</div>
+        <div class="text-xs text-[var(--text-muted)]">Departments</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">🤖</div>
+        <div class="text-xl font-bold text-green-400 mt-1">2,000</div>
+        <div class="text-xs text-[var(--text-muted)]">AI Employees</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">⚡</div>
+        <div class="text-xl font-bold text-purple-400 mt-1">10K+</div>
+        <div class="text-xs text-[var(--text-muted)]">Skills</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">📝</div>
+        <div class="text-xl font-bold text-orange-400 mt-1">50K+</div>
+        <div class="text-xs text-[var(--text-muted)]">Prompt Templates</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">📋</div>
+        <div class="text-xl font-bold text-pink-400 mt-1">500+</div>
+        <div class="text-xs text-[var(--text-muted)]">SOPs</div>
+      </div>
+      <div class="stat-card p-4 text-center">
+        <div class="text-2xl">⚙️</div>
+        <div class="text-xl font-bold text-yellow-400 mt-1">28</div>
+        <div class="text-xs text-[var(--text-muted)]">Engines</div>
+      </div>
+    </div>
+
+    <!-- Overall Progress -->
+    <div class="card p-5 mb-6">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-semibold text-sm">Overall Pipeline Progress</h3>
+        <span class="text-sm font-bold text-blue-400" id="overall-progress-text">0% Complete</span>
+      </div>
+      <div class="progress-bar mb-2" style="height:10px"><div class="progress-fill bg-gradient-to-r from-blue-500 via-cyan-500 to-purple-500" style="width:0%" id="overall-progress-bar"></div></div>
+      <div class="flex justify-between text-xs text-[var(--text-muted)]">
+        <span>Phase 1: Constitution</span>
+        <span>Phase 7: Prompts</span>
+        <span>Phase 13: Master Builder</span>
+      </div>
+    </div>
+
+    <!-- Phase Pipeline Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="phase-cards-grid"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: PHASE DETAIL                          -->
+  <!-- ========================================== -->
+  <div id="view-phase-detail" class="view-content hidden">
+    <div id="phase-detail-content"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: COMMAND CENTER (from previous build)  -->
+  <!-- ========================================== -->
+  <div id="view-command-center" class="view-content hidden">
+    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Departments</div><div class="text-3xl font-bold gradient-text">100</div><div class="text-xs text-green-400 mt-1">All operational</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">AI Employees</div><div class="text-3xl font-bold text-green-400">2,000</div><div class="text-xs text-[var(--text-muted)] mt-1">20 per department</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Skills</div><div class="text-3xl font-bold text-purple-400">10,000+</div><div class="text-xs text-[var(--text-muted)] mt-1">~100 per department</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Prompt Templates</div><div class="text-3xl font-bold text-orange-400">50,000+</div><div class="text-xs text-[var(--text-muted)] mt-1">~500 per department</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">Constitutional Rules</div><div class="text-3xl font-bold text-blue-400">500+</div><div class="text-xs text-[var(--text-muted)] mt-1">Enterprise-wide</div></div>
+      <div class="stat-card p-5"><div class="text-xs text-[var(--text-muted)] uppercase tracking-wider mb-1">SOPs</div><div class="text-3xl font-bold text-cyan-400">500+</div><div class="text-xs text-[var(--text-muted)] mt-1">~5 per department</div></div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">System Health</h3>
+        <div class="flex items-center justify-center mb-4">
+          <div class="relative">
+            <svg width="140" height="140" viewBox="0 0 140 140">
+              <circle cx="70" cy="70" r="58" fill="none" stroke="var(--bg-secondary)" stroke-width="10"/>
+              <circle cx="70" cy="70" r="58" fill="none" stroke="#10b981" stroke-width="10" stroke-linecap="round" stroke-dasharray="364" stroke-dashoffset="18" transform="rotate(-90 70 70)"/>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center"><div class="text-2xl font-bold text-green-400">98.5%</div><div class="text-xs text-[var(--text-muted)]">Overall</div></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-green-500"></span> Operational: 26/28</div>
+          <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-yellow-500"></span> Degraded: 2/28</div>
+        </div>
+      </div>
+      <div class="card p-5 lg:col-span-2">
+        <h3 class="font-semibold text-sm mb-4">Department Distribution by Category</h3>
+        <canvas id="cmdDeptChart" height="180"></canvas>
+      </div>
+    </div>
+
+    <!-- DCC Overview -->
+    <div class="card p-5 mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <div><h3 class="font-semibold text-sm">DCC Certification Overview</h3><p class="text-xs text-[var(--text-muted)] mt-1">Only certified departments can create new AI agents</p></div>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xl font-bold text-yellow-400">12</div><div class="text-xs text-[var(--text-muted)]">Platinum</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xl font-bold text-yellow-300">28</div><div class="text-xs text-[var(--text-muted)]">Gold</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xl font-bold text-slate-300">35</div><div class="text-xs text-[var(--text-muted)]">Silver</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xl font-bold text-orange-600">18</div><div class="text-xs text-[var(--text-muted)]">Bronze</div></div>
+        <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-xl font-bold text-red-400">7</div><div class="text-xs text-[var(--text-muted)]">Pending</div></div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Active Workflows</h3>
+        <div class="space-y-3">
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-sm">🔄</div><div class="flex-1"><div class="text-sm font-medium">Lead Qualification Pipeline</div><div class="text-xs text-[var(--text-muted)]">CRM Dept • 12 agents</div></div><span class="badge badge-done">Running</span></div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center text-sm">📊</div><div class="flex-1"><div class="text-sm font-medium">Q3 Analytics Report</div><div class="text-xs text-[var(--text-muted)]">Data & Analytics • 8 agents</div></div><span class="badge badge-done">Running</span></div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center text-sm">🎓</div><div class="flex-1"><div class="text-sm font-medium">Student Admission Processing</div><div class="text-xs text-[var(--text-muted)]">Education Agency • 15 agents</div></div><span class="badge badge-done">Running</span></div>
+          <div class="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-secondary)]"><div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center text-sm">🔍</div><div class="flex-1"><div class="text-sm font-medium">Security Audit Scan</div><div class="text-xs text-[var(--text-muted)]">Security Monitoring • 6 agents</div></div><span class="badge badge-high">Degraded</span></div>
+        </div>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold text-sm mb-4">Recent System Events</h3>
+        <div class="space-y-2">
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-green-400 mt-0.5">●</span><div><span class="font-medium">Agent AGT-0342</span> completed task: University Research Report<div class="text-xs text-[var(--text-muted)]">2 min ago</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-blue-400 mt-0.5">●</span><div><span class="font-medium">DCC Audit</span> passed for DEPT-012<div class="text-xs text-[var(--text-muted)]">15 min ago • Gold certified</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-orange-400 mt-0.5">●</span><div><span class="font-medium">Self-Healing Engine</span> recovered 3 failed tasks<div class="text-xs text-[var(--text-muted)]">32 min ago</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-red-400 mt-0.5">●</span><div><span class="font-medium">Security Engine</span> blocked unauthorized access<div class="text-xs text-[var(--text-muted)]">1 hour ago</div></div></div>
+          <div class="flex items-start gap-3 p-2 text-sm"><span class="text-purple-400 mt-0.5">●</span><div><span class="font-medium">Agent Factory</span> created 20 new agents for DEPT-087<div class="text-xs text-[var(--text-muted)]">2 hours ago</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: METRICS                               -->
+  <!-- ========================================== -->
+  <div id="view-metrics" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Enterprise Metrics Dashboard</h2>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-4">Pipeline Completion by Phase</h3><canvas id="metricsPhaseChart" height="200"></canvas></div>
+      <div class="card p-5"><h3 class="font-semibold text-sm mb-4">Deliverable Count by Phase</h3><canvas id="metricsDeliverableChart" height="200"></canvas></div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-4">Enterprise Scale Summary</h3>
+      <div class="overflow-x-auto scroll-thin">
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-[var(--text-muted)] border-b border-[var(--border)]"><th class="py-2 pr-4">Layer</th><th class="py-2 pr-4">Component</th><th class="py-2 pr-4">Count</th><th class="py-2 pr-4">Status</th></tr></thead>
+          <tbody>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Foundation</td><td class="py-2 pr-4">Constitutional Rules</td><td class="py-2 pr-4 text-blue-400 font-bold">500+</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 1</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Structure</td><td class="py-2 pr-4">Departments</td><td class="py-2 pr-4 text-cyan-400 font-bold">100</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 2-3</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">People</td><td class="py-2 pr-4">AI Employees</td><td class="py-2 pr-4 text-green-400 font-bold">2,000</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 4</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Process</td><td class="py-2 pr-4">SOPs</td><td class="py-2 pr-4 text-pink-400 font-bold">500+</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 5</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Capability</td><td class="py-2 pr-4">Skills</td><td class="py-2 pr-4 text-purple-400 font-bold">10,000+</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 6</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Language</td><td class="py-2 pr-4">Prompt Templates</td><td class="py-2 pr-4 text-orange-400 font-bold">50,000+</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 7</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Intelligence</td><td class="py-2 pr-4">Knowledge Graph</td><td class="py-2 pr-4 text-cyan-400 font-bold">Complete</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 8</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Teamwork</td><td class="py-2 pr-4">Collaboration Architecture</td><td class="py-2 pr-4 text-blue-400 font-bold">Complete</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 9</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Evolution</td><td class="py-2 pr-4">Self-Improvement Engine</td><td class="py-2 pr-4 text-green-400 font-bold">Complete</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 10</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Control</td><td class="py-2 pr-4">Governance Framework</td><td class="py-2 pr-4 text-yellow-400 font-bold">Complete</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 11</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Visibility</td><td class="py-2 pr-4">Dashboard Suite (10)</td><td class="py-2 pr-4 text-orange-400 font-bold">10 dashboards</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 12</span></td></tr>
+            <tr class="border-b border-[var(--border)]"><td class="py-2 pr-4">Sustaining</td><td class="py-2 pr-4">Master AI Builder Agent</td><td class="py-2 pr-4 text-purple-400 font-bold">1 apex agent</td><td class="py-2 pr-4"><span class="badge badge-ready">Phase 13</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: DCC                                   -->
+  <!-- ========================================== -->
+  <div id="view-dcc" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">Department Capability Certification (DCC)</h2>
+    <div class="card p-5 mb-4">
+      <p class="text-sm text-[var(--text-secondary)] mb-4">A department may only create new AI agents when it passes all 9 certification criteria. This ensures departments are not just self-sufficient, but capable of training, managing, and improving thousands of agents under their authority.</p>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-green-400">9 Certification Criteria</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex justify-between"><span>SOP Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Knowledge Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Skill Coverage</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>Test Pass Rate</span><span class="text-green-400">≥ 95%</span></div>
+            <div class="flex justify-between"><span>KPI Achievement</span><span class="text-green-400">≥ 90%</span></div>
+            <div class="flex justify-between"><span>Security Compliance</span><span class="text-green-400">= 100%</span></div>
+            <div class="flex justify-between"><span>Audit Compliance</span><span class="text-green-400">= 100%</span></div>
+            <div class="flex justify-between"><span>Self-Recovery Success</span><span class="text-green-400">≥ 90%</span></div>
+            <div class="flex justify-between"><span>Human Escalation Rate</span><span class="text-green-400">≤ 10%</span></div>
+          </div>
+        </div>
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-yellow-400">5 Certification Levels</h4>
+          <div class="space-y-2 text-sm">
+            <div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-yellow-400/20 flex items-center justify-center text-xs font-bold text-yellow-400">P</div> Platinum — All 9 exceeded by 3%+</div>
+            <div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-yellow-300/20 flex items-center justify-center text-xs font-bold text-yellow-300">G</div> Gold — All 9 criteria met</div>
+            <div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-slate-300/20 flex items-center justify-center text-xs font-bold text-slate-300">S</div> Silver — 7/9 met, 2 within 5%</div>
+            <div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-orange-600/20 flex items-center justify-center text-xs font-bold text-orange-600">B</div> Bronze — 5/9 criteria met</div>
+            <div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-red-400/20 flex items-center justify-center text-xs font-bold text-red-400">!</div> Pending — Below 5 criteria</div>
+          </div>
+        </div>
+        <div class="p-4 rounded-xl bg-[var(--bg-secondary)]">
+          <h4 class="text-sm font-semibold mb-3 text-blue-400">Agent Creation Permission</h4>
+          <div class="space-y-2 text-sm text-[var(--text-secondary)]">
+            <p><span class="text-green-400">Bronze+</span> — Can create new agents</p>
+            <p><span class="text-green-400">Silver+</span> — Up to 50 agents</p>
+            <p><span class="text-green-400">Gold+</span> — Up to 100 agents</p>
+            <p><span class="text-green-400">Platinum</span> — Unlimited</p>
+            <p><span class="text-red-400">Pending</span> — Cannot create</p>
+          </div>
+          <div class="mt-3 pt-3 border-t border-[var(--border)] text-xs text-[var(--text-muted)]">Recertification: Quarterly (90 days)</div>
+        </div>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+      <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-2xl font-bold text-yellow-400">12</div><div class="text-xs">Platinum</div></div>
+      <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-2xl font-bold text-yellow-300">28</div><div class="text-xs">Gold</div></div>
+      <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-2xl font-bold text-slate-300">35</div><div class="text-xs">Silver</div></div>
+      <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-2xl font-bold text-orange-600">18</div><div class="text-xs">Bronze</div></div>
+      <div class="text-center p-3 rounded-xl bg-[var(--bg-secondary)]"><div class="text-2xl font-bold text-red-400">7</div><div class="text-xs">Pending</div></div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: ENGINES                               -->
+  <!-- ========================================== -->
+  <div id="view-engines" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">28 Enterprise Engines</h2>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Total Engines</div><div class="text-2xl font-bold text-cyan-400">28</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Operational</div><div class="text-2xl font-bold text-green-400">26</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Degraded</div><div class="text-2xl font-bold text-yellow-400">2</div></div>
+      <div class="stat-card p-4"><div class="text-xs text-[var(--text-muted)]">Avg Health</div><div class="text-2xl font-bold text-blue-400">97.3%</div></div>
+    </div>
+    <div id="engines-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- VIEW: QUICK REFERENCE                       -->
+  <!-- ========================================== -->
+  <div id="view-reference" class="view-content hidden">
+    <h2 class="text-xl font-bold mb-4">AI-EOS Master Prompt Quick Reference</h2>
+    <div class="card p-5 mb-4">
+      <div class="overflow-x-auto scroll-thin">
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-[var(--text-muted)] border-b border-[var(--border)]"><th class="py-2 pr-4">Phase</th><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Deliverable</th><th class="py-2 pr-4">Category</th><th class="py-2 pr-4">Role</th></tr></thead>
+          <tbody id="reference-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card p-5">
+      <h3 class="font-semibold text-sm mb-3">Builder Pipeline Execution Rules</h3>
+      <div class="space-y-3 text-sm text-[var(--text-secondary)]">
+        <p><span class="text-blue-400 font-semibold">Order:</span> Phase 01 → 02 → 03 → ... → 13. Non-negotiable sequence.</p>
+        <p><span class="text-green-400 font-semibold">Validation Gate:</span> After each phase, validate output against Constitutional Rules. No contradictions. All required elements present. IDs consistent. Integration points validated. Approved before proceeding.</p>
+        <p><span class="text-orange-400 font-semibold">Golden Rule:</span> Complete each phase. Validate. Then proceed.</p>
+        <p><span class="text-purple-400 font-semibold">Start Command:</span> "Initialize AI-EOS Builder Pipeline. Begin Phase 01: AI Constitution. Constitutional Architect mode: ACTIVE."</p>
+      </div>
+    </div>
+    <div class="card p-5 mt-4">
+      <h3 class="font-semibold text-sm mb-3">Prompt Template Structure (Phase 7 Standard)</h3>
+      <pre>PMPT-[CATEGORY]-[SUBCATEGORY]-[NUMBER]
+├── SYSTEM INSTRUCTION (Agent Role, Seniority, Domain, Constitutional Refs)
+├── CONTEXT BLOCK (Timestamp, Priority, Deadline, Requester, SOP Reference)
+├── TASK SPECIFICATION (Primary Task, Requirements, Constraints, Success Criteria)
+├── OUTPUT SPECIFICATION (Format, Sections, Length, Tone, Audience, Quality Standards)
+└── REASONING INSTRUCTION (Input Verification, Ambiguity Check, Framework, Constitutional Check)
+
+Variables: {{AGENT_ROLE}}, {{DEPT_ID}}, {{TASK_DESCRIPTION}}, {{SOP_REFERENCE}}, ...
+Chaining: Output → feeds into → [Next Prompt ID]</pre>
+    </div>
+    </div>
+  </div>
+
+  </div>
+</main>
+
+<!-- ========== PHASE DETAIL MODAL ========== -->
+<div id="phase-modal" class="modal-overlay" onclick="if(event.target===this)closePhaseModal()">
+  <div class="modal-content p-6 w-4xl">
+    <div id="phase-modal-content"></div>
+  </div>
+</div>
+
+<script>
+// ========== PHASE DATA ==========
+const phases = [
+  {id:"PHASE-01",num:1,name:"AI Constitution",icon:"🏛️",category:"Foundation",status:"ready",progress:0,
+   subtitle:"Foundational constitutional framework governing every decision, action, and evolution",
+   deliverables:["500+ Constitutional Rules","10 Chapters (50 rules each)","Rule enforcement mechanisms","Constitutional hierarchy"],
+   color:"blue",
+   details:{
+     chapters:["Mission & Vision","Core Values & Principles","Decision-Making Rules","Ethical Rules","Security Constitution","AI Collaboration Rules","Memory & Knowledge Rules","Governance Rules","Escalation & Approval Rules","Self-Improvement Rules"],
+     outputFormat:"RULE [ID]: [TITLE] | Category | Priority | Statement | Rationale | Enforcement | Violation Consequence | Review Cycle",
+     qualityGates:["No contradictions between rules","Every rule testable","Every rule has enforcement mechanism","Technology-agnostic","Constitutional hierarchy clear","Supports enterprise scalability"]
+   },
+   role:"Chief Constitutional Architect"
+  },
+  {id:"PHASE-02",num:2,name:"Enterprise Blueprint",icon:"🏗️",category:"Foundation",status:"ready",progress:0,
+   subtitle:"Complete structural blueprint of the AI Enterprise Operating System",
+   deliverables:["6-Layer enterprise structure","100 departments mapped","Reporting hierarchy matrix","Communication architecture","5 enterprise flow maps","RACI for 50 processes","200+ enterprise events"],
+   color:"cyan",
+   details:{
+     layers:["L0: Enterprise Command (Board, CAIO, Oversight Committee)","L1: Strategic (C-Suite AI Agents)","L2: Division (8-12 Divisions)","L3: Department (100 Departments)","L4: Team (Cross-functional)","L5: Agent (Individual AI Employees)"],
+     flowMaps:["Knowledge Flow","Data Flow","Process Flow","Decision Flow","Risk Flow"],
+     outputFormat:"Structured JSON-compatible outline with consistent IDs (DIV-001+, DEPT-001+, PROC-001+, EVT-001+)",
+     qualityGates:["Every design references Constitutional Rule [CONST-XXX]","Complete reporting matrix","No orphan departments","Communication protocols complete"]
+   },
+   role:"Chief Enterprise Architect"
+  },
+  {id:"PHASE-03",num:3,name:"Department Generator",icon:"🏢",category:"Structure",status:"ready",progress:0,
+   subtitle:"Production-ready department specifications — fully self-contained yet enterprise-integrated",
+   deliverables:["100 complete department specs","14 sections per department","20 AI employees per dept","20+ SOPs per dept","KPI dashboards","Memory architecture","Event subscriptions"],
+   color:"green",
+   details:{
+     sections:["Identity","Purpose","Scope","Inputs & Outputs","KPIs (30+)","Required Capabilities","SOPs (20+)","AI Employee Roster","Technology & Tools","Memory Architecture","Events & Triggers","Permissions & Access","Risk & Compliance","Dashboard Specification"],
+     outputFormat:"14-section specification document per department with consistent IDs",
+     qualityGates:["Every department has constitutional authority reference","All SOPs listed","All KPIs defined","No authority gaps","Integration points specified"]
+   },
+   role:"Department Design Specialist"
+  },
+  {id:"PHASE-04",num:4,name:"AI Employee Generator",icon:"👤",category:"Structure",status:"ready",progress:0,
+   subtitle:"Detailed AI Employee profiles — complete functional specifications for each agent",
+   deliverables:["2,000+ AI employee profiles","8 hierarchy levels (L1-L7+)","15+ responsibilities per employee","20 core prompts per employee","Tool access profiles","Memory configurations","KPIs & performance metrics","Learning & development plans"],
+   color:"purple",
+   details:{
+     levels:["L7: AI Director (1 per dept)","L6: AI Managers (3-5)","L5: AI Supervisors (5-8)","L4: Senior Specialists (8-10)","L3: Specialists (10-15)","L2: Junior Specialists (10-15)","L1: AI Workers","L0: AI Assistants"],
+     perEmployee:["Identity & Authority","15+ Primary Responsibilities","Decision Rights Matrix","10+ Tool Access","Memory Configuration","Skill Profile","20 Core Prompts","10+ KPIs","Collaboration Protocol","Learning Plan","Escalation Rules","Behavioral Constraints"],
+     outputFormat:"EMP-[DEPT]-[LEVEL]-[NUMBER] with full specification",
+     qualityGates:["Coverage complete across all departments","No authority gaps","All prompts tested","Memory configurations valid"]
+   },
+   role:"Chief Human-AI Resources Architect"
+  },
+  {id:"PHASE-05",num:5,name:"SOP Generator",icon:"📋",category:"Processes",status:"ready",progress:0,
+   subtitle:"Bulletproof Standard Operating Procedures — so clear any AI agent can execute flawlessly",
+   deliverables:["500+ SOPs (5+ per department)","16 sections per SOP","20+ error scenarios per SOP","Decision trees","Approval requirements","Audit & compliance specs","Automation specifications"],
+   color:"pink",
+   details:{
+     sections:["Document Control","Purpose & Scope","Definitions (15+ terms)","Prerequisites","Trigger Conditions","Input Specs","Step-by-Step Workflow","Decision Tree","Approval Requirements","Output Specs","Error Catalog (20+)","Escalation Matrix","Automation Specs","Audit & Compliance","Performance Metrics","Related Documents"],
+     outputFormat:"SOP-[DEPT-XXX]-[CATEGORY]-[NUMBER] with 16 sections",
+     qualityGates:["Every step has responsible agent","Every step has time limit","Every decision branch covered","Every error has recovery path","No circular dependencies","Constitutional compliance verified"]
+   },
+   role:"Enterprise Process Excellence Architect"
+  },
+  {id:"PHASE-06",num:6,name:"Skill Generator",icon:"⚡",category:"Processes",status:"ready",progress:0,
+   subtitle:"10,000+ reusable, composable skills — LEGO bricks for AI agents",
+   deliverables:["10,000+ skills","10 categories","Composability patterns","Worked examples","Edge case handling","Retry logic","Performance specs"],
+   color:"orange",
+   details:{
+     categories:["Data Skills (500)","Communication Skills (500)","Reasoning Skills (1000)","Process Skills (1000)","Decision Skills (500)","Learning Skills (500)","Quality Skills (500)","Security Skills (500)","Integration Skills (1000)","Domain-Specific Skills (4000)"],
+     perSkill:["Description","Inputs/Outputs","Pre/Post-conditions","Dependencies","Step-by-step Algorithm","Validation Logic","3 Worked Examples","Edge Cases","Retry Logic","Performance Specs","Composability Patterns","Metadata"],
+     outputFormat:"SKL-[CATEGORY]-[NUMBER] with full specification",
+     qualityGates:["Skills composable","All gaps covered","Each skill does ONE thing well","Agent-agnostic","Versioned","Testable pass/fail"]
+   },
+   role:"Enterprise Skill Library Architect"
+  },
+  {id:"PHASE-07",num:7,name:"Prompt Generator",icon:"📝",category:"Processes",status:"ready",progress:0,
+   subtitle:"50,000+ battle-tested prompt templates for maximum precision and consistency",
+   deliverables:["50,000+ prompt templates","15 categories","Variable system","Chaining instructions","Quality checklists","Failure mode mitigations"],
+   color:"yellow",
+   details:{
+     categories:["Role Init (2K)","Task Intake (3K)","Task Execution (8K)","Review & Quality (4K)","Communication (4K)","Decision Support (3K)","Error Recovery (2K)","Learning (2K)","Planning (3K)","Audit & Compliance (2K)","Emergency Response (2K)","Collaboration (3K)","Reporting (3K)","Innovation (2K)","Specialized Domain (6K)"],
+     structure:["System Instruction (Role, Seniority, Domain, Constitutional Refs)","Context Block (Timestamp, Priority, Deadline, Requester, SOP Ref)","Task Specification (Task, Requirements, Constraints, Success Criteria)","Output Specification (Format, Sections, Length, Tone, Quality Standards)","Reasoning Instruction (Verification, Ambiguity, Framework, Constitutional Check)"],
+     outputFormat:"PMPT-[CATEGORY]-[SUBCATEGORY]-[NUMBER]",
+     qualityGates:["Role-aware","Context-complete","Output format specified","Quality criteria included","Failure modes handled","Testable and measurable"]
+   },
+   role:"Master Prompt Engineer"
+  },
+  {id:"PHASE-08",num:8,name:"Knowledge Graph",icon:"🧠",category:"Intelligence",status:"ready",progress:0,
+   subtitle:"Living, interconnected intelligence layer — knowledge as understood, connected information",
+   deliverables:["Entity registry (10 types)","100+ relationship types","200+ inference rules","Complete ontology","5 taxonomies","Policy knowledge base","Lessons learned registry","Historical case library","Memory link architecture"],
+   color:"cyan",
+   details:{
+     entityTypes:["People/Agents","Processes","Policies","Knowledge Items","Events","Systems","Documents","Risks","Metrics","Decisions"],
+     components:["Part 1: Entity Registry","Part 2: Relationship Registry (100+)","Part 3: Ontology Design (200+ inference rules)","Part 4: Taxonomy (Process, Knowledge, Risk, Document, Skill)","Part 5: Policy Knowledge Base","Part 6: Lessons Learned Registry","Part 7: Historical Case Library","Part 8: Memory Link Architecture"],
+     outputFormat:"ENT-[TYPE]-[NUMBER], REL-[TYPE]-[NUMBER] with inference rules",
+     qualityGates:["No orphaned nodes","Complete ontology","All relationships bidirectional where needed","Inference rules validated","Memory connections defined"]
+   },
+   role:"Chief Knowledge Architect"
+  },
+  {id:"PHASE-09",num:9,name:"Multi-Agent Collaboration",icon:"🤝",category:"Intelligence",status:"ready",progress:0,
+   subtitle:"Collaboration framework for dozens of AI agents — perfectly synchronized orchestra",
+   deliverables:["Event bus architecture","200+ event types","Agent communication protocols","Task assignment engine","Approval flow engine","Conflict resolution system","Shared memory architecture","Peer review system","Consensus & voting engine","Fallback & resilience"],
+   color:"blue",
+   details:{
+     modules:["Event Bus Architecture (topology, schema, 200+ events, P0-P4 priority)","Agent Communication Protocols (direct, broadcast, negotiation, delegation)","Task Assignment Engine (intake, classification, agent selection, load balancing)","Approval Flow Engine (multi-level, parallel, sequential, conditional, emergency)","Conflict Resolution (resource, priority, decision, authority, information conflicts)","Shared Memory Architecture (enterprise, division, department, team, project pools)","Peer Review System (triggers, selection, rubrics, outcomes, appeals)","Consensus & Voting Engine","Fallback & Resilience (failure detection, task rescue, failover, recovery)"],
+     outputFormat:"Event schema JSON, protocol specifications, algorithm descriptions",
+     qualityGates:["No deadlock scenarios","Resilient to agent failure","Every interaction auditable","Asynchronous-first","No single point of failure"]
+   },
+   role:"Multi-Agent Systems Architect"
+  },
+  {id:"PHASE-10",num:10,name:"Self-Improvement Engine",icon:"🔄",category:"Evolution",status:"ready",progress:0,
+   subtitle:"System that allows AI-EOS to learn, detect weaknesses, and continuously evolve",
+   deliverables:["Performance monitoring engine","Reflection engine (micro/daily/weekly)","Learning engine","Evaluation engine","Correction engine","Optimization engine","Self-healing engine","Knowledge expansion engine"],
+   color:"green",
+   details:{
+     components:["C1: Performance Monitoring (real-time, hourly, daily, weekly metrics + anomaly detection)","C2: Reflection Engine (micro after each task, daily, weekly deep analysis)","C3: Learning Engine (triggers, process, types, boundaries)","C4: Evaluation Engine (proposal generation, criteria, evaluation process)","C5: Correction Engine (error classification, root cause, implementation)","C6: Optimization Engine (targets, methods, limits)","C7: Self-Healing Engine (triggers, diagnostics, repair, validation, prevention)","C8: Knowledge Expansion Engine (gap detection, sourcing, validation, integration)"],
+     outputFormat:"Component specifications with monitoring rules, learning protocols, and safety bounds",
+     qualityGates:["All improvement bounded by Constitutional Rules","Rollback always possible","No self-modification outside approved channels","All improvements validated before deployment"]
+   },
+   role:"Enterprise Evolution Architect"
+  },
+  {id:"PHASE-11",num:11,name:"Enterprise Governance",icon:"🛡️",category:"Control",status:"ready",progress:0,
+   subtitle:"Complete governance framework — secure, compliant, ethical, resilient under all conditions",
+   deliverables:["RBAC matrix","500+ ABAC policies","Audit log specification","Data classification (5 levels)","Compliance framework","200+ enterprise risks","Incident response playbooks","Business continuity plans"],
+   color:"red",
+   details:{
+     pillars:["P1: Identity & Access Management (RBAC, ABAC 500+, Privileged Access)","P2: Audit & Monitoring (log spec, trail integrity, real-time monitoring)","P3: Data Governance (classification, privacy/GDPR, lifecycle)","P4: Compliance Framework (regulatory registry, monitoring, reporting)","P5: Risk Management (200+ risks, assessment, appetite, response)","P6: Incident Response (4 severity levels, playbooks, post-incident review)","P7: Business Continuity (RTO, RPO, BIA, continuity plans, DR, testing)"],
+     outputFormat:"Policy specifications, risk registers, compliance matrices, incident playbooks",
+     qualityGates:["All risks covered","Compliant with regulations","No access control gaps","Incident response tested","Business continuity validated"]
+   },
+   role:"Chief Governance and Security Architect"
+  },
+  {id:"PHASE-12",num:12,name:"Enterprise Dashboards",icon:"📊",category:"Visibility",status:"ready",progress:0,
+   subtitle:"Dashboard suite giving every stakeholder perfect visibility into enterprise performance",
+   deliverables:["10 dashboards","30+ metrics per dashboard","Alert thresholds","Drill-down capabilities","Export functions","Mobile-optimized views"],
+   color:"purple",
+   details:{
+     dashboards:["Executive Dashboard","Operations Dashboard","Department Dashboard (template ×100)","AI Agent Dashboard","Security Dashboard","Finance Dashboard","Knowledge Dashboard","Quality Dashboard","Innovation Dashboard","Real-Time Operations Room"],
+     perDashboard:["Zone A: Critical Alerts (max 5, traffic light)","Zone B: Primary KPIs (current, target, trend, status)","Zone C: Trend Analysis (7/30/90 day, forecast)","Zone D: Operational Status (tasks, health, queues)","Zone E: Intelligence Panel (AI insights, anomalies, opportunities, risks)"],
+     outputFormat:"Dashboard specification with metrics, thresholds, layouts, export functions",
+     qualityGates:["All KPIs visible","Alerts actionable","Drill-downs functional","Mobile responsive","Real-time where possible"]
+   },
+   role:"Enterprise Intelligence Design Architect"
+  },
+  {id:"PHASE-13",num:13,name:"Master AI Builder Agent",icon:"🤖",category:"Sustaining",status:"ready",progress:0,
+   subtitle:"Apex intelligence — immune system, architect, and evolution engine combined",
+   deliverables:["Complete apex agent specification","Authority scope (CAN/CANNOT)","Core capabilities (5 engines)","Operational protocols (daily/weekly/monthly)","Communication protocols","Self-governance rules","Emergency protocols"],
+   color:"gold",
+   details:{
+     sections:["S1: Identity & Authority (mission, explicit CAN DO / CANNOT DO)","S2: Core Capabilities (System Health Diagnosis, Weakness Detection, Department Creation, Employee Management, SOP Maintenance, Continuous Improvement Pipeline)","S3: Operational Protocols (daily 8-checkpoint routine, weekly, monthly)","S4: Communication Protocols (hourly/daily/weekly/monthly/quarterly reports)","S5: Self-Governance Rules (peer review, logging, human review, transparency)","S6: Emergency Protocols (10-step critical failure response)"],
+     outputFormat:"AGENT-MASTER-BUILDER-001 specification with APEX/RESTRICTED/AUDITED classification",
+     qualityGates:["All capabilities specified","Constrained by Constitutional Rules","Human override always possible","Audit capabilities cannot be removed","Emergency protocols complete"]
+   },
+   role:"Master AI Builder Agent Designer"
+  }
+];
+
+const engines = [
+  {id:"ENG-01",name:"Enterprise Knowledge Graph",cat:"Core Intelligence",status:"operational",health:98,desc:"Graph-based knowledge connecting all departments",metrics:{nodes:"2.4M",edges:"18.7M",qps:"4,500",latency:"12ms"},v:"3.0.1"},
+  {id:"ENG-02",name:"Enterprise RAG",cat:"Core Intelligence",status:"operational",health:97,desc:"Retrieval-augmented generation",metrics:{docs:"1.2M",accuracy:"96.8%",qps:"3,200",latency:"45ms"},v:"2.4.0"},
+  {id:"ENG-03",name:"Multi-Agent Collaboration",cat:"Orchestration",status:"operational",health:96,desc:"Coordinates multiple agents on complex tasks",metrics:{active:"342",completed:"48K",avgAgents:"5.2",success:"94%"},v:"2.1.3"},
+  {id:"ENG-04",name:"Memory Engine",cat:"Core Intelligence",status:"operational",health:99,desc:"Multi-tier memory (hot/warm/cold)",metrics:{total:"2.4M",hot:"340K",warm:"890K",cold:"1.17M"},v:"3.2.0"},
+  {id:"ENG-05",name:"Planning Engine",cat:"Orchestration",status:"operational",health:97,desc:"Task decomposition and planning",metrics:{plans:"12K",steps:"84K",avgSteps:"7",success:"95%"},v:"2.0.1"},
+  {id:"ENG-06",name:"Reflection Engine",cat:"Self-Improvement",status:"operational",health:95,desc:"Self-evaluation and learning",metrics:{reflections:"8.4K",improvements:"1.2K",accuracy:"92%"},v:"1.8.0"},
+  {id:"ENG-07",name:"Self-Healing Engine",cat:"Self-Improvement",status:"operational",health:98,desc:"Auto-recovery from task failures",metrics:{recovered:"847",success:"91%",avgTime:"3.2s"},v:"2.3.1"},
+  {id:"ENG-08",name:"Self-Optimization Engine",cat:"Self-Improvement",status:"operational",health:96,desc:"Continuous performance tuning",metrics:{optimizations:"234",gains:"12%",autoApplied:"89%"},v:"2.0.0"},
+  {id:"ENG-09",name:"Evaluation Engine",cat:"Quality",status:"operational",health:97,desc:"Quality scoring and evaluation",metrics:{evaluated:"48K",avgScore:"94.2%",flagged:"3.1%"},v:"2.1.0"},
+  {id:"ENG-10",name:"Governance Engine",cat:"Governance",status:"operational",health:99,desc:"Policy enforcement",metrics:{policies:"500+",enforced:"14.8K",blocked:"3"},v:"3.0.0"},
+  {id:"ENG-11",name:"Security Engine",cat:"Security",status:"operational",health:100,desc:"Threat detection and prevention",metrics:{threats:"47",blocked:"47",score:"100%"},v:"3.1.0"},
+  {id:"ENG-12",name:"Audit Engine",cat:"Compliance",status:"operational",health:100,desc:"Comprehensive audit logging",metrics:{logs:"48.2K",compliance:"100%",findings:"3"},v:"2.4.0"},
+  {id:"ENG-13",name:"Compliance Engine",cat:"Compliance",status:"operational",health:98,desc:"Regulatory compliance monitoring",metrics:{frameworks:"12",controls:"847",passing:"845"},v:"2.0.1"},
+  {id:"ENG-14",name:"Observability & Monitoring",cat:"Operations",status:"operational",health:97,desc:"System-wide observability",metrics:{uptime:"99.97%",response:"23ms",alerts:"2"},v:"3.0.2"},
+  {id:"ENG-15",name:"Workflow Orchestration",cat:"Orchestration",status:"operational",health:96,desc:"Multi-step workflow coordination",metrics:{active:"28",completed:"8.4K",success:"94%"},v:"2.2.0"},
+  {id:"ENG-16",name:"Event Bus",cat:"Infrastructure",status:"operational",health:98,desc:"Event-driven messaging backbone",metrics:{events:"2.4M/s",topics:"340",latency:"2ms"},v:"3.1.0"},
+  {id:"ENG-17",name:"API Gateway",cat:"Infrastructure",status:"operational",health:99,desc:"Unified API access layer",metrics:{requests:"12M",endpoints:"847",latency:"18ms"},v:"2.5.0"},
+  {id:"ENG-18",name:"MCP Integration Layer",cat:"Infrastructure",status:"degraded",health:92,desc:"Model Context Protocol integration",metrics:{connections:"23",active:"21",failed:"2"},v:"1.9.0"},
+  {id:"ENG-19",name:"Enterprise Data Lake",cat:"Data",status:"operational",health:97,desc:"Centralized data storage",metrics:{storage:"48TB",tables:"1,240",ingest:"2.1GB/s"},v:"3.0.0"},
+  {id:"ENG-20",name:"Identity & RBAC",cat:"Security",status:"operational",health:100,desc:"Role-based access control",metrics:{users:"47",roles:"8",sessions:"23"},v:"2.3.0"},
+  {id:"ENG-21",name:"Constitutional Rules Engine",cat:"Governance",status:"operational",health:99,desc:"500+ enterprise-wide rules",metrics:{rules:"500+",passed:"14.8K",blocked:"3"},v:"3.0.0"},
+  {id:"ENG-22",name:"SOP Execution Engine",cat:"Operations",status:"operational",health:96,desc:"SOP execution",metrics:{sops:"512",executed:"24K",success:"96.4%"},v:"2.1.0"},
+  {id:"ENG-23",name:"Prompt Template Engine",cat:"Core Intelligence",status:"operational",health:98,desc:"50,000+ prompt templates",metrics:{templates:"52.4K",used:"8.2K",quality:"94.2%"},v:"2.4.0"},
+  {id:"ENG-24",name:"Skill Registry Engine",cat:"Core Intelligence",status:"operational",health:97,desc:"10,000+ skill management",metrics:{skills:"10,247",active:"9,832",pending:"47"},v:"3.0.1"},
+  {id:"ENG-25",name:"Agent Factory Engine",cat:"Operations",status:"operational",health:95,desc:"Agent creation and lifecycle",metrics:{created:"2,000",active:"1,847",retired:"12"},v:"2.2.0"},
+  {id:"ENG-26",name:"DCC Certification Engine",cat:"Governance",status:"operational",health:98,desc:"Department capability certification",metrics:{certified:"93",pending:"7",audits:"100"},v:"1.5.0"},
+  {id:"ENG-27",name:"Human Escalation Engine",cat:"Operations",status:"degraded",health:93,desc:"Human-in-the-loop escalation",metrics:{escalated:"847",resolved:"812",pending:"35"},v:"1.8.0"},
+  {id:"ENG-28",name:"Cost Optimization Engine",cat:"Operations",status:"operational",health:96,desc:"Resource cost optimization",metrics:{saved:"$12.4K",efficiency:"87%",budget:"98%"},v:"2.0.0"}
+];
+
+// ========== NAVIGATION ==========
+function switchView(view) {
+  document.querySelectorAll('.view-content').forEach(v => v.classList.add('hidden'));
+  const el = document.getElementById('view-' + view);
+  if(el) el.classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+  const titles = {'pipeline':'Builder Pipeline','command-center':'Command Center','metrics':'Enterprise Metrics','dcc':'DCC Certification','engines':'Enterprise Engines','reference':'Quick Reference'};
+  document.getElementById('page-title').textContent = titles[view] || view;
+  if(view === 'engines') renderEngines();
+  if(view === 'reference') renderReference();
+}
+
+// ========== PHASE NAV ==========
+function renderPhaseNav() {
+  const nav = document.getElementById('phase-nav');
+  nav.innerHTML = phases.map(p => `
+    <a class="phase-item ${p.status === 'done' ? 'completed' : p.status === 'running' ? 'running' : 'ready'} flex items-center gap-2 px-3 py-2 text-xs" onclick="showPhaseDetail('${p.id}')">
+      <span>${p.icon}</span>
+      <span class="flex-1 truncate">P${String(p.num).padStart(2,'0')}: ${p.name}</span>
+      <span class="badge badge-${p.status}">${p.status}</span>
+    </a>
+  `).join('');
+}
+
+// ========== PHASE CARDS ==========
+function renderPhaseCards() {
+  const grid = document.getElementById('phase-cards-grid');
+  grid.innerHTML = phases.map(p => {
+    const colorMap = {blue:'text-blue-400',cyan:'text-cyan-400',green:'text-green-400',purple:'text-purple-400',pink:'text-pink-400',orange:'text-orange-400',yellow:'text-yellow-400',red:'text-red-400',gold:'text-yellow-400'};
+    const tc = colorMap[p.color] || 'text-blue-400';
+    return `<div class="card p-5 cursor-pointer" onclick="showPhaseDetail('${p.id}')">
+      <div class="flex items-start justify-between mb-3">
+        <div class="flex items-center gap-3">
+          <div class="w-12 h-12 rounded-xl bg-[var(--bg-secondary)] flex items-center justify-center text-2xl">${p.icon}</div>
+          <div>
+            <div class="text-xs text-[var(--text-muted)]">PHASE ${String(p.num).padStart(2,'0')}</div>
+            <div class="font-semibold text-sm ${tc}">${p.name}</div>
+          </div>
+        </div>
+        <span class="badge badge-${p.status}">${p.status}</span>
+      </div>
+      <p class="text-xs text-[var(--text-secondary)] mb-3 leading-relaxed">${p.subtitle}</p>
+      <div class="space-y-1 mb-3">
+        ${p.deliverables.slice(0,3).map(d => `<div class="text-xs flex items-center gap-2"><span class="text-green-400">✓</span> ${d}</div>`).join('')}
+        ${p.deliverables.length > 3 ? `<div class="text-xs text-[var(--text-muted)]">+ ${p.deliverables.length - 3} more</div>` : ''}
+      </div>
+      <div class="flex items-center justify-between">
+        <div class="flex-1 mr-3"><div class="progress-bar"><div class="progress-fill bg-${p.color}-500" style="width:${p.progress}%"></div></div></div>
+        <span class="text-xs font-bold ${tc}">${p.progress}%</span>
+      </div>
+      <div class="mt-2 text-xs text-[var(--text-muted)]">${p.category} • ${p.role}</div>
+    </div>`;
+  }).join('');
+}
+
+// ========== PHASE DETAIL ==========
+function showPhaseDetail(id) {
+  const p = phases.find(x => x.id === id);
+  if(!p) return;
+  const colorMap = {blue:'text-blue-400',cyan:'text-cyan-400',green:'text-green-400',purple:'text-purple-400',pink:'text-pink-400',orange:'text-orange-400',yellow:'text-yellow-400',red:'text-red-400',gold:'text-yellow-400'};
+  const tc = colorMap[p.color] || 'text-blue-400';
+  const modal = document.getElementById('phase-modal');
+  const content = document.getElementById('phase-modal-content');
+
+  let detailsHTML = '';
+  if(p.details.chapters) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">10 Chapters</h4><div class="grid grid-cols-2 gap-2 mb-4">`;
+    p.details.chapters.forEach((c,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs"><span class="${tc} font-bold">Ch ${String(i+1).padStart(2,'0')}</span> — ${c} <span class="text-[var(--text-muted)]">(50 rules)</span></div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.layers) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">6 Organizational Layers</h4><div class="space-y-2 mb-4">`;
+    p.details.layers.forEach((l,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${l}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.sections) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">${p.details.sections.length} Sections Per Department</h4><div class="grid grid-cols-2 gap-2 mb-4">`;
+    p.details.sections.forEach((s,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs"><span class="${tc} font-bold">${i+1}</span> ${s}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.levels) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">Hierarchy Levels</h4><div class="space-y-2 mb-4">`;
+    p.details.levels.forEach(l => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${l}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.categories) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">Skill Categories</h4><div class="grid grid-cols-2 gap-2 mb-4">`;
+    p.details.categories.forEach(c => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${c}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.dashboards) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">10 Dashboards</h4><div class="grid grid-cols-2 gap-2 mb-4">`;
+    p.details.dashboards.forEach((d,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs"><span class="${tc} font-bold">D${String(i+1).padStart(2,'0')}</span> ${d}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.pillars) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">7 Governance Pillars</h4><div class="space-y-2 mb-4">`;
+    p.details.pillars.forEach((p2,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${p2}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.components) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">8 Engine Components</h4><div class="space-y-2 mb-4">`;
+    p.details.components.forEach((c,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${c}</div>`; });
+    detailsHTML += '</div>';
+  } else if(p.details.modules) {
+    detailsHTML = `<h4 class="font-semibold text-sm mb-3 ${tc}">9 Collaboration Modules</h4><div class="space-y-2 mb-4">`;
+    p.details.modules.forEach((m,i) => { detailsHTML += `<div class="p-2 rounded-lg bg-[var(--bg-secondary)] text-xs">${m}</div>`; });
+    detailsHTML += '</div>';
+  }
+
+  content.innerHTML = `
+    <div class="flex items-start justify-between mb-4">
+      <div class="flex items-center gap-4">
+        <div class="w-14 h-14 rounded-2xl bg-[var(--bg-secondary)] flex items-center justify-center text-3xl">${p.icon}</div>
+        <div>
+          <div class="text-xs text-[var(--text-muted)]">PHASE ${String(p.num).padStart(2,'0')} • ${p.category}</div>
+          <h2 class="text-xl font-bold ${tc}">${p.name}</h2>
+          <div class="text-xs text-[var(--text-muted)]">Role: ${p.role}</div>
+        </div>
+      </div>
+      <button onclick="closePhaseModal()" class="text-2xl text-[var(--text-muted)] hover:text-white">×</button>
+    </div>
+    <p class="text-sm text-[var(--text-secondary)] mb-4">${p.subtitle}</p>
+
+    <div class="mb-4">
+      <div class="flex items-center justify-between mb-2"><span class="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Deliverables</span><span class="badge badge-${p.status}">${p.progress}% complete</span></div>
+      <div class="grid grid-cols-2 gap-2">
+        ${p.deliverables.map(d => `<div class="flex items-center gap-2 p-2 rounded-lg bg-[var(--bg-secondary)] text-xs"><span class="text-green-400">✓</span> ${d}</div>`).join('')}
+      </div>
+    </div>
+
+    ${detailsHTML}
+
+    <div class="mb-4">
+      <h4 class="font-semibold text-sm mb-2 ${tc}">Output Format</h4>
+      <div class="p-3 rounded-lg bg-[var(--bg-secondary)] text-xs font-mono text-[var(--text-secondary)]">${p.details.outputFormat || p.details.outputFormat || ''}</div>
+    </div>
+
+    <div class="mb-4">
+      <h4 class="font-semibold text-sm mb-2 ${tc}">Quality Gates</h4>
+      <div class="space-y-1">
+        ${p.details.qualityGates.map(g => `<div class="flex items-center gap-2 text-xs"><span class="text-green-400">□</span> ${g}</div>`).join('')}
+      </div>
+    </div>
+
+    <div class="flex gap-2">
+      <button class="flex-1 px-4 py-2 rounded-lg bg-${p.color}-500/20 text-${p.color}-400 text-sm font-semibold hover:bg-${p.color}-500/30 transition" onclick="startPhase('${p.id}')">▶ Start Phase ${p.num}</button>
+      <button class="px-4 py-2 rounded-lg bg-[var(--bg-secondary)] text-sm hover:bg-[var(--bg-card-hover)] transition" onclick="closePhaseModal()">Close</button>
+    </div>
+  `;
+  modal.classList.add('active');
+}
+
+function closePhaseModal() { document.getElementById('phase-modal').classList.remove('active'); }
+
+function startPhase(id) {
+  const p = phases.find(x => x.id === id);
+  if(!p) return;
+  p.status = 'running';
+  p.progress = 5;
+  renderPhaseNav();
+  renderPhaseCards();
+  closePhaseModal();
+  updateOverallProgress();
+}
+
+function startPipeline() {
+  phases.forEach((p,i) => {
+    setTimeout(() => {
+      p.status = 'running';
+      p.progress = Math.floor(Math.random() * 30) + 10;
+      renderPhaseNav();
+      renderPhaseCards();
+      updateOverallProgress();
+    }, i * 200);
+  });
+}
+
+function updateOverallProgress() {
+  const avg = phases.reduce((s,p) => s + p.progress, 0) / phases.length;
+  document.getElementById('overall-progress-bar').style.width = avg + '%';
+  document.getElementById('overall-progress-text').textContent = Math.round(avg) + '% Complete';
+}
+
+function exportProgress() {
+  alert('Pipeline progress exported. Current status: ' + Math.round(phases.reduce((s,p)=>s+p.progress,0)/phases.length) + '% complete across 13 phases.');
+}
+
+// ========== ENGINES ==========
+function renderEngines() {
+  const grid = document.getElementById('engines-grid');
+  if(!grid) return;
+  grid.innerHTML = engines.map(e => {
+    const statusBadge = e.status === 'operational' ? 'badge-done' : e.status === 'degraded' ? 'badge-high' : 'badge-critical';
+    const healthColor = e.health >= 97 ? 'text-green-400' : e.health >= 93 ? 'text-yellow-400' : 'text-red-400';
+    const metricKeys = Object.keys(e.metrics);
+    return `<div class="card p-4 transition-all hover:translate-y-[-2px]">
+      <div class="flex items-start justify-between mb-2">
+        <div class="flex-1"><div class="text-xs text-[var(--text-muted)]">${e.id} • v${e.v}</div><div class="font-semibold text-sm mt-0.5">${e.name}</div><div class="text-xs text-[var(--text-muted)] mt-0.5">${e.cat}</div></div>
+        <span class="badge ${statusBadge}">${e.status}</span>
+      </div>
+      <div class="text-xs text-[var(--text-secondary)] mb-3">${e.desc}</div>
+      <div class="flex items-center gap-2 mb-3"><div class="flex-1"><div class="progress-bar"><div class="progress-fill ${e.health>=97?'bg-green-500':e.health>=93?'bg-yellow-500':'bg-red-500'}" style="width:${e.health}%"></div></div></div><span class="text-xs font-bold ${healthColor}">${e.health}%</span></div>
+      <div class="grid grid-cols-2 gap-2">${metricKeys.map(k => `<div class="p-2 rounded-lg bg-[var(--bg-secondary)]"><div class="text-xs text-[var(--text-muted)]">${k}</div><div class="text-sm font-bold">${e.metrics[k]}</div></div>`).join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+// ========== REFERENCE ==========
+function renderReference() {
+  const tbody = document.getElementById('reference-table-body');
+  if(!tbody) return;
+  const roleMap = {Foundation:'Foundation',Structure:'Structure',Processes:'Process',Intelligence:'Intelligence',Evolution:'Evolution',Control:'Control',Visibility:'Visibility',Sustaining:'Sustaining'};
+  tbody.innerHTML = phases.map(p => `<tr class="border-b border-[var(--border)] hover:bg-[var(--bg-card-hover)]">
+    <td class="py-2 pr-4"><span class="text-lg">${p.icon}</span> <span class="text-xs">P${String(p.num).padStart(2,'0')}</span></td>
+    <td class="py-2 pr-4 font-medium text-sm">${p.name}</td>
+    <td class="py-2 pr-4 text-xs text-[var(--text-secondary)]">${p.deliverables[0]}</td>
+    <td class="py-2 pr-4 text-xs"><span class="badge badge-ready">${p.category}</span></td>
+    <td class="py-2 pr-4 text-xs text-[var(--text-muted)]">${p.role}</td>
+  </tr>`).join('');
+}
+
+// ========== CHARTS ==========
+function initCharts() {
+  const deptCtx = document.getElementById('cmdDeptChart');
+  if(deptCtx) {
+    new Chart(deptCtx, {
+      type:'doughnut',
+      data:{labels:['Core Ops','Marketing','Web & Tech','Creative','Education','Business Ops','Specialized','Infrastructure','R&D'],datasets:[{data:[10,10,10,10,10,15,15,10,10],backgroundColor:['#3b82f6','#8b5cf6','#06b6d4','#ec4899','#f59e0b','#10b981','#ef4444','#6366f1','#14b8a6'],borderColor:'#141c2e',borderWidth:2}]},
+      options:{responsive:true,plugins:{legend:{position:'right',labels:{color:'#94a3b8',font:{size:10}}}}}
+    });
+  }
+  const mpCtx = document.getElementById('metricsPhaseChart');
+  if(mpCtx) {
+    new Chart(mpCtx, {
+      type:'bar',
+      data:{labels:phases.map(p=>'P'+p.num),datasets:[{label:'Progress %',data:phases.map(p=>p.progress),backgroundColor:'#3b82f6',borderRadius:6}]},
+      options:{responsive:true,scales:{y:{max:100,ticks:{color:'#64748b'},grid:{color:'#243056'}},x:{ticks:{color:'#64748b'},grid:{color:'#243056'}}},plugins:{legend:{labels:{color:'#94a3b8'}}}}
+    });
+  }
+  const mdCtx = document.getElementById('metricsDeliverableChart');
+  if(mdCtx) {
+    new Chart(mdCtx, {
+      type:'bar',
+      data:{labels:phases.map(p=>'P'+p.num),datasets:[{label:'Deliverables',data:phases.map(p=>p.deliverables.length),backgroundColor:'#8b5cf6',borderRadius:6}]},
+      options:{responsive:true,scales:{y:{ticks:{color:'#64748b'},grid:{color:'#243056'}},x:{ticks:{color:'#64748b'},grid:{color:'#243056'}}},plugins:{legend:{labels:{color:'#94a3b8'}}}}
+    });
+  }
+}
+
+// ========== INIT ==========
+renderPhaseNav();
+renderPhaseCards();
+initCharts();
+</script>
+</body>
+</html>

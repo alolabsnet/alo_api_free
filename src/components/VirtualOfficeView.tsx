@@ -3,6 +3,7 @@ import {
   Activity,
   Building2,
   Check,
+  Compass,
   Copy,
   Cpu,
   Database,
@@ -19,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiFetch } from '../api';
+import { AiEosBlueprintPanel } from './AiEosBlueprintPanel';
 
 type SectorId =
   | 'free_ai'
@@ -30,7 +32,7 @@ type SectorId =
 
 type QuotaCycle = 'daily' | 'weekly' | 'monthly' | 'unlimited_local';
 type SlotUnit = 'tokens' | 'requests' | 'emails' | 'sms' | 'minutes';
-type OfficeTab = 'loops' | 'ledger' | 'workforce' | 'sectors_az' | 'security' | 'roadmap';
+type OfficeTab = 'loops' | 'ledger' | 'workforce' | 'sectors_az' | 'security' | 'roadmap' | 'blueprint';
 
 interface SectorSlotItem {
   id: string;
@@ -304,6 +306,7 @@ const TABS: Array<{ id: OfficeTab; label: string; icon: React.FC<{ className?: s
   { id: 'sectors_az', label: '26 Sectors (A–Z)', icon: Layers },
   { id: 'security', label: 'Security Posture', icon: ShieldCheck },
   { id: 'roadmap', label: 'Independence Roadmap', icon: TrendingUp },
+  { id: 'blueprint', label: 'AI-EOS Blueprint', icon: Compass },
 ];
 
 export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeViewProps) {
@@ -656,13 +659,22 @@ export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeView
   if (!isAdmin) {
     return (
       <div className="space-y-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#101D50] dark:text-slate-100">
-            Virtual Office & Autonomous Ecosystem
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Live agent activity loops, automated free API token harvesting, quota ledger, 2,000 AI employees, and 26 resource sectors behind <code className="font-mono">api.alolabs.net/v1</code>.
-          </p>
+        <div className="flex items-center gap-3.5">
+          <div className="h-12 w-12 rounded-full bg-white ring-2 ring-[#F4510B]/40 overflow-hidden shrink-0 shadow-sm">
+            <img
+              src="/assets/aistudio/ChatGPT_Image_Jun_25__2026__11_52_31_AM_5314eee7.png"
+              alt="ALO Labs AgentOS logo"
+              className="h-full w-full object-cover scale-[1.04]"
+            />
+          </div>
+          <div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-[#101D50] dark:text-slate-100">
+              Virtual Office & Autonomous Ecosystem
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Live agent activity loops, automated free API token harvesting, quota ledger, 2,000 AI employees, and 26 resource sectors behind <code className="font-mono">api.alolabs.net/v1</code>.
+            </p>
+          </div>
         </div>
         <div className="rounded-xl border border-[#E2E8F0] dark:border-[#23304F] bg-white dark:bg-[#111830] p-8 text-center space-y-4">
           <Lock className="h-8 w-8 text-slate-400 mx-auto" />
@@ -685,14 +697,23 @@ export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeView
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#101D50] dark:text-slate-100 flex items-center gap-2">
-            <Building2 className="h-6 w-6 text-[#F4510B]" />
-            Virtual Office & Autonomous Loops
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Unified gateway <code className="font-mono text-[#1454B8] dark:text-[#93C5FD]">https://api.alolabs.net/v1</code> with live agent health-checks, automated quota rotation, 26 A–Z sectors, and 2,000 AI employees.
-          </p>
+        <div className="flex items-center gap-3.5">
+          <div className="h-14 w-14 rounded-full bg-white ring-2 ring-[#F4510B]/40 overflow-hidden shrink-0 shadow-sm">
+            <img
+              src="/assets/aistudio/ChatGPT_Image_Jun_25__2026__11_52_31_AM_5314eee7.png"
+              alt="ALO Labs AgentOS logo"
+              className="h-full w-full object-cover scale-[1.04]"
+            />
+          </div>
+          <div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-[#101D50] dark:text-slate-100 flex items-center gap-2">
+              <Building2 className="h-5 w-5 text-[#F4510B]" />
+              Virtual Office & Autonomous Loops
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Unified gateway <code className="font-mono text-[#1454B8] dark:text-[#93C5FD]">https://api.alolabs.net/v1</code> with live agent health-checks, automated quota rotation, 26 A–Z sectors, and 2,000 AI employees.
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -1915,6 +1936,18 @@ export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeView
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB 7: AI-EOS Blueprint (Honest mapping from shared HTML specs) */}
+      {activeTab === 'blueprint' && (
+        <AiEosBlueprintPanel
+          securityPosture={ecoData?.securityPosture ?? []}
+          liveDepartments={ecoData?.workforce.departmentCount ?? 0}
+          liveEmployees={ecoData?.workforce.totalEmployees ?? 0}
+          liveResources={ecoData?.sectorsAZ.reduce((sum, s) => sum + s.resourceCount, 0) ?? 0}
+          liveHealthyEndpoints={ecoData?.harvestLoop.endpoints.filter((e) => e.status === 'ACTIVE').length ?? 0}
+          liveTotalEndpoints={ecoData?.harvestLoop.endpoints.length ?? 0}
+        />
       )}
     </div>
   );
