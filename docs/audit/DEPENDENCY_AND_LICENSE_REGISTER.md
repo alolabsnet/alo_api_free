@@ -37,3 +37,28 @@ here when done.
 - No code import from unlicensed repositories, however convenient.
 - Prefer adapters at provider boundaries so any upstream can be swapped
   without consumer changes (master prompt §5).
+
+## Addendum 2026-12-28 (second) — user-supplied repositories
+
+Verified via GitHub API on 2026-12-28. "Use" below is the maximum permitted;
+default is no use until a per-item decision is recorded in
+`REUSE_DECISIONS.md`.
+
+| Project | URL | License (verified) | Use in ALO platform | Replacement strategy |
+|---|---|---|---|---|
+| Brahma-Ai-Evo | `github.com/titechprabhasolutions/Brahma-Ai-Evo` | **Source-available personal-use v2.0 "Strict Non-Distribution Edition"** (LICENSE file read: personal local non-commercial use only; distribution, redistribution, re-upload/mirroring, derivative distribution and any commercial use expressly prohibited; GitHub API `NOASSERTION`) | **None — code reuse blocked.** Windows desktop assistant (PyQt6/Gemini/MCP, 177★, pushed 2026-12-20). Concepts (sandboxed on-the-fly skill synthesis, auto-heal) are prior art only and must be re-implemented ALO-side if ever wanted | ALO-owned sandbox/CodeAct design in `docs/AGENT_RUNTIME.md`; never fork/vendor/mirror this code into `alo_api_free` |
+| atlas | `github.com/papapitufo/atlas` | MIT (LICENSE + `package.json` `license: MIT`, v0.9.0) | Reference / optional dev tool only: Claude Code / pi coding-agent plugin that visualizes a codebase as nested boxes + flows + git timeline (1,017★, pushed 2026-12-28). Not a gateway runtime dependency; no runtime deps (optional peer only) | If ever vendored for the Phase 5 coding workspace, keep MIT attribution; use local/no-source mode on private repos (default publishes code/prompts to a Claude artifact) |
+| social-login-react | `github.com/papapitufo/social-login-react` | **No LICENSE file in repo (GitHub license API 404)**; `package.json` declares `ISC` with no license text present — unverified | **None (blocked).** React 18/webpack Facebook + Google GSI components (0★, `master`). Social login is consumer/dashboard-side only; the API must keep working without `alolabs.net` | Implement own Google GSI/Facebook buttons if ever needed (trivial surface) or obtain the license text from the author first |
+| AnubhavChaturvedi-GitHub | `github.com/AnubhavChaturvedi-GitHub` (profile, 25 public repos) | Mixed per repo: profile MIT; `telegram-mcp` MIT; `jarvis-ai-assistant` GPL-3.0 (copyleft — avoid); `OpenJarvis` Apache-2.0; most demos **no license** | No blanket reuse; evaluate per repo. `telegram-mcp`'s confirm-before-change pattern is a concept reference for tool approvals only — personal Telegram account automation is out of platform scope and ToS-sensitive | Per-repo license pin + dedicated audit before any use; default reference-only |
+
+Research sources supplied with the same message (ReAct 2210.03629,
+LLMCompiler 2312.04511, ReWOO 2305.18323, Tree of Thoughts 2305.10601,
+CodeAct 2402.01030, self-correction 2310.01798, Self-Refine 2303.17651,
+Reflexion 2303.11366, Lost in the Middle 2307.03172, MemGPT 2310.08560,
+Voyager 2305.16291, Generative Agents 2304.03442, Cognition multi-agent
+post, Anthropic managed-agents post, A2A×MCP topic page): papers/posts are
+cited as design references in `docs/AGENT_RUNTIME.md`,
+`docs/MEMORY_ARCHITECTURE.md` and `docs/MCP_A2A.md`. No paper code is
+vendored; implementations must be ALO-owned. Note: the Cognition/Anthropic
+URLs in the pasted message were truncated and redirect-wrapped; canonical
+targets were recovered from the redirect parameters, not fetched.
