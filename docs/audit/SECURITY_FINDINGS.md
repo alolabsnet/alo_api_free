@@ -42,3 +42,28 @@ program, commit-referenced) / ACCEPTED (documented residual) / OPEN.
 
 No critical findings remain open. High findings F-01…F-05 are fixed with
 tests. This register is the input to `docs/security/REMEDIATION_REGISTER.md`.
+
+---
+
+## Addendum — 2026-12-28 engagement (master prompt Phase 0)
+
+Verified-good controls re-confirmed by source inspection: SHA-256-only API
+key storage (raw secret once at creation; `GET /v1/key` additionally
+test-asserts the hash and raw secret never appear in its response),
+AES-256-GCM credential encryption with production fail-fast boot, SSRF /
+DNS-rebinding-safe outbound fetch, exact-origin CORS, rate limiting and
+login throttling, `npm run check:architecture` guard.
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| S1 | H | `./alo-gateway setup` writes `ALO_GATEWAY_SECRET` but the server only read `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` → fresh-setup production boot failure | FIXED (`src/server/security.ts` documented fallback alias, canonical wins; prod bundle boot verified) |
+| S2 | H | `npm ci` broken by lockfile/manifest skew | FIXED (manifest + lockfile resynced; `npm ci` exit 0) |
+| S3 | M | Test helper booted production test servers without an encryption key | FIXED (throwaway test-only key in `tests/helpers/server.ts`) |
+| S4 | M | 473 pre-existing `tsc` errors on legacy `src/core/gateway/*` surface | OPEN — see `docs/TEST_REPORT.md` |
+| S5 | M | Public discovery endpoints (`/v1/models`, `/v1/providers`) unauthenticated by design | ACCEPTED-BY-DESIGN — keep brand shield ON in production |
+| S6 | M | Single-instance JSON store; in-memory sessions/rate limits | OPEN — PostgreSQL/Redis migration required for HA |
+| S7 | L | `.env.example` duplicate/stale entries | FIXED (deduplicated; canonical names documented) |
+| S8 | I | Repositories A/B have no license | BLOCKED pending authorization — see `REUSE_DECISIONS.md` |
+
+Not tested in this engagement: external pen-test, `npm audit` remediation
+(9 findings at install: 1 moderate, 8 high), host TLS/DNS.

@@ -22,6 +22,7 @@ const ROUTE_ALIASES: Set<string> = new Set([
   'alo-video',
   'alo-audio',
   'alo-vision',
+  'alo-embedding',
 ]);
 
 export interface RoutingCandidate {
@@ -314,11 +315,12 @@ export function selectRoutingCandidates(
   // Capability aliases are served by their capability endpoints, never by
   // chat completions. Reject explicitly so clients get an actionable error
   // instead of a silently misrouted chat request.
-  if (resolvedAlias === 'alo-image' || resolvedAlias === 'alo-video' || resolvedAlias === 'alo-audio') {
+  if (resolvedAlias === 'alo-image' || resolvedAlias === 'alo-video' || resolvedAlias === 'alo-audio' || resolvedAlias === 'alo-embedding') {
     const capabilityEndpoint: Record<string, string> = {
       'alo-image': '/v1/images/generations',
       'alo-video': '/v1/video/generations',
       'alo-audio': '/v1/audio/speech',
+      'alo-embedding': '/v1/embeddings',
     };
     rejectedReasons.push({
       modelId: resolvedAlias,

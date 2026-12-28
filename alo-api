@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+/**
+ * ALO Universal AI Platform operator CLI (`./alo-api`).
+ *
+ * Lifecycle commands delegate to the battle-tested `./alo-gateway` engine
+ * (same repository root, argv-array spawn — never a shell). Provider/model
+ * commands call the real admin HTTP API on the running gateway; they print
+ * what the server actually returns and exit non-zero on failure. No command
+ * fabricates success: if the gateway is unreachable or unauthenticated, the
+ * command says so and exits 1.
+ *
+ * Usage:
+ *   ./alo-api setup|start|stop|restart|status|doctor|update|backup|restore|test|logs|production-check
+ *   ./alo-api security-audit          -> ./alo-gateway security audit
+ *   ./alo-api providers list          -> GET  /admin/providers
+ *   ./alo-api providers add <file>    -> POST /admin/providers (JSON body from file)
+ *   ./alo-api providers verify        -> ./alo-gateway providers verify
+ *   ./alo-api providers disable <id>  -> PATCH /admin/providers/:id {"enabled":false}
+ *   ./alo-api models list             -> GET  /admin/models
+ *   ./alo-api models discover         -> POST /admin/models/discover
+ *   ./alo-api models refresh          -> ./alo-gateway models refresh
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const GATEWAY = path.join(ROOT, 'alo-gateway');
+
+function readEnvFile(file) {
+  const out = {};
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m) continue;
+      let v = m[2];
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      out[m[1]] = v;
+    }
+  } catch { /* no .env yet */ }
+  return out;
+}
+const fileEnv = readEnvFile(path.join(ROOT, '.env'));
+function env(name, fallback = '') {
+  return (process.env[name] ?? fileEnv[name] ?? fallback).trim();
+}
+function port() {
+  const p = Number.parseInt(env('PORT', '3000'), 10);
+  return Number.isFinite(p) && p > 0 ? p : 3000;
+}
+function adminToken() {
+  const token = env('ALO_ADMIN_TOKEN');
+  if (!token) {
+    console.error('alo-api: ALO_ADMIN_TOKEN is not set (environment or .env). Run ./alo-api setup first.');
+    process.exit(1);
+  }
+  return token;
+}
+
+function delegate(args) {
+  const r = spawnSync(process.execPath, [GATEWAY, ...args], { cwd: ROOT, stdio: 'inherit', shell: false });
+  process.exit(r.status ?? 1);
+}
+
+async function adminRequest(method, urlPath, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), 30_000);
+  try {
+    const resp = await fetch(`http://127.0.0.1:${port()}${urlPath}`, {
+      method,
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${adminToken()}`,
+        'x-alo-admin-token': adminToken(),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await resp.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = text; }
+    return { status: resp.status, data };
+  } catch (err) {
+    console.error(`alo-api: gateway unreachable at http://127.0.0.1:${port()} (${err instanceof Error ? err.message : String(err)}). Start it with ./alo-api start.`);
+    process.exit(1);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function printResult(label, { status, data }) {
+  console.log(`${label}: HTTP ${status}`);
+  console.log(typeof data === 'string' ? data : JSON.stringify(data, null, 2));
+  if (status >= 400) process.exit(1);
+}
+
+const USAGE = `ALO Universal AI Platform CLI
+
+Usage:
+  ./alo-api setup|start|stop|restart|status|update   Lifecycle (delegates to ./alo-gateway)
+  ./alo-api doctor|backup|restore <dir>|test|logs    Operations (delegates to ./alo-gateway)
+  ./alo-api security-audit                           Unauthenticated-exposure probes
+  ./alo-api production-check                         Production readiness gate
+  ./alo-api providers list                           List providers (admin API)
+  ./alo-api providers add <provider.json>            Create a provider (admin API)
+  ./alo-api providers verify                         Verify every provider account
+  ./alo-api providers disable <provider-id>          Disable a provider (admin API)
+  ./alo-api models list                              List registered models (admin API)
+  ./alo-api models discover                          Discover models from providers (admin API)
+  ./alo-api models refresh                           Verify + report discovered models
+`;
+
+async function main() {
+  const [command, sub, ...rest] = process.argv.slice(2);
+
+  switch (command) {
+    case 'setup': case 'start': case 'stop': case 'restart': case 'status':
+    case 'doctor': case 'update': case 'backup': case 'restore': case 'test':
+    case 'logs': case 'production-check':
+      return delegate([command, ...(command === 'restore' || command === 'test' || command === 'logs' ? [sub, ...rest].filter(Boolean) : [])]);
+    case 'security-audit':
+      return delegate(['security', 'audit']);
+    case 'providers': {
+      if (sub === 'list') return printResult('providers', await adminRequest('GET', '/admin/providers'));
+      if (sub === 'verify') return delegate(['providers', 'verify']);
+      if (sub === 'disable') {
+        if (!rest[0]) { console.error('Usage: ./alo-api providers disable <provider-id>'); process.exit(1); }
+        return printResult(`disable ${rest[0]}`, await adminRequest('PATCH', `/admin/providers/${encodeURIComponent(rest[0])}`, { enabled: false }));
+      }
+      if (sub === 'add') {
+        if (!rest[0]) { console.error('Usage: ./alo-api providers add <provider.json>  (JSON body accepted by POST /admin/providers)'); process.exit(1); }
+        let body;
+        try { body = JSON.parse(fs.readFileSync(path.resolve(ROOT, rest[0]), 'utf8')); }
+        catch (err) { console.error(`alo-api: cannot read/parse ${rest[0]}: ${err instanceof Error ? err.message : String(err)}`); process.exit(1); }
+        return printResult('create provider', await adminRequest('POST', '/admin/providers', body));
+      }
+      console.error(`Unknown providers subcommand: ${sub ?? '(missing)'}\n${USAGE}`);
+      process.exit(1);
+    }
+    case 'models': {
+      if (sub === 'list') return printResult('models', await adminRequest('GET', '/admin/models'));
+      if (sub === 'discover') return printResult('discover models', await adminRequest('POST', '/admin/models/discover', {}));
+      if (sub === 'refresh') return delegate(['models', 'refresh']);
+      console.error(`Unknown models subcommand: ${sub ?? '(missing)'}\n${USAGE}`);
+      process.exit(1);
+    }
+    default:
+      console.log(USAGE);
+      process.exit(command ? 1 : 0);
+  }
+}
+
+main().catch((err) => {
+  console.error(`alo-api: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

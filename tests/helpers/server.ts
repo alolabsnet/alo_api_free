@@ -58,6 +58,10 @@ export async function startTestServer(overrides: Record<string, string> = {}): P
       NODE_ENV: "production",
       PORT: String(port),
       ALO_ADMIN_TOKEN: adminToken,
+      // Production boot refuses to start without a stable credential
+      // encryption key (src/server/security.ts). Throwaway test-only key;
+      // production deployments must set their own (see .env.example).
+      PROVIDER_CREDENTIAL_ENCRYPTION_KEY: "test-only-encryption-key-0123456789abcdef",
       ALO_GATEWAY_DATA_DIR: dataDir,
       ALO_LOG_DIR: dataDir,
       // Deliberately no provider keys: the relay must not have ambient credentials.

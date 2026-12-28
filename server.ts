@@ -71,6 +71,11 @@ import {
   writeOpenAISseStart,
   writeOpenAISseDelta,
   writeOpenAISseEnd,
+  parseResponsesRequest,
+  formatResponsesOutput,
+  writeResponsesSseStart,
+  writeResponsesSseDelta,
+  writeResponsesSseEnd,
 } from './src/server/protocols.ts';
 import {
   classifyRequestWithDecisions,
@@ -731,6 +736,49 @@ app.get('/v1/models/availability', (_req, res) => {
   });
 });
 
+// Single-model / alias lookup (OpenAI GET /v1/models/{id}). Registered after
+// /v1/models/availability so the static segment keeps winning. Same public,
+// brand-shielded shape as the list endpoint; unknown ids are an honest 404.
+app.get('/v1/models/:id', (req, res) => {
+  const state = loadState();
+  const shielded = isBrandShieldEnabled();
+  const id = req.params.id;
+  const bindings = state.routingPolicy.aliasBindings as Record<string, string[]>;
+  if (Object.prototype.hasOwnProperty.call(bindings, id)) {
+    res.json({
+      id,
+      object: 'model_alias',
+      targets: shielded ? ['alolabs-auto-loop'] : bindings[id],
+    });
+    return;
+  }
+  const m = state.models.find((model) => model.id === id || model.providerModelId === id);
+  if (!m || !m.enabled || m.classification === 'disabled') {
+    res.status(404).json({
+      error: {
+        type: 'model_not_found',
+        message: `Model "${id}" was not found in the ALO model registry.`,
+      },
+    });
+    return;
+  }
+  res.json({
+    id: m.id,
+    object: 'model',
+    owned_by: shielded ? 'alolabs' : m.providerId,
+    display_name: m.displayName,
+    ...(shielded ? {} : { provider_model_id: m.providerModelId }),
+    classification: m.classification,
+    validation_status: m.validationStatus,
+    context_window: m.contextWindow,
+    capabilities: m.capabilities,
+    aliases: m.aliases,
+    availability: m.availability,
+    pricing_note: m.pricing.note,
+    pricing_source: m.pricing.source,
+  });
+});
+
 app.get('/v1/usage', (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
@@ -744,6 +792,14 @@ app.get('/v1/usage', (req, res) => {
     dailyTokenLimit: keyRecord.dailyTokenLimit,
     recent: logs.slice(0, 25),
   });
+});
+
+// Key self-inspection: returns the caller's own sanitized key metadata.
+// The key hash is never exposed; sanitizeApiKeyForView has no secret fields.
+app.get('/v1/key', (req, res) => {
+  const keyRecord = authenticateApiKey(req, res);
+  if (!keyRecord) return;
+  res.json({ object: 'api_key', ...sanitizeApiKeyForView(keyRecord) });
 });
 
 // --- Unified Inference Execution Pipeline ---
@@ -979,6 +1035,8 @@ async function executeUnifiedInference(
           activePoolToken
         );
         const msgId = `msg_${crypto.randomUUID().slice(0, 12)}`;
+        const respId = `resp_${crypto.randomUUID().slice(0, 12)}`;
+        let streamedText = '';
         let totalOutputTokens = 0;
         let stopReason: string = 'end_turn';
         let finalUsage = { inputTokens: unified.estimatedInputTokens, outputTokens: 0, source: 'estimated' as 'provider_reported' | 'estimated' | 'unavailable' };
@@ -988,13 +1046,18 @@ async function executeUnifiedInference(
             streamedBytesStarted = true;
             if (unified.protocol === 'anthropic') {
               writeAnthropicSseStart(res, msgId, unified.requestedModel);
+            } else if (unified.protocol === 'responses') {
+              writeResponsesSseStart(res, respId, unified.requestedModel);
             } else {
               writeOpenAISseStart(res);
             }
           }
           if (chunk.type === 'text') {
+            streamedText += chunk.text;
             if (unified.protocol === 'anthropic') {
               writeAnthropicSseDelta(res, chunk.text);
+            } else if (unified.protocol === 'responses') {
+              writeResponsesSseDelta(res, respId, chunk.text);
             } else {
               writeOpenAISseDelta(res, msgId, unified.requestedModel, chunk.text);
             }
@@ -1017,6 +1080,8 @@ async function executeUnifiedInference(
           streamedBytesStarted = true;
           if (unified.protocol === 'anthropic') {
             writeAnthropicSseStart(res, msgId, unified.requestedModel);
+          } else if (unified.protocol === 'responses') {
+            writeResponsesSseStart(res, respId, unified.requestedModel);
           } else {
             writeOpenAISseStart(res);
           }
@@ -1024,6 +1089,8 @@ async function executeUnifiedInference(
 
         if (unified.protocol === 'anthropic') {
           writeAnthropicSseEnd(res, stopReason, totalOutputTokens);
+        } else if (unified.protocol === 'responses') {
+          writeResponsesSseEnd(res, respId, unified.requestedModel, streamedText, finalUsage);
         } else {
           writeOpenAISseEnd(res, msgId, unified.requestedModel, stopReason === 'tool_use' ? 'tool_calls' : 'stop');
         }
@@ -1117,6 +1184,8 @@ async function executeUnifiedInference(
 
           if (unified.protocol === 'anthropic') {
             res.json(formatAnthropicResponse(output, unified.requestedModel));
+          } else if (unified.protocol === 'responses') {
+            res.json(formatResponsesOutput(output, unified.requestedModel));
           } else {
             res.json(formatOpenAIResponse(output, unified.requestedModel));
           }
@@ -1325,6 +1394,17 @@ app.post('/v1/chat/completions', asyncHandler(async (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
   const unified = parseOpenAIRequest(req.body || {});
+  await executeUnifiedInference(req, res, unified, keyRecord);
+}));
+
+// OpenAI Responses API: same unified pipeline, Responses-shaped in/out.
+// parseResponsesRequest tags protocol 'responses', and executeUnifiedInference
+// formats non-streaming results with formatResponsesOutput and streaming
+// results with the writeResponsesSse* helpers.
+app.post('/v1/responses', asyncHandler(async (req, res) => {
+  const keyRecord = authenticateApiKey(req, res);
+  if (!keyRecord) return;
+  const unified = parseResponsesRequest(req.body || {});
   await executeUnifiedInference(req, res, unified, keyRecord);
 }));
 

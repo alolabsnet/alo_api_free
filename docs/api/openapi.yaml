@@ -191,6 +191,93 @@ paths:
         '200': { description: Video generation job response }
         '401': { description: Unauthorized }
         '503': { description: No eligible video model registered }
+  /v1/responses:
+    post:
+      tags: [Inference]
+      summary: OpenAI Responses API (unified pipeline; Responses-shaped JSON/SSE)
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [input], properties: { model: { type: string }, input: {}, instructions: { type: string }, stream: { type: boolean }, max_output_tokens: { type: integer } } } } }
+      responses:
+        '200': { description: "Responses object, or SSE (response.created/output_text.delta/completed) when stream=true" }
+        '401': { description: Unauthorized }
+        '503': { description: No compatible model available for the requested model/alias }
+  /v1/videos:
+    post:
+      tags: [Capabilities]
+      summary: Video generation (alias spelling of /v1/video/generations; synchronous pass-through)
+      security: [{ ApiKey: [] }]
+      responses:
+        '200': { description: Video generation response }
+        '401': { description: Unauthorized }
+        '503': { description: No eligible video model registered }
+  /v1/videos/{id}:
+    get:
+      tags: [Capabilities]
+      summary: Async video job retrieval — NOT IMPLEMENTED (501; creation is synchronous)
+      security: [{ ApiKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
+  /v1/models/{id}:
+    get:
+      tags: [Inference]
+      summary: Single model or alias lookup (unknown id → 404 model_not_found)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Model or model_alias object }
+        '404': { description: Model not found }
+  /v1/key:
+    get:
+      tags: [Ops]
+      summary: Caller's sanitized API-key metadata (never the hash or raw secret)
+      security: [{ ApiKey: [] }]
+      responses:
+        '200': { description: Sanitized key metadata }
+        '401': { description: Unauthorized }
+  /v1/batches:
+    post:
+      tags: [Capabilities]
+      summary: Batch inference jobs — NOT IMPLEMENTED (501)
+      security: [{ ApiKey: [] }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
+  /v1/batches/{id}:
+    get:
+      tags: [Capabilities]
+      summary: Batch job retrieval — NOT IMPLEMENTED (501)
+      security: [{ ApiKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
+    delete:
+      tags: [Capabilities]
+      summary: Batch job cancellation — NOT IMPLEMENTED (501)
+      security: [{ ApiKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
+  /v1/images/edits:
+    post:
+      tags: [Capabilities]
+      summary: Image edits (multipart) — NOT IMPLEMENTED (501; use /v1/images/generations with an image-editing model)
+      security: [{ ApiKey: [] }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
+  /v1/audio/translations:
+    post:
+      tags: [Capabilities]
+      summary: Audio translation — NOT IMPLEMENTED (501; use /v1/audio/transcriptions with an stt model)
+      security: [{ ApiKey: [] }]
+      responses:
+        '401': { description: Unauthorized }
+        '501': { description: Not implemented }
   /v1/audio/speech:
     post:
       tags: [Capabilities]

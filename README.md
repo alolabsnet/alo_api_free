@@ -150,6 +150,14 @@ win on conflict):
 - Auth & credential systems: `ALO_AI_GATEWAY_OAUTH_ARCHITECTURE.md`, `ALO_AI_GATEWAY_CREDENTIAL_POOL.md`, `ALO_AI_GATEWAY_QUOTA_ENGINE.md`, `ALO_AI_GATEWAY_AUTOMATIC_ROTATION.md`, `ALO_AI_GATEWAY_AUTH_ACCEPTANCE_TESTS.md`
 - Audits & handover: `ALO_AI_GATEWAY_AUDIT.md`, `ALO_AI_GATEWAY_OPEN_SOURCE_REFERENCE_AUDIT.md`, `ALO_AI_GATEWAY_PROVIDER_REFERENCE_AUDIT.md`, `ALO_AI_GATEWAY_PROVIDER_COMPLIANCE.md`, `ALO_AI_GATEWAY_TEST_REPORT.md`, `ALO_AI_GATEWAY_FINAL_HANDOVER.md`
 
+## ALO Universal AI Platform (master program)
+
+Operator CLI (spec-named): `./alo-api setup|start|stop|restart|status|doctor|update|backup|restore|test|logs|security-audit|production-check`, plus `./alo-api providers list|add|verify|disable` and `./alo-api models list|discover|refresh`. Lifecycle delegates to `./alo-gateway`; provider/model commands call the real admin API.
+
+Master-program records: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/PROVIDER_INTEGRATION.md`](docs/PROVIDER_INTEGRATION.md) · [`docs/AGENT_RUNTIME.md`](docs/AGENT_RUNTIME.md) · [`docs/MEMORY_ARCHITECTURE.md`](docs/MEMORY_ARCHITECTURE.md) · [`docs/MCP_A2A.md`](docs/MCP_A2A.md) · [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md) · [`docs/LICENSING.md`](docs/LICENSING.md) · [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) · [`docs/PRODUCTION_STATUS.md`](docs/PRODUCTION_STATUS.md) · [`docs/HANDOVER.md`](docs/HANDOVER.md) · audits in [`docs/audit/`](docs/audit/REPOSITORY_AUDIT.md)
+
+Honest status: `POST /v1/responses` is wired (2026-12-28); batches, image edits, audio translations and async video-job retrieval return documented `501`s. Production gates remain BLOCKED — see `docs/PRODUCTION_STATUS.md`.
+
 ## Platform & integrations
 
 Admin-only platform layer (dashboard: **Platform & Agents**):
