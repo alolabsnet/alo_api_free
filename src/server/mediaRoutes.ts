@@ -56,6 +56,7 @@ export const MEDIA_ALIAS_KINDS: Record<string, ProviderCapabilityKind[]> = {
   'alo-image': ['image-generation', 'image-editing'],
   'alo-video': ['video-generation', 'video-understanding'],
   'alo-audio': ['tts', 'stt', 'dictation'],
+  'alo-embedding': ['embeddings'],
 };
 
 interface ResolvedCapabilityModel {
@@ -444,6 +445,52 @@ export function registerMediaRoutes(app: Express, authenticateApiKey: Authentica
       ...pickDefined(body, ['duration', 'aspect_ratio', 'negative_prompt', 'seed', 'user']),
     }),
   }));
+
+  // POST /v1/videos — OpenAI Videos API spelling of the same synchronous
+  // capability pass-through as /v1/video/generations. There is no stored
+  // job record: creation returns the upstream response directly, so
+  // GET /v1/videos/:id below is an honest 501 rather than a fabricated job.
+  app.post('/v1/videos', makeHandler({
+    label: 'video generation',
+    kinds: ['video-generation', 'video-understanding'],
+    upstreamPath: '/video/generations',
+    mode: 'json',
+    transform: (body, providerModelId) => ({
+      model: providerModelId,
+      prompt: body.prompt,
+      ...pickDefined(body, ['duration', 'aspect_ratio', 'negative_prompt', 'seed', 'user']),
+    }),
+  }));
+
+  // Honest-unsupported capability endpoints. Authentication runs first (via
+  // the injected authenticateApiKey) so unauthenticated callers cannot probe
+  // capability state; authenticated callers get a truthful 501 instead of a
+  // fake success. See docs/API_REFERENCE.md for the support matrix.
+  const unsupported = (feature: string, guidance: string) => asyncHandler(async (req, res) => {
+    const keyRecord = authenticateApiKey(req, res);
+    if (!keyRecord) return;
+    sendOpenAiError(res, 501, `${feature} is not supported by this gateway deployment yet. ${guidance}`, 'not_implemented');
+  });
+
+  app.get('/v1/videos/:id', unsupported(
+    'Asynchronous video job retrieval',
+    'Video creation via POST /v1/videos or POST /v1/video/generations is a synchronous pass-through to a registered video-generation model; register such a model and call the creation endpoint instead.'))
+  ;
+  app.post('/v1/images/edits', unsupported(
+    'Image editing (multipart edits)',
+    'Register an enabled model with capability kind image-editing and use POST /v1/images/generations, or extend this endpoint with a multipart-forwarding adapter.'));
+  app.post('/v1/audio/translations', unsupported(
+    'Audio translation',
+    'Use POST /v1/audio/transcriptions with an enabled stt model for transcription; translation (speech-to-text plus language translation) is not currently forwarded.'));
+  app.post('/v1/batches', unsupported(
+    'Batch inference jobs',
+    'Submit requests individually via POST /v1/chat/completions or POST /v1/messages; batch scheduling is not currently implemented.'));
+  app.get('/v1/batches/:id', unsupported(
+    'Batch job retrieval',
+    'Batch jobs are not currently implemented, so there is no stored batch to retrieve.'));
+  app.delete('/v1/batches/:id', unsupported(
+    'Batch job cancellation',
+    'Batch jobs are not currently implemented, so there is no stored batch to cancel.'));
 
   app.post('/v1/audio/speech', makeHandler({
     label: 'speech synthesis',

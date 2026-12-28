@@ -23,7 +23,8 @@ export type RouteAlias =
   | 'alo-image'
   | 'alo-video'
   | 'alo-audio'
-  | 'alo-vision';
+  | 'alo-vision'
+  | 'alo-embedding';
 
 export type DiagnosticCategory =
   | 'none'
@@ -772,7 +773,7 @@ export interface UnifiedMessage {
 }
 
 export interface UnifiedInferenceRequest {
-  protocol: 'anthropic' | 'openai';
+  protocol: 'anthropic' | 'openai' | 'responses';
   requestedModel: string;
   systemInstruction?: string;
   messages: UnifiedMessage[];

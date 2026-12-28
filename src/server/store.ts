@@ -360,6 +360,7 @@ function buildSeedState(): GatewayDatabaseState {
       'alo-video': [],
       'alo-audio': [],
       'alo-vision': [],
+      'alo-embedding': [],
     },
     updatedAt: ts,
   };

@@ -12,9 +12,23 @@ export function isProduction(): boolean {
 }
 
 /** True when a usable PROVIDER_CREDENTIAL_ENCRYPTION_KEY is configured. */
+/**
+ * Canonical secret: PROVIDER_CREDENTIAL_ENCRYPTION_KEY. The operator CLI
+ * (./alo-gateway setup, ./alo-api setup) historically writes
+ * ALO_GATEWAY_SECRET into .env; accepting it as a fallback alias prevents a
+ * freshly set-up production host from refusing to boot. The canonical name
+ * wins when both are set.
+ */
+export function configuredEncryptionSecret(): string {
+  const primary = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
+  if (primary && primary.length >= 16) return primary;
+  const alias = process.env.ALO_GATEWAY_SECRET?.trim();
+  if (alias && alias.length >= 16) return alias;
+  return '';
+}
+
 export function hasConfiguredEncryptionKey(): boolean {
-  const configured = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
-  return Boolean(configured && configured.length >= 16);
+  return configuredEncryptionSecret().length >= 16;
 }
 
 /**
@@ -39,8 +53,8 @@ export function parseEncryptionKey(value: string): Buffer {
 }
 
 function getEncryptionKey(): Buffer {
-  const configured = process.env.PROVIDER_CREDENTIAL_ENCRYPTION_KEY?.trim();
-  if (configured && configured.length >= 16) {
+  const configured = configuredEncryptionSecret();
+  if (configured) {
     // Support 64-char hex or arbitrary passphrase via SHA-256
     return parseEncryptionKey(configured);
   }

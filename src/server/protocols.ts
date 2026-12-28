@@ -352,7 +352,7 @@ export function parseOpenAIRequest(body: OpenAIChatBody): UnifiedInferenceReques
   const structuredJson = body.response_format?.type === 'json_object';
 
   return {
-    protocol: 'openai',
+    protocol: 'responses',
     requestedModel: body.model || 'alo-auto',
     systemInstruction,
     messages,
