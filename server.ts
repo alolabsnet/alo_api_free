@@ -11,6 +11,7 @@ import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import { ZipArchive } from "archiver";
 import { createUnifiedGatewayV1Router, createGatewayControlRouter } from "./src/core/gateway/gatewayRouter";
+import { startRotationLoop, stopRotationLoop } from "./src/core/gateway/rotationLoop";
 import { resolveRequestId } from "./src/core/security/requestContext";
 import { LoginThrottle } from "./src/core/security/loginThrottle";
 import { strictTransportSecurityValue } from "./src/core/security/headers";
@@ -20,6 +21,7 @@ import {
   requireAdminOrSession,
   verifyAdminToken,
   extractAdminToken,
+  registerSessionCsrfValidator,
   registerSessionValidator
 } from "./src/core/security/auth";
 import { redactSecretsInText, safeUrlForLog } from "./src/core/security/redact";
@@ -343,7 +345,15 @@ app.use(express.urlencoded({ limit: "5mb", extended: true }));
 import crypto from "crypto";
 
 const SESSION_COOKIE = "alo_admin_session";
+/** Readable (not HttpOnly) double-submit cookie: the console echoes it in x-alo-csrf. */
+const CSRF_COOKIE = "alo_csrf";
+const CSRF_HEADER = "x-alo-csrf";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+interface SessionPayload {
+  exp: number;
+  csrf: string;
+}
 
 function sessionSigningKey(): Buffer {
   const secret = process.env.ALO_ADMIN_TOKEN?.trim();
@@ -351,36 +361,74 @@ function sessionSigningKey(): Buffer {
   return crypto.createHash("sha256").update(`alo-session:${secret}`).digest();
 }
 
-function createSessionToken(): string {
+function createSessionToken(): { token: string; csrf: string } {
   const key = sessionSigningKey();
-  if (!key.length) return "";
-  const payload = JSON.stringify({ exp: Date.now() + SESSION_TTL_MS });
-  const body = Buffer.from(payload).toString("base64url");
+  if (!key.length) return { token: "", csrf: "" };
+  const csrf = crypto.randomBytes(24).toString("base64url");
+  const payload: SessionPayload = { exp: Date.now() + SESSION_TTL_MS, csrf };
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto.createHmac("sha256", key).update(body).digest("base64url");
-  return `${body}.${sig}`;
+  return { token: `${body}.${sig}`, csrf };
 }
 
-function verifySessionToken(token: string): boolean {
+function safeEqualStrings(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb) && a.length === b.length;
+}
+
+function parseSessionToken(token: string): SessionPayload | null {
   const key = sessionSigningKey();
-  if (!key.length || !token || !token.includes(".")) return false;
+  if (!key.length || !token || !token.includes(".")) return null;
   const [body, sig] = token.split(".");
   const expected = crypto.createHmac("sha256", key).update(body).digest("base64url");
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8"));
-    return typeof parsed.exp === "number" && parsed.exp > Date.now();
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as Partial<SessionPayload>;
+    if (typeof parsed?.exp !== "number" || parsed.exp <= Date.now()) return null;
+    if (typeof parsed?.csrf !== "string" || parsed.csrf.length < 16) return null;
+    return { exp: parsed.exp, csrf: parsed.csrf };
   } catch {
-    return false;
+    return null;
   }
 }
 
-function hasValidSession(req: express.Request): boolean {
+function readCookie(req: express.Request, name: string): string {
   const raw = req.headers.cookie || "";
-  const match = raw.split(";").map((c) => c.trim()).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  if (!match) return false;
-  return verifySessionToken(decodeURIComponent(match.slice(SESSION_COOKIE.length + 1)));
+  const match = raw
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(`${name}=`));
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return "";
+  }
+}
+
+function sessionPayload(req: express.Request): SessionPayload | null {
+  return parseSessionToken(readCookie(req, SESSION_COOKIE));
+}
+
+function hasValidSession(req: express.Request): boolean {
+  return Boolean(sessionPayload(req));
+}
+
+/**
+ * Double-submit CSRF validation for cookie-authenticated mutations.
+ * The token is bound to the signed session payload, so a cross-site attacker
+ * cannot mint one even if they can cause the browser to send the cookie.
+ */
+function hasValidSessionCsrf(req: express.Request): boolean {
+  const session = sessionPayload(req);
+  if (!session) return false;
+  const header = req.headers[CSRF_HEADER];
+  const presented = Array.isArray(header) ? header[0] : header;
+  if (typeof presented !== "string" || !presented) return false;
+  return safeEqualStrings(presented.trim(), session.csrf);
 }
 
 /** Daily session exchange: verifies the admin token and issues the cookie. */
@@ -399,15 +447,17 @@ app.post("/api/session", (req, res) => {
     return res.status(401).json({ success: false, error: "Invalid admin token." });
   }
   adminLoginThrottle.recordSuccess(throttleKey);
-  const token = createSessionToken();
+  const { token, csrf } = createSessionToken();
   if (!token) return res.status(503).json({ success: false, error: "Admin token not configured." });
-  res.setHeader(
-    "Set-Cookie",
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${
-      SESSION_TTL_MS / 1000
-    }${process.env.NODE_ENV === "production" ? "; Secure" : ""}`
-  );
-  return res.json({ success: true, expiresInSec: SESSION_TTL_MS / 1000 });
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const maxAge = SESSION_TTL_MS / 1000;
+  res.setHeader("Set-Cookie", [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`,
+    // The CSRF cookie is intentionally readable: it is a double-submit value,
+    // not a credential on its own, and the signed session binds it.
+    `${CSRF_COOKIE}=${encodeURIComponent(csrf)}; Path=/; SameSite=Strict; Max-Age=${maxAge}${secure}`
+  ]);
+  return res.json({ success: true, expiresInSec: maxAge, csrfToken: csrf });
 });
 
 app.get("/api/session", (req, res) => {
@@ -415,13 +465,17 @@ app.get("/api/session", (req, res) => {
 });
 
 app.delete("/api/session", (_req, res) => {
-  res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+  res.setHeader("Set-Cookie", [
+    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`,
+    `${CSRF_COOKIE}=; Path=/; SameSite=Strict; Max-Age=0`
+  ]);
   return res.json({ success: true });
 });
 
 // Route guards use the shared implementation; the cookie check is injected here
 // because only server.ts knows the cookie name and signing format.
 registerSessionValidator(hasValidSession);
+registerSessionCsrfValidator(hasValidSessionCsrf);
 
 // Download and view file endpoints
 /**
@@ -4658,6 +4712,19 @@ async function startServer() {
 
   const httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`ALO AI Server running on http://0.0.0.0:${PORT}`);
+    // Automated free-endpoint rotation loop. Feature-flagged: it only starts
+    // when ALO_ROTATION_LOOP_ENABLED is true, and operators can start/stop it
+    // from the admin control plane (/api/gateway/rotation/*).
+    const loop = startRotationLoop();
+    if (!loop.started) {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          evt: "rotation.loop_skipped",
+          reason: loop.reason || "unknown"
+        })
+      );
+    }
   });
 
   // Controlled failure handling: fatal process errors are logged (structured,
@@ -4666,8 +4733,14 @@ async function startServer() {
   // so orchestrator restarts never kill in-flight requests mid-response.
   const shutdown = createGracefulShutdown(httpServer);
   installProcessGuards({ shutdown });
-  process.on("SIGTERM", () => shutdown("SIGTERM", 0));
-  process.on("SIGINT", () => shutdown("SIGINT", 0));
+  process.on("SIGTERM", () => {
+    stopRotationLoop();
+    shutdown("SIGTERM", 0);
+  });
+  process.on("SIGINT", () => {
+    stopRotationLoop();
+    shutdown("SIGINT", 0);
+  });
 }
 
 startServer();

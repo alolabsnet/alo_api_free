@@ -2,12 +2,7 @@ import express from "express";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import {
-  AloKeyScope,
-  CompressionMode,
-  ProxyPoolNode,
-  SmartCombo
-} from "../../types";
+import { AloKeyScope, CompressionMode, ProxyPoolNode, SmartCombo } from "../../types";
 import {
   appendAuditLog,
   clearQuotaLedger,
@@ -18,7 +13,9 @@ import {
   deleteSmartCombo,
   getCandidateAccountsForProvider,
   getPublicGatewaySnapshot,
+  getRotationStateView,
   getVideoJob,
+  listRotationEvents,
   loadGatewayStore,
   recordQuotaLedgerEntry,
   redactSecretsInText,
@@ -38,11 +35,14 @@ import {
   registerCustomProviderPlugin,
   setProviderEnabled
 } from "./providerRegistry";
+import { executeGatewayChat, isSafeUpstreamUrl, verifyAccountConnection } from "./gatewayEngine";
 import {
-  executeGatewayChat,
-  isSafeUpstreamUrl,
-  verifyAccountConnection
-} from "./gatewayEngine";
+  getRotationLoopStatus,
+  runRotationTickNow,
+  startRotationLoop,
+  stopRotationLoop
+} from "./rotationLoop";
+import { getLastHealthSweepReport } from "./healthAgent";
 import { checkUpstreamUrl } from "../security/ssrf";
 import { outboundFetch } from "../security/outboundTransport";
 import { LOCAL_AI_PROVIDERS, OUTBOUND_LIMITS } from "../security/securityPolicy";
@@ -167,7 +167,12 @@ export function createUnifiedGatewayV1Router() {
       }));
 
     const seenTargets = new Set<string>(comboEntries.map((c) => c.id));
-    const discoveredAndTargetModels: Array<{ id: string; object: string; created: number; owned_by: string }> = [];
+    const discoveredAndTargetModels: Array<{
+      id: string;
+      object: string;
+      created: number;
+      owned_by: string;
+    }> = [];
 
     for (const c of snap.combos) {
       for (const t of c.targets) {
@@ -371,7 +376,9 @@ export function createUnifiedGatewayV1Router() {
           delta: { type: "text_delta", text: result.content }
         })}\n\n`
       );
-      res.write(`event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`);
+      res.write(
+        `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`
+      );
       res.write(
         `event: message_delta\ndata: ${JSON.stringify({
           type: "message_delta",
@@ -446,7 +453,11 @@ export function createUnifiedGatewayV1Router() {
 
     for (const c of [
       ...openaiCandidates.map((x) => ({ ...x, prov: "openai", url: "https://api.openai.com/v1/embeddings" })),
-      ...openrouterCandidates.map((x) => ({ ...x, prov: "openrouter", url: "https://openrouter.ai/api/v1/embeddings" }))
+      ...openrouterCandidates.map((x) => ({
+        ...x,
+        prov: "openrouter",
+        url: "https://openrouter.ai/api/v1/embeddings"
+      }))
     ]) {
       if (!c.apiKey) continue;
       try {
@@ -461,7 +472,8 @@ export function createUnifiedGatewayV1Router() {
         });
         if (r.ok) {
           const data = await r.json();
-          const hasTokens = typeof data?.usage?.prompt_tokens === "number" || typeof data?.usage?.total_tokens === "number";
+          const hasTokens =
+            typeof data?.usage?.prompt_tokens === "number" || typeof data?.usage?.total_tokens === "number";
           const tokens = data?.usage?.total_tokens || 64;
           await recordQuotaLedgerEntry({
             id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
@@ -496,12 +508,18 @@ export function createUnifiedGatewayV1Router() {
     if (gemKey) {
       try {
         const { GoogleGenAI } = await import("@google/genai");
-        const ai = new GoogleGenAI({ apiKey: gemKey, httpOptions: { headers: { "User-Agent": "aistudio-build" } } });
+        const ai = new GoogleGenAI({
+          apiKey: gemKey,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+        });
         const texts = Array.isArray(input) ? input.map(String) : [String(input)];
         const vectors: Array<{ object: "embedding"; index: number; embedding: number[] }> = [];
         for (let i = 0; i < texts.length; i++) {
           const embRes = await ai.models.embedContent({
-            model: model.includes("embedding") && !model.includes("text-embedding-3") ? model : "text-embedding-004",
+            model:
+              model.includes("embedding") && !model.includes("text-embedding-3")
+                ? model
+                : "text-embedding-004",
             contents: texts[i]
           });
           vectors.push({
@@ -567,7 +585,9 @@ export function createUnifiedGatewayV1Router() {
     const apiKey = googleCandidates[0]?.apiKey || "";
     if (!apiKey) {
       return res.status(502).json({
-        error: { message: "Add an enabled Google Gemini account in Multi-Account Pool to run /v1/images/generations." }
+        error: {
+          message: "Add an enabled Google Gemini account in Multi-Account Pool to run /v1/images/generations."
+        }
       });
     }
 
@@ -585,7 +605,8 @@ export function createUnifiedGatewayV1Router() {
 
       const inTok = response.usageMetadata?.promptTokenCount;
       const outTok = response.usageMetadata?.candidatesTokenCount;
-      const tokenSource = typeof inTok === "number" && typeof outTok === "number" ? "provider_reported" : "estimated";
+      const tokenSource =
+        typeof inTok === "number" && typeof outTok === "number" ? "provider_reported" : "estimated";
 
       await recordQuotaLedgerEntry({
         id: `ldg-${crypto.randomBytes(5).toString("hex")}`,
@@ -622,7 +643,9 @@ export function createUnifiedGatewayV1Router() {
         ]
       });
     } catch (err: any) {
-      return res.status(500).json({ error: { message: redactSecretsInText(err?.message || "Image generation failed") } });
+      return res
+        .status(500)
+        .json({ error: { message: redactSecretsInText(err?.message || "Image generation failed") } });
     }
   });
 
@@ -724,10 +747,13 @@ export function createUnifiedGatewayV1Router() {
       const apiKey = googleCandidates[0]?.apiKey || "";
       if (apiKey) {
         try {
-          const r = await outboundFetch(`https://generativelanguage.googleapis.com/v1beta/${job.operationName}`, {
-            headers: { "x-goog-api-key": apiKey },
-            timeoutMs: 10000
-          });
+          const r = await outboundFetch(
+            `https://generativelanguage.googleapis.com/v1beta/${job.operationName}`,
+            {
+              headers: { "x-goog-api-key": apiKey },
+              timeoutMs: 10000
+            }
+          );
           if (r.ok) {
             const op = await r.json();
             if (op.done) {
@@ -819,7 +845,10 @@ export function createUnifiedGatewayV1Router() {
     if (googleAcct?.apiKey) {
       try {
         const { GoogleGenAI } = await import("@google/genai");
-        const ai = new GoogleGenAI({ apiKey: googleAcct.apiKey, httpOptions: { headers: { "User-Agent": "aistudio-build" } } });
+        const ai = new GoogleGenAI({
+          apiKey: googleAcct.apiKey,
+          httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+        });
         const cleanB64 = audio_base64.replace(/^data:[^;]+;base64,/, "");
         const prompt = language
           ? `Transcribe this audio verbatim in ${language}. Return only the transcript.`
@@ -830,10 +859,7 @@ export function createUnifiedGatewayV1Router() {
           contents: [
             {
               role: "user",
-              parts: [
-                { inlineData: { data: cleanB64, mimeType: mime_type } },
-                { text: prompt }
-              ]
+              parts: [{ inlineData: { data: cleanB64, mimeType: mime_type } }, { text: prompt }]
             }
           ]
         });
@@ -859,7 +885,8 @@ export function createUnifiedGatewayV1Router() {
           latencyMs: Date.now() - startTime,
           inputTokens: typeof inTok === "number" ? inTok : 120,
           outputTokens: typeof outTok === "number" ? outTok : Math.ceil(transcript.length / 4),
-          tokenSource: typeof inTok === "number" && typeof outTok === "number" ? "provider_reported" : "estimated",
+          tokenSource:
+            typeof inTok === "number" && typeof outTok === "number" ? "provider_reported" : "estimated",
           tokensSaved: 0,
           estimatedCostUsd: 0,
           savedCostUsd: 0.006,
@@ -869,12 +896,16 @@ export function createUnifiedGatewayV1Router() {
 
         return res.json({ text: transcript, provider: "google", model: "gemini-2.0-flash" });
       } catch (err: any) {
-        return res.status(502).json({ error: { message: redactSecretsInText(err?.message || "Transcription failed") } });
+        return res
+          .status(502)
+          .json({ error: { message: redactSecretsInText(err?.message || "Transcription failed") } });
       }
     }
 
     return res.status(502).json({
-      error: { message: "No authorized Google or Groq/OpenAI account available for /v1/audio/transcriptions." }
+      error: {
+        message: "No authorized Google or Groq/OpenAI account available for /v1/audio/transcriptions."
+      }
     });
   });
 
@@ -994,8 +1025,16 @@ export function createGatewayControlRouter() {
   });
 
   router.post("/registry", async (req, res) => {
-    const { id, name, defaultBaseUrl, modelsEndpoint, capabilities, officialRestrictions, freeTierSummary, sampleModels } =
-      req.body || {};
+    const {
+      id,
+      name,
+      defaultBaseUrl,
+      modelsEndpoint,
+      capabilities,
+      officialRestrictions,
+      freeTierSummary,
+      sampleModels
+    } = req.body || {};
     if (!id || !defaultBaseUrl || typeof id !== "string" || typeof defaultBaseUrl !== "string") {
       return res.status(400).json({ success: false, error: "Provider id and defaultBaseUrl are required." });
     }
@@ -1142,10 +1181,23 @@ export function createGatewayControlRouter() {
     const store = loadGatewayStore();
     const existing = store.accounts.find((a) => a.id === req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: "Account not found." });
-    const { label, secretKey, baseUrl, priority, weight, rpmLimit, dailyTokenQuota, expiresAt, disabledReason, isActive } =
-      req.body || {};
+    const {
+      label,
+      secretKey,
+      baseUrl,
+      priority,
+      weight,
+      rpmLimit,
+      dailyTokenQuota,
+      expiresAt,
+      disabledReason,
+      isActive
+    } = req.body || {};
     if (baseUrl && typeof baseUrl === "string" && baseUrl.trim()) {
-      const unsafeBase = await rejectUnsafeUrl(baseUrl.trim(), LOCAL_AI_PROVIDERS.has(String(existing.provider)));
+      const unsafeBase = await rejectUnsafeUrl(
+        baseUrl.trim(),
+        LOCAL_AI_PROVIDERS.has(String(existing.provider))
+      );
       if (unsafeBase) return res.status(400).json({ success: false, error: `Unsafe baseUrl: ${unsafeBase}` });
     }
     const updated = await upsertProviderAccount({
@@ -1229,9 +1281,9 @@ export function createGatewayControlRouter() {
           await upsertProviderAccount({
             provider: "custom",
             label,
-          authType: "custom_gpu",
-          secretKey: readVaultKey(String(cp.id || "")) || cp.apiKey || "",
-          baseUrl: cp.baseUrl,
+            authType: "custom_gpu",
+            secretKey: readVaultKey(String(cp.id || "")) || cp.apiKey || "",
+            baseUrl: cp.baseUrl,
             priority: 2,
             weight: 100
           });
@@ -1333,8 +1385,8 @@ export function createGatewayControlRouter() {
     const probeUrl = proxy.url.endsWith("/models")
       ? proxy.url
       : proxy.url.endsWith("/v1")
-      ? `${proxy.url}/models`
-      : `${proxy.url}/v1/models`;
+        ? `${proxy.url}/models`
+        : `${proxy.url}/v1/models`;
 
     try {
       const r = await outboundFetch(probeUrl, {
@@ -1359,7 +1411,12 @@ export function createGatewayControlRouter() {
       proxy.latencyMs = Date.now() - start;
       proxy.lastCheckedAt = new Date().toISOString();
       await upsertProxyNode(proxy);
-      return res.json({ success: true, healthy: false, error: err?.message, state: getPublicGatewaySnapshot() });
+      return res.json({
+        success: true,
+        healthy: false,
+        error: err?.message,
+        state: getPublicGatewaySnapshot()
+      });
     }
   });
 
@@ -1386,15 +1443,17 @@ export function createGatewayControlRouter() {
       combos: snapshot.combos,
       proxies: snapshot.proxies,
       tunnel: snapshot.tunnel,
-      accountsMetadata: snapshot.accounts.map(({ id, provider, label, authType, baseUrl, priority, weight }) => ({
-        id,
-        provider,
-        label,
-        authType,
-        baseUrl,
-        priority,
-        weight
-      }))
+      accountsMetadata: snapshot.accounts.map(
+        ({ id, provider, label, authType, baseUrl, priority, weight }) => ({
+          id,
+          provider,
+          label,
+          authType,
+          baseUrl,
+          priority,
+          weight
+        })
+      )
     });
   });
 
@@ -1405,6 +1464,85 @@ export function createGatewayControlRouter() {
     }
     const code = fs.readFileSync(sdkPath, "utf-8");
     return res.json({ success: true, filename: "alo-sdk.ts", code });
+  });
+
+  // Automated free-endpoint rotation loop (health agent + scheduler)
+  router.get("/rotation/status", async (_req, res) => {
+    return res.json({
+      success: true,
+      status: getRotationLoopStatus(),
+      rotation: getRotationStateView()
+    });
+  });
+
+  router.get("/rotation/history", async (req, res) => {
+    const limit = Number(req.query.limit) || 50;
+    return res.json({ success: true, events: listRotationEvents(limit) });
+  });
+
+  router.get("/rotation/agent-report", async (_req, res) => {
+    return res.json({ success: true, report: getLastHealthSweepReport() || null });
+  });
+
+  router.get("/rotation/endpoints", async (_req, res) => {
+    return res.json({ success: true, endpoints: getRotationStateView().endpointHealth });
+  });
+
+  router.post("/rotation/start", async (req, res) => {
+    const started = startRotationLoop({
+      force: true,
+      runImmediately: req.body?.runImmediately === true
+    });
+    await appendAuditLog({
+      action: "rotation.loop_start",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: started.started
+        ? "Started the automated free-endpoint rotation loop."
+        : `Rotation loop was not started (${started.reason || "unknown"}).`,
+      status: started.started ? "ok" : "error"
+    });
+    return res.json({ success: started.started, ...started, rotation: getRotationStateView() });
+  });
+
+  router.post("/rotation/stop", async (_req, res) => {
+    const status = stopRotationLoop();
+    await appendAuditLog({
+      action: "rotation.loop_stop",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: "Stopped the automated free-endpoint rotation loop.",
+      status: "ok"
+    });
+    return res.json({ success: true, status, rotation: getRotationStateView() });
+  });
+
+  router.post("/rotation/tick", async (req, res) => {
+    const result = await runRotationTickNow({
+      source: "manual",
+      force: true,
+      includeNeedsReauth: req.body?.includeNeedsReauth === true
+    });
+    await appendAuditLog({
+      action: "rotation.sweep",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: result.ok
+        ? `Manual rotation sweep completed (${result.report?.summary.accountsChecked ?? 0} accounts, ${
+            result.report?.summary.endpointsChecked ?? 0
+          } endpoints checked).`
+        : `Manual rotation sweep failed: ${result.error || result.reason || "unknown error"}`,
+      status: result.ok ? "ok" : "error"
+    });
+    return res.json({
+      success: result.ok,
+      result,
+      status: getRotationLoopStatus(),
+      rotation: getRotationStateView()
+    });
   });
 
   router.get("/audit-logs", async (_req, res) => {

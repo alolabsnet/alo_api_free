@@ -1,5 +1,15 @@
 # ALO AI Gateway — Universal Credential Pool
 
+> Implementation status note (2026-12-27): the `CredentialPoolEntry` type and
+> `src/server/types.ts` referenced below do not exist in this repository. The
+> implemented model is `ProviderAccount` in `src/types.ts` (encrypted secret via
+> `gatewayStore.encryptSecret`, AES-256-GCM with the gateway master key), exposed
+> without secrets through `getPublicGatewaySnapshot()`. Account eligibility,
+> cooldowns and rotation are implemented in
+> [docs/engineering/AUTOMATED_FREE_ROTATION_LOOP.md](docs/engineering/AUTOMATED_FREE_ROTATION_LOOP.md).
+> The OAuth refresh-lock description below is not part of this codebase.
+
+
 ## Data Model
 
 Each connected credential (`CredentialPoolEntry` in `src/server/types.ts`) stores:

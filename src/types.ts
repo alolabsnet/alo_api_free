@@ -207,7 +207,7 @@ export interface CodebaseSearchResult {
 // === Git Integration Types ===
 export interface GitFile {
   path: string;
-  status: 'M' | 'A' | 'D' | 'R' | '?' | 'U';
+  status: "M" | "A" | "D" | "R" | "?" | "U";
   oldPath?: string;
 }
 
@@ -240,11 +240,11 @@ export interface GitHunk {
   oldLines: number;
   newStart: number;
   newLines: number;
-  lines: { type: '+' | '-' | ' '; content: string }[];
+  lines: { type: "+" | "-" | " "; content: string }[];
 }
 
 // === Project Rules Types ===
-export type RuleTrigger = 'always' | 'auto' | 'agent_requested' | 'manual';
+export type RuleTrigger = "always" | "auto" | "agent_requested" | "manual";
 
 export interface ProjectRule {
   id: string;
@@ -266,7 +266,7 @@ export interface RulesConfig {
 }
 
 // === Automation System Types ===
-export type AutomationTriggerType = 'schedule' | 'file_change' | 'manual' | 'on_save' | 'on_commit';
+export type AutomationTriggerType = "schedule" | "file_change" | "manual" | "on_save" | "on_commit";
 
 export interface AutomationTrigger {
   type: AutomationTriggerType;
@@ -277,7 +277,7 @@ export interface AutomationTrigger {
 }
 
 export interface AutomationAction {
-  type: 'ai_task' | 'run_command' | 'send_notification';
+  type: "ai_task" | "run_command" | "send_notification";
   prompt?: string;
   model?: string;
   provider?: string;
@@ -294,14 +294,14 @@ export interface Automation {
   actions: AutomationAction[];
   lastRun?: string;
   lastResult?: string;
-  lastStatus?: 'success' | 'failed' | 'running';
+  lastStatus?: "success" | "failed" | "running";
   runCount: number;
   createdAt: string;
 }
 
 // === BugBot / Code Review Types ===
-export type IssueCategory = 'bug' | 'security' | 'performance' | 'style' | 'suggestion';
-export type IssueSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type IssueCategory = "bug" | "security" | "performance" | "style" | "suggestion";
+export type IssueSeverity = "critical" | "high" | "medium" | "low" | "info";
 
 export interface CodeIssue {
   id: string;
@@ -415,25 +415,9 @@ export interface OpenRoutingConfig {
 // === ALO Unified API Gateway + Multi-Account + Smart Combos + Quota Ledger ===
 
 export type ServiceKind =
-  | "chat"
-  | "image"
-  | "video"
-  | "vision"
-  | "tts"
-  | "stt"
-  | "embeddings"
-  | "web_search"
-  | "web_fetch";
+  "chat" | "image" | "video" | "vision" | "tts" | "stt" | "embeddings" | "web_search" | "web_fetch";
 
-export type AloKeyScope =
-  | "chat"
-  | "combos"
-  | "image"
-  | "video"
-  | "audio"
-  | "embeddings"
-  | "tools"
-  | "admin";
+export type AloKeyScope = "chat" | "combos" | "image" | "video" | "audio" | "embeddings" | "tools" | "admin";
 
 export type AloStableAlias =
   | "alo-auto"
@@ -474,14 +458,86 @@ export type AccountRotationStrategy =
   | "round_robin"
   | "least_used"
   | "priority_failover"
-  | "weighted";
+  | "weighted"
+  /** Ranks by observed trust (success ratio, consecutive errors, reauth state). */
+  | "health_based"
+  /** Prefers known free-tier providers (free tier / local GPU) before paid ones. */
+  | "free_first"
+  /** Prefers accounts with the most remaining daily quota before UNKNOWN quota. */
+  | "quota_aware_priority";
 
-export type AccountHealthStatus =
-  | "healthy"
-  | "degraded"
-  | "unhealthy"
-  | "needs_reauth"
-  | "unverified";
+export type AccountHealthStatus = "healthy" | "degraded" | "unhealthy" | "needs_reauth" | "unverified";
+
+/**
+ * Normalized failure classification for an upstream attempt. The rotation
+ * engine keys every cooldown, retry and fallback decision off this value
+ * instead of treating every non-2xx response as interchangeable.
+ */
+export type RotationReasonCode =
+  | "success"
+  | "quota_exhausted"
+  | "rate_limited"
+  | "auth_revoked"
+  | "provider_offline"
+  | "network_error"
+  | "timeout"
+  | "model_unavailable"
+  | "invalid_request"
+  | "blocked_upstream"
+  | "cooldown_active"
+  | "health_stale"
+  | "unknown_error";
+
+/** Action the health agent applies to a provider account / free endpoint. */
+export type HealthAction = "keep" | "recover" | "cool_down" | "require_reauth" | "quarantine" | "recheck";
+
+export interface RotationEventRecord {
+  id: string;
+  timestamp: string;
+  provider: string;
+  accountId?: string;
+  accountLabel?: string;
+  action: HealthAction;
+  reasonCode: RotationReasonCode;
+  healthStatus: AccountHealthStatus;
+  previousHealthStatus?: AccountHealthStatus;
+  cooldownUntil?: number;
+  retryAfterMs?: number;
+  confidence: number;
+  rationale: string;
+  detail?: string;
+  source: "scheduled_sweep" | "request_outcome" | "manual" | "startup";
+}
+
+/** Persisted health of a keyless/local "free model endpoint" (no account row). */
+export interface FreeEndpointHealth {
+  providerId: string;
+  name: string;
+  category: string;
+  status: AccountHealthStatus;
+  reasonCode: RotationReasonCode;
+  lastCheckedAt: string;
+  latencyMs?: number;
+  modelCount?: number;
+  detail?: string;
+}
+
+export interface RotationSweepSummary {
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  accountsConsidered: number;
+  accountsChecked: number;
+  accountsRecovered: number;
+  accountsCooledDown: number;
+  accountsRequiringReauth: number;
+  accountsUnchanged: number;
+  endpointsChecked: number;
+  endpointsHealthy: number;
+  endpointsUnreachable: number;
+  probesFailed: number;
+  errors: string[];
+}
 
 export interface ConfirmedProviderQuota {
   exposure: "provider_reported" | "rate_limit_headers" | "unexposed";
@@ -526,6 +582,14 @@ export interface ProviderAccount {
   disabledReason?: string;
   discoveredModels?: string[];
   providerQuota?: ConfirmedProviderQuota;
+  /** Latency of the most recent scheduled/agentic health probe (ms). */
+  lastProbeLatencyMs?: number;
+  /** Requests observed in the current 60s window (derived view field, never persisted). */
+  rpmUsedLastMinute?: number;
+  /** Tokens held by in-flight requests right now (derived view field, never persisted). */
+  reservedTokensToday?: number;
+  /** 0..100 derived trust score (computed for views, never persisted). */
+  trustScore?: number;
   isActive: boolean;
   createdAt: string;
   /** Last credential/config rotation or edit. Additive field; absent on legacy records. */
@@ -560,12 +624,7 @@ export interface ProviderRegistryEntry {
   id: string;
   name: string;
   category: ProviderCategory;
-  adapterType:
-    | "google_native"
-    | "anthropic_messages"
-    | "openai_compatible"
-    | "ollama"
-    | "custom_plugin";
+  adapterType: "google_native" | "anthropic_messages" | "openai_compatible" | "ollama" | "custom_plugin";
   defaultBaseUrl: string;
   modelsEndpoint?: string;
   authMethods: AccountAuthType[];
@@ -580,12 +639,7 @@ export interface ProviderRegistryEntry {
   sampleModels: string[];
 }
 
-export type CompressionMode =
-  | "off"
-  | "rtk"
-  | "caveman_lite"
-  | "caveman_full"
-  | "stacked";
+export type CompressionMode = "off" | "rtk" | "caveman_lite" | "caveman_full" | "stacked";
 
 export interface ComboTarget {
   provider: ProviderId;
@@ -619,6 +673,8 @@ export interface AttemptTrace {
   accountLabel: string;
   status: "ok" | "error";
   statusCode?: number;
+  /** Normalized reason for the attempt outcome (failure semantics, not HTTP alone). */
+  reasonCode?: RotationReasonCode;
   detail?: string;
   latencyMs: number;
 }
@@ -740,6 +796,13 @@ export interface TunnelBridgeConfig {
   loopGuardEnabled: boolean;
 }
 
+export interface RotationStateView {
+  lastSweepAt?: string;
+  lastSweepSummary?: RotationSweepSummary;
+  events: RotationEventRecord[];
+  endpointHealth: FreeEndpointHealth[];
+}
+
 export interface GatewayStateSnapshot {
   canonicalBaseUrl: string;
   providers: ProviderRegistryEntry[];
@@ -752,6 +815,8 @@ export interface GatewayStateSnapshot {
   auditLogs: AdminAuditLogEntry[];
   videoJobs: VideoJobRecord[];
   summary: QuotaSummary;
+  /** Automated free-endpoint rotation loop state (persisted part). */
+  rotation: RotationStateView;
   securityStatus?: GatewaySecurityStatus;
   serviceKinds: Array<{
     kind: ServiceKind;
@@ -760,7 +825,3 @@ export interface GatewayStateSnapshot {
     status: "online" | "translator";
   }>;
 }
-
-
-
-

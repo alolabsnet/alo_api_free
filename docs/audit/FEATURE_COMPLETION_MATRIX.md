@@ -299,3 +299,53 @@ A PASSED · B Security: verified except F-18 (PARTIAL: DOM harness for login and
 | PV-LIVE | Live provider inference verification | NOT TESTED (needs operator credentials) | Mocked-upstream HTTP tests only; see ALO_AI_GATEWAY_PROVIDER_VERIFICATION.md |
 
 Suite now: 101/101 tests, strict tsc clean, production build green.
+
+## Addendum — automated rotation program (2026-12-27, commit `cb9aacd`)
+
+Independent review + fixes + Control Center UI. Full evidence:
+`docs/reports/ROTATION_ACCEPTANCE_REPORT.md`; design:
+`docs/engineering/AUTOMATED_FREE_ROTATION_LOOP.md`. Feature flag
+`ALO_ROTATION_LOOP_ENABLED` remains **default OFF**. No live provider was
+contacted; staging verification is NOT TESTED (no credentials/authorization).
+
+| ID | Item | State | Evidence | Final status · Next action |
+|---|---|---|---|---|
+| ROT-LOOP | Automated free-endpoint rotation loop (agentic health checks) | IMPLEMENTED | `rotationLoop.ts`, `healthAgent.ts`; 25 loop/agent tests; integration start/stop/autostart | IMPLEMENTED (mock-verified). Live provider health NOT TESTED. |
+| ROT-POLICY | Reason-code classification, Retry-After/backoff, six health decisions | IMPLEMENTED | `rotationPolicy.ts`; 35 tests incl. full reason-code × decision matrix and all-actions coverage | IMPLEMENTED |
+| ROT-GUARD | Per-account RPM window + atomic daily-quota reservations | IMPLEMENTED (single process) | `accountGuard.ts`; committed-usage getter and hold-until-commit fixes (§3.1/3.2 of acceptance report); 10 guard tests + burst test | IMPLEMENTED within single-instance scope; cluster-wide atomicity depends on DB-PG |
+| ROT-STORE | Rotation persistence, recovery and guard telemetry | IMPLEMENTED | additive `rotation` store section; `rotationRecovery.test.ts` (corrupt primary → backup restores events/summary); snapshot exposes RPM/reserved fields | IMPLEMENTED |
+| ROT-API | Rotation control plane (`/api/gateway/rotation/*`) | IMPLEMENTED | 7 routes behind `requireAdminOrSession`; 8 integration tests (401 sweep, ALO-key rejection, session cookie, audit entries, no-secret scan) | IMPLEMENTED |
+| ROT-UI | Control Center rotation panel | IMPLEMENTED (markup-verified) | `RotationControlCenter.tsx` mounted in Observability → Rotation Control; 4 SSR tests assert controls, telemetry, strategy, no credential previews | IMPLEMENTED; browser DOM/E2E harness still absent (F-18) |
+| QUO-HEALTH | Account health | IMPLEMENTED (continuous, flag-gated) | agentic sweep + rotation events; scheduled probes no longer flood the admin audit log | IMPLEMENTED; live probes NOT TESTED |
+| QUO-PERPROV | Hard per-provider/account token budget | PARTIAL → improved | daily account token quota now enforced with RPM + in-flight reservations; monthly and per-route caps remain open | PARTIAL — add monthly/route caps |
+| QUO-ATOMIC | Atomic/concurrent-safe quota | PARTIAL (unchanged scope, stronger ordering) | reservation ordering + live committed usage; store transactions serialized per process | PARTIAL — cross-process atomicity needs PG/Redis (F-15/DB-PG) |
+| RT-RETRY | Retry policy | PARTIAL (deliberate) | one attempt per candidate; no same-provider retry loop | PARTIAL — unchanged |
+| RT-AVAIL | Availability/health-aware account selection | IMPLEMENTED | strategies `health_based`/`free_first`/`quota_aware_priority` + guard filters; candidate tests | IMPLEMENTED (mock-verified) |
+| SEC-AUDIT | Administrative action auditing | IMPLEMENTED | `rotation.sweep/loop_start/loop_stop` audition asserted; unattended probes excluded by design | IMPLEMENTED |
+| SEC-CSRF | CSRF defence on admin actions | PARTIAL | `HttpOnly; SameSite=Strict` session cookie asserted; no CSRF token/Origin allowlist | PARTIAL — add token/Origin allowlist before multi-subdomain deployment |
+| OPS-MULTI | Multi-process/cluster rotation | PARTIAL | no cross-process election; JSON store is single-process (documented) | PARTIAL — one replica per data dir or shared store |
+| TST-ROT | Rotation test evidence | IMPLEMENTED | 338 unit (334 pass, 4 todo, 0 fail) · 95/95 integration · lint/architecture/build/coverage green | IMPLEMENTED |
+| PV-LIVE | Live provider/staging verification | NOT TESTED | no real credentials or authorized staging supplied | NOT TESTED — owner must provision staging + keys |
+
+Gate impact (honest): rotation surface PASSED for the mock-verified implemented
+scope; security PASSED with SEC-CSRF as an accepted residual; reliability PASSED
+within single-instance scope; live providers, staging, browser E2E and cluster
+deployment remain NOT TESTED/BLOCKED. The program is **not** complete.
+
+## Addendum — reliability, CSRF, DOM harness (2026-12-27, same feature branch)
+
+Follow-up to the rotation program; code is committed on branch
+`arena/4a75b131-alo-api-free`. Evidence: `docs/reports/ROTATION_ACCEPTANCE_REPORT.md` §11,
+`docs/operations/SCALABILITY.md`.
+
+| ID | Item | Previous | Now | Evidence |
+|---|---|---|---|---|
+| OPS-MULTI | Multi-process safety of guards/quota/scheduler | PARTIAL (single process) | **PARTIAL — cross-process correct on one host/data dir** | `tests/integration/multiProcess.test.ts` 6/6 with independent OS processes; file locks + durable guards + tick lease. HTTP tier still one writer per store. |
+| SEC-CSRF | CSRF on admin mutations | PARTIAL (SameSite only) | **IMPLEMENTED** | double-submit session-bound token + Origin/Referer policy; rejection and success tests: `adminCsrf.test.ts` 8, `csrf.test.ts` 7, `csrfFetch.dom.test.ts` 2 |
+| ROT-UI | Control Center rotation panel | IMPLEMENTED (markup-verified) | **IMPLEMENTED (DOM-verified)** | `rotationControl.dom.test.ts` 7/7 (jsdom): actions, state, error surfacing |
+| NAV-15 | All 15 admin sections reachable | UNVERIFIED | **DOM-VERIFIED** | `gatewayHub.dom.test.ts` 2/2 |
+| TST-ROT | Test evidence | 338 unit / 95 integration | **380 unit (376 pass, 4 todo) / 108 integration / coverage gate green** | §11.4 |
+| E2E-BROWSER | Real-browser E2E (Playwright/Chromium) | NOT TESTED | **NOT TESTED** | DOM harness is jsdom; no browser binary or CI browser run |
+
+Residuals: shared-DB HTTP scaling, monthly/per-route quota caps,
+same-provider retry, live provider/staging verification, real-browser E2E.

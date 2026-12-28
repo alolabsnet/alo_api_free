@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { AsyncLocalStorage } from "async_hooks";
 import {
   AccountAuthType,
   AccountHealthStatus,
@@ -9,16 +10,26 @@ import {
   AloApiKey,
   AloKeyScope,
   ConfirmedProviderQuota,
+  FreeEndpointHealth,
   GatewayStateSnapshot,
+  HealthAction,
   ProviderAccount,
   ProxyPoolNode,
   QuotaLedgerEntry,
   QuotaSummary,
+  RotationEventRecord,
+  RotationReasonCode,
+  RotationStateView,
+  RotationSweepSummary,
   SmartCombo,
   TunnelBridgeConfig,
   VideoJobRecord
 } from "../../types";
 import { findProviderSpec, getProviderRegistry } from "./providerRegistry";
+import { classifyUpstreamOutcome, computeTrustScore, evaluateAccountHealth } from "./rotationPolicy";
+import { accountGuardFlags } from "./accountGuard";
+import { peekAccountRateLimitShared, peekReservedTokensShared } from "./accountGuardShared";
+import { acquireFileLock } from "../storage/fileLock";
 
 export const CANONICAL_ALO_BASE_URL = "https://api.alolabs.net/v1";
 
@@ -28,6 +39,13 @@ interface StoredKeyRecord extends AloApiKey {
 
 interface StoredAccountRecord extends ProviderAccount {
   encryptedSecret?: string;
+}
+
+interface RotationStoreSection {
+  events: RotationEventRecord[];
+  endpointHealth: Record<string, FreeEndpointHealth>;
+  lastSweepAt?: string;
+  lastSweepSummary?: RotationSweepSummary;
 }
 
 interface GatewayStoreFile {
@@ -40,6 +58,14 @@ interface GatewayStoreFile {
   ledger: QuotaLedgerEntry[];
   auditLogs: AdminAuditLogEntry[];
   videoJobs: VideoJobRecord[];
+  rotation: RotationStoreSection;
+}
+
+const MAX_ROTATION_EVENTS = 200;
+const MAX_ENDPOINT_HEALTH = 100;
+
+function defaultRotationSection(): RotationStoreSection {
+  return { events: [], endpointHealth: {} };
 }
 
 const STORE_PATH = (): string => path.join(getGatewayDataDir(), "alo_gateway_store.json");
@@ -461,7 +487,8 @@ function getDefaultState(): GatewayStoreFile {
     },
     ledger: [],
     auditLogs: [],
-    videoJobs: []
+    videoJobs: [],
+    rotation: defaultRotationSection()
   };
 }
 
@@ -485,7 +512,25 @@ export function validateStoreShape(value: unknown): string | null {
   for (const field of ["keys", "accounts", "combos", "ledger", "auditLogs", "videoJobs"]) {
     if (v[field] !== undefined && !Array.isArray(v[field])) return `"${field}" must be an array`;
   }
-  if (v.tunnel !== undefined && (typeof v.tunnel !== "object" || v.tunnel === null)) return '"tunnel" must be an object';
+  if (v.tunnel !== undefined && (typeof v.tunnel !== "object" || v.tunnel === null))
+    return '"tunnel" must be an object';
+  if (v.rotation !== undefined) {
+    if (typeof v.rotation !== "object" || v.rotation === null || Array.isArray(v.rotation)) {
+      return '"rotation" must be an object';
+    }
+    const rotation = v.rotation as Record<string, unknown>;
+    if (rotation.events !== undefined && !Array.isArray(rotation.events)) {
+      return '"rotation.events" must be an array';
+    }
+    if (
+      rotation.endpointHealth !== undefined &&
+      (typeof rotation.endpointHealth !== "object" ||
+        rotation.endpointHealth === null ||
+        Array.isArray(rotation.endpointHealth))
+    ) {
+      return '"rotation.endpointHealth" must be an object';
+    }
+  }
   return null;
 }
 
@@ -510,7 +555,8 @@ function readStoreFile(file: string): GatewayStoreFile | null {
 }
 
 export function loadGatewayStore(): GatewayStoreFile {
-  if (activeTx) return activeTx.store;
+  const active = txStorage.getStore();
+  if (active) return active.store;
   ensureTmpDir();
   const storePath = STORE_PATH();
   if (!fs.existsSync(storePath)) {
@@ -533,6 +579,7 @@ export function loadGatewayStore(): GatewayStoreFile {
     }
   }
 
+  const rotation = parsed.rotation || defaults.rotation;
   return {
     version: 2,
     keys: Array.isArray(parsed.keys) ? parsed.keys : [],
@@ -542,7 +589,18 @@ export function loadGatewayStore(): GatewayStoreFile {
     tunnel: { ...defaults.tunnel, ...(parsed.tunnel || {}) },
     ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-    videoJobs: Array.isArray(parsed.videoJobs) ? parsed.videoJobs : []
+    videoJobs: Array.isArray(parsed.videoJobs) ? parsed.videoJobs : [],
+    rotation: {
+      events: Array.isArray(rotation.events) ? rotation.events : [],
+      endpointHealth:
+        rotation.endpointHealth &&
+        typeof rotation.endpointHealth === "object" &&
+        !Array.isArray(rotation.endpointHealth)
+          ? rotation.endpointHealth
+          : {},
+      lastSweepAt: rotation.lastSweepAt,
+      lastSweepSummary: rotation.lastSweepSummary
+    }
   };
 }
 
@@ -572,7 +630,15 @@ interface ActiveTransaction {
   dirty: boolean;
 }
 
-let activeTx: ActiveTransaction | null = null;
+/**
+ * The active transaction is tracked per async context, not in one global slot.
+ * A global "is a transaction running?" flag mis-classifies a *concurrent*
+ * top-level mutation as nested: it would write into a store that the running
+ * transaction owns and then crash (or, worse, silently lose a commit) when that
+ * transaction finished. Nested mutators (appendAuditLog inside a mutator) share
+ * their caller's context and still join the outer transaction.
+ */
+const txStorage = new AsyncLocalStorage<ActiveTransaction>();
 let writeChain: Promise<unknown> = Promise.resolve();
 
 /**
@@ -581,9 +647,10 @@ let writeChain: Promise<unknown> = Promise.resolve();
  * write happens when the outermost transaction commits.
  */
 export function saveGatewayStore(data: GatewayStoreFile) {
-  if (activeTx) {
-    activeTx.store = data;
-    activeTx.dirty = true;
+  const tx = txStorage.getStore();
+  if (tx) {
+    tx.store = data;
+    tx.dirty = true;
     return;
   }
   ensureTmpDir();
@@ -625,17 +692,28 @@ function refreshBackupAfterCommit(target: string) {
  * Nested calls join the outer transaction instead of queuing behind it.
  */
 export function mutateGatewayStore<T>(mutator: (store: GatewayStoreFile) => T | Promise<T>): Promise<T> {
-  if (activeTx) {
-    return Promise.resolve(mutator(activeTx.store)).then((result) => {
-      // Nested mutators share the outer store object; they still have to flag it.
-      activeTx!.dirty = true;
+  const outer = txStorage.getStore();
+  if (outer) {
+    // Nested mutator: share the caller's transaction object.
+    return Promise.resolve(mutator(outer.store)).then((result) => {
+      outer.dirty = true;
       return result;
     });
   }
+
   const run = writeChain.then(async () => {
-    const tx: ActiveTransaction = { store: loadGatewayStore(), dirty: false };
-    activeTx = tx;
+    // Cross-process serialization: another gateway process sharing this data
+    // directory must not read the pre-commit store and overwrite this commit.
+    // The in-process chain is still what orders concurrent requests here; the
+    // file lock extends the same guarantee across processes.
+    const crossProcess = await acquireFileLock("gateway-store", {
+      ttlMs: 30_000,
+      timeoutMs: 20_000,
+      purpose: "gateway store transaction"
+    });
     try {
+      return await txStorage.run({ store: loadGatewayStore(), dirty: false }, async () => {
+      const tx = txStorage.getStore()!;
       const result = await mutator(tx.store);
       // Mutators mutate the store object in place; the call itself is the intent
       // to persist, whether or not they also called saveGatewayStore().
@@ -652,8 +730,9 @@ export function mutateGatewayStore<T>(mutator: (store: GatewayStoreFile) => T | 
         refreshBackupAfterCommit(target);
       }
       return result;
+      });
     } finally {
-      activeTx = null;
+      await crossProcess.release();
     }
   });
   writeChain = run.catch(() => undefined);
@@ -734,11 +813,21 @@ export function getPublicGatewaySnapshot(): GatewayStateSnapshot {
   const keys: AloApiKey[] = store.keys.map(({ keyHash: _hash, ...rest }) => rest);
   const accounts: ProviderAccount[] = store.accounts.map(({ encryptedSecret: _sec, ...rest }) => {
     const expired = rest.expiresAt ? new Date(rest.expiresAt).getTime() <= now : false;
+    const healthStatus = expired ? "needs_reauth" : rest.healthStatus || "unverified";
+    const guards = accountGuardFlags();
     return {
       ...rest,
       needsReauth: Boolean(rest.needsReauth || expired),
-      healthStatus: expired ? "needs_reauth" : rest.healthStatus || "unverified",
-      cooldownUntil: rest.cooldownUntil && rest.cooldownUntil > now ? rest.cooldownUntil : undefined
+      healthStatus,
+      cooldownUntil: rest.cooldownUntil && rest.cooldownUntil > now ? rest.cooldownUntil : undefined,
+      // Derived, read-only guard telemetry for the Control Center. Both are
+      // process-local observations, never persisted or exposed to /v1 callers.
+      rpmUsedLastMinute: guards.rpmGuard ? peekAccountRateLimitShared(rest.id, rest.rpmLimit, now).used : undefined,
+      reservedTokensToday: guards.quotaReservation ? peekReservedTokensShared(rest.id, now) : undefined,
+      trustScore: computeTrustScore(
+        { ...rest, healthStatus, needsReauth: Boolean(rest.needsReauth || expired) },
+        now
+      )
     };
   });
 
@@ -776,8 +865,210 @@ export function getPublicGatewaySnapshot(): GatewayStateSnapshot {
     auditLogs: store.auditLogs.slice(0, 200),
     videoJobs: store.videoJobs.slice(0, 50),
     summary: computeQuotaSummary(store.ledger),
+    rotation: {
+      lastSweepAt: store.rotation.lastSweepAt,
+      lastSweepSummary: store.rotation.lastSweepSummary,
+      events: store.rotation.events.slice(0, 100),
+      endpointHealth: Object.values(store.rotation.endpointHealth).sort((a, b) =>
+        a.providerId.localeCompare(b.providerId)
+      )
+    },
     serviceKinds
   };
+}
+
+/** Full (bounded) view of persisted rotation state for the control plane. */
+export function getRotationStateView(): RotationStateView {
+  const store = loadGatewayStore();
+  return {
+    lastSweepAt: store.rotation.lastSweepAt,
+    lastSweepSummary: store.rotation.lastSweepSummary,
+    events: store.rotation.events.slice(0, 100),
+    endpointHealth: Object.values(store.rotation.endpointHealth).sort((a, b) =>
+      a.providerId.localeCompare(b.providerId)
+    )
+  };
+}
+
+export function listRotationEvents(limit = 50): RotationEventRecord[] {
+  const capped = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+  return loadGatewayStore().rotation.events.slice(0, capped);
+}
+
+export async function appendRotationEvent(
+  entry: Omit<RotationEventRecord, "id" | "timestamp">
+): Promise<RotationEventRecord> {
+  return mutateGatewayStore(async (store) => {
+    const full: RotationEventRecord = {
+      id: `rot-${crypto.randomBytes(5).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+      ...entry,
+      rationale: redactSecretsInText(entry.rationale).slice(0, 400),
+      detail: entry.detail ? redactSecretsInText(entry.detail).slice(0, 300) : undefined
+    };
+    store.rotation.events.unshift(full);
+    if (store.rotation.events.length > MAX_ROTATION_EVENTS) {
+      store.rotation.events = store.rotation.events.slice(0, MAX_ROTATION_EVENTS);
+    }
+    return full;
+  });
+}
+
+export async function recordFreeEndpointHealth(health: FreeEndpointHealth): Promise<void> {
+  return mutateGatewayStore(async (store) => {
+    const clean: FreeEndpointHealth = {
+      ...health,
+      detail: health.detail ? redactSecretsInText(health.detail).slice(0, 300) : undefined
+    };
+    store.rotation.endpointHealth[clean.providerId] = clean;
+    const ids = Object.keys(store.rotation.endpointHealth);
+    if (ids.length > MAX_ENDPOINT_HEALTH) {
+      // Keep the most recently checked endpoints.
+      ids
+        .sort(
+          (a, b) =>
+            Date.parse(store.rotation.endpointHealth[a].lastCheckedAt) -
+            Date.parse(store.rotation.endpointHealth[b].lastCheckedAt)
+        )
+        .slice(0, ids.length - MAX_ENDPOINT_HEALTH)
+        .forEach((id) => delete store.rotation.endpointHealth[id]);
+    }
+  });
+}
+
+export async function recordRotationSweep(summary: RotationSweepSummary): Promise<void> {
+  return mutateGatewayStore(async (store) => {
+    store.rotation.lastSweepAt = summary.finishedAt;
+    store.rotation.lastSweepSummary = summary;
+  });
+}
+
+/**
+ * Applies a health-agent cooldown/reauth decision to one account. Kept separate
+ * from recordAccountOutcome so scheduled sweeps never fabricate a request.
+ */
+export async function applyAccountHealthDecision(params: {
+  accountId: string;
+  healthStatus: AccountHealthStatus;
+  cooldownUntil?: number;
+  needsReauth?: boolean;
+  lastError?: string;
+  lastProbeLatencyMs?: number;
+  source?: RotationEventRecord["source"];
+  action: HealthAction;
+  reasonCode: RotationReasonCode;
+  confidence: number;
+  rationale: string;
+  detail?: string;
+  clearCooldown?: boolean;
+  resetConsecutiveErrors?: boolean;
+  /** false suppresses the rotation event (used when restoring state). */
+  emitEvent?: boolean;
+}): Promise<{ account: ProviderAccount; previousHealthStatus?: AccountHealthStatus } | null> {
+  return mutateGatewayStore(async (store) => {
+    const acct = store.accounts.find((a) => a.id === params.accountId);
+    if (!acct) return null;
+
+    const previousHealthStatus = acct.healthStatus;
+    acct.healthStatus = params.healthStatus;
+    acct.lastVerifiedAt = new Date().toISOString();
+    if (params.needsReauth !== undefined) acct.needsReauth = params.needsReauth;
+    if (params.clearCooldown) acct.cooldownUntil = undefined;
+    else if (params.cooldownUntil !== undefined) acct.cooldownUntil = params.cooldownUntil;
+    if (params.resetConsecutiveErrors) acct.consecutiveErrors = 0;
+    if (params.lastProbeLatencyMs !== undefined) acct.lastProbeLatencyMs = params.lastProbeLatencyMs;
+    if (params.lastError !== undefined) {
+      acct.lastError = params.lastError ? redactSecretsInText(params.lastError).slice(0, 220) : undefined;
+    }
+
+    if (params.emitEvent !== false) {
+      store.rotation.events.unshift({
+        id: `rot-${crypto.randomBytes(5).toString("hex")}`,
+        timestamp: new Date().toISOString(),
+        provider: acct.provider,
+        accountId: acct.id,
+        accountLabel: acct.label,
+        action: params.action,
+        reasonCode: params.reasonCode,
+        healthStatus: params.healthStatus,
+        previousHealthStatus,
+        cooldownUntil: acct.cooldownUntil,
+        confidence: params.confidence,
+        rationale: redactSecretsInText(params.rationale).slice(0, 400),
+        detail: params.detail ? redactSecretsInText(params.detail).slice(0, 300) : undefined,
+        source: params.source || "scheduled_sweep"
+      });
+      if (store.rotation.events.length > MAX_ROTATION_EVENTS) {
+        store.rotation.events = store.rotation.events.slice(0, MAX_ROTATION_EVENTS);
+      }
+    }
+
+    const { encryptedSecret: _s, ...pub } = acct;
+    return { account: pub, previousHealthStatus };
+  });
+}
+
+/** True when the provider has any configured account row (even an ineligible one). */
+export function hasProviderAccounts(provider: string): boolean {
+  const normalized = provider.toLowerCase();
+  return loadGatewayStore().accounts.some((a) => a.provider.toLowerCase() === normalized);
+}
+
+/**
+ * Explains WHY no account is eligible, so the gateway can report an accurate
+ * reason (auth vs quota vs rate limit vs cooldown) instead of a generic 502.
+ */
+export function diagnoseAccountShortfall(provider: string): {
+  reasonCode: RotationReasonCode;
+  detail: string;
+} {
+  const store = loadGatewayStore();
+  const now = Date.now();
+  const normalized = provider.toLowerCase();
+  const accounts = store.accounts.filter((a) => a.provider.toLowerCase() === normalized);
+
+  if (accounts.length === 0) {
+    return { reasonCode: "cooldown_active", detail: "No account is configured for this provider." };
+  }
+  const expired = (a: ProviderAccount) => Boolean(a.expiresAt && new Date(a.expiresAt).getTime() <= now);
+  if (accounts.some((a) => a.needsReauth || a.healthStatus === "needs_reauth" || expired(a))) {
+    return {
+      reasonCode: "auth_revoked",
+      detail:
+        "Every configured account requires reauthorization (expired or rejected credential); revoked credentials are not retried automatically."
+    };
+  }
+  if (accounts.some((a) => a.cooldownUntil && a.cooldownUntil > now)) {
+    return {
+      reasonCode: "cooldown_active",
+      detail: "Every configured account is inside a cooldown window after an upstream failure."
+    };
+  }
+  if (
+    accounts.some(
+      (a) =>
+        a.dailyTokenQuota > 0 && a.usedTokensToday + peekReservedTokensShared(a.id, now) >= a.dailyTokenQuota
+    )
+  ) {
+    return {
+      reasonCode: "quota_exhausted",
+      detail:
+        "The known daily token quota is exhausted for every configured account (including in-flight reservations)."
+    };
+  }
+  if (
+    accountGuardFlags().rpmGuard &&
+    accounts.some((a) => !peekAccountRateLimitShared(a.id, a.rpmLimit, now).allowed)
+  ) {
+    return {
+      reasonCode: "rate_limited",
+      detail: "Every configured account has reached its per-minute request limit."
+    };
+  }
+  if (accounts.some((a) => !a.isActive)) {
+    return { reasonCode: "cooldown_active", detail: "Every configured account is disabled." };
+  }
+  return { reasonCode: "cooldown_active", detail: "No configured account is currently eligible." };
 }
 
 /** "admin" is a superset of every capability scope. */
@@ -817,6 +1108,34 @@ export function rollDailyUsageWindow<T extends { usedTokensToday: number; usageD
   record.usedTokensToday = 0;
   record.usageDayKey = today;
   return record;
+}
+
+/**
+ * Read-only usage view for the account guards and the rotation UI.
+ *
+ * Returns completed usage rolled to the current UTC day (without persisting the
+ * roll — a read must not write) plus the configured limits, so a caller can
+ * decide on the *current* numbers rather than a snapshot taken before a long
+ * upstream call. `found:false` means the account id is unknown (env/keyless
+ * credentials, or a record deleted mid-request).
+ */
+export function getAccountUsageSnapshot(accountId: string): {
+  found: boolean;
+  usedTokensToday: number;
+  dailyTokenQuota: number;
+  rpmLimit: number;
+} {
+  const store = loadGatewayStore();
+  const acct = store.accounts.find((a) => a.id === accountId);
+  if (!acct) return { found: false, usedTokensToday: 0, dailyTokenQuota: 0, rpmLimit: 0 };
+  const today = currentUtcDayKey();
+  const usedTokensToday = acct.usageDayKey && acct.usageDayKey !== today ? 0 : acct.usedTokensToday || 0;
+  return {
+    found: true,
+    usedTokensToday,
+    dailyTokenQuota: acct.dailyTokenQuota || 0,
+    rpmLimit: acct.rpmLimit || 0
+  };
 }
 
 /**
@@ -883,7 +1202,10 @@ export function reserveAloKeyCapacity(keyId: string, estimate: CapacityEstimate)
       released = true;
       const current = keyReservations.get(keyId);
       if (!current) return;
-      const remaining = { tokens: Math.max(0, current.tokens - estimate.tokens), usd: Math.max(0, current.usd - estimate.usd) };
+      const remaining = {
+        tokens: Math.max(0, current.tokens - estimate.tokens),
+        usd: Math.max(0, current.usd - estimate.usd)
+      };
       if (remaining.tokens === 0 && remaining.usd === 0) keyReservations.delete(keyId);
       else keyReservations.set(keyId, remaining);
     }
@@ -1247,6 +1569,7 @@ export async function updateAccountVerification(
     providerQuota?: ConfirmedProviderQuota;
     needsReauth?: boolean;
     lastError?: string;
+    lastProbeLatencyMs?: number;
   }
 ): Promise<ProviderAccount | null> {
   return mutateGatewayStore(async (store) => {
@@ -1256,6 +1579,7 @@ export async function updateAccountVerification(
     acct.healthStatus = patch.healthStatus;
     acct.lastVerifiedAt = patch.lastVerifiedAt;
     acct.needsReauth = Boolean(patch.needsReauth);
+    if (patch.lastProbeLatencyMs !== undefined) acct.lastProbeLatencyMs = patch.lastProbeLatencyMs;
     if (patch.discoveredModels) {
       acct.discoveredModels = patch.discoveredModels.slice(0, 100);
     }
@@ -1299,6 +1623,9 @@ export async function resetAccountCooldown(id: string): Promise<boolean> {
     store.accounts[idx].lastError = undefined;
     store.accounts[idx].isActive = true;
     store.accounts[idx].needsReauth = false;
+    // Cooldown reset returns the account to "unverified", not "healthy": a
+    // cleared cooldown is an operator assertion, not a successful probe.
+    store.accounts[idx].healthStatus = "unverified";
 
     await appendAuditLog({
       action: "account.reset_cooldown",
@@ -1340,13 +1667,24 @@ export function getCandidateAccountsForProvider(
     return [];
   }
 
+  const guards = accountGuardFlags();
   let eligible = store.accounts.filter((a) => {
     if (a.provider.toLowerCase() !== normalizedProvider) return false;
     if (!a.isActive) return false;
     if (a.needsReauth) return false;
+    if (a.healthStatus === "needs_reauth") return false;
     if (a.expiresAt && new Date(a.expiresAt).getTime() <= now) return false;
     if (a.cooldownUntil && a.cooldownUntil > now) return false;
-    if (a.usedTokensToday >= a.dailyTokenQuota) return false;
+    // Known daily quota, INCLUDING in-flight reservations, is the eligibility
+    // boundary. Without the reservation term, a concurrent burst could admit
+    // every request against the same remaining quota.
+    if (guards.quotaReservation && a.dailyTokenQuota > 0) {
+      const reserved = peekReservedTokensShared(a.id, now);
+      if (a.usedTokensToday + reserved >= a.dailyTokenQuota) return false;
+    }
+    // An account whose per-minute window is full is skipped before attempting
+    // it, so a free-tier credential is never hammered into an upstream 429.
+    if (guards.rpmGuard && !peekAccountRateLimitShared(a.id, a.rpmLimit, now).allowed) return false;
     return true;
   });
 
@@ -1358,6 +1696,39 @@ export function getCandidateAccountsForProvider(
     eligible.sort((a, b) => a.usedTokensToday - b.usedTokensToday || a.priority - b.priority);
   } else if (strategy === "priority_failover") {
     eligible.sort((a, b) => a.priority - b.priority || a.consecutiveErrors - b.consecutiveErrors);
+  } else if (strategy === "health_based") {
+    eligible.sort((a, b) => {
+      const trustA = computeTrustScore(a, now);
+      const trustB = computeTrustScore(b, now);
+      return trustB - trustA || a.consecutiveErrors - b.consecutiveErrors || a.priority - b.priority;
+    });
+  } else if (strategy === "free_first") {
+    const spec = findProviderSpec(normalizedProvider);
+    const providerIsFree = spec?.category === "free_tier" || spec?.category === "local_gpu";
+    eligible.sort((a, b) => {
+      // The provider is fixed for this call, so provider tier is identical
+      // across candidates; keyless/local accounts are preferred within it.
+      const freeA = providerIsFree || a.authType === "keyless" || a.authType === "custom_gpu" ? 0 : 1;
+      const freeB = providerIsFree || b.authType === "keyless" || b.authType === "custom_gpu" ? 0 : 1;
+      return (
+        freeA - freeB || computeTrustScore(b, now) - computeTrustScore(a, now) || a.priority - b.priority
+      );
+    });
+  } else if (strategy === "quota_aware_priority") {
+    const rank = (a: ProviderAccount) => {
+      if (a.dailyTokenQuota <= 0) return { bucket: 1, ratio: 0 };
+      const remaining = Math.max(
+        0,
+        a.dailyTokenQuota - a.usedTokensToday - peekReservedTokensShared(a.id, now)
+      );
+      const ratio = remaining / a.dailyTokenQuota;
+      return { bucket: ratio > 0.15 ? 0 : 2, ratio };
+    };
+    eligible.sort((a, b) => {
+      const ra = rank(a);
+      const rb = rank(b);
+      return ra.bucket - rb.bucket || rb.ratio - ra.ratio || a.priority - b.priority;
+    });
   } else if (strategy === "weighted") {
     eligible.sort((a, b) => {
       const scoreA = (a.weight || 100) / (a.requestsToday + 1);
@@ -1456,6 +1827,12 @@ export async function recordAccountOutcome(params: {
   statusCode?: number;
   errorMsg?: string;
   rateLimitQuota?: Partial<ConfirmedProviderQuota>;
+  /** Normalized failure code; derived from statusCode/errorMsg when omitted. */
+  reasonCode?: RotationReasonCode;
+  /** Provider-stated Retry-After deadline, honored for cooldowns. */
+  retryAfterMs?: number;
+  /** false for request-scoped failures (model/parameter mismatch). */
+  accountFault?: boolean;
 }): Promise<void> {
   if (!params.accountId || params.accountId.startsWith("env-") || params.accountId.startsWith("keyless-")) {
     return;
@@ -1465,6 +1842,7 @@ export async function recordAccountOutcome(params: {
     if (idx < 0) return;
 
     const acct = store.accounts[idx];
+    const previousHealth = acct.healthStatus || "unverified";
     rollDailyUsageWindow(acct);
     acct.requestsToday += 1;
     acct.lastUsedAt = new Date().toISOString();
@@ -1482,23 +1860,104 @@ export async function recordAccountOutcome(params: {
       acct.cooldownUntil = undefined;
       acct.lastError = undefined;
       acct.healthStatus = "healthy";
+      // A successful authenticated call proves the credential is valid again,
+      // so a stale re-auth flag must not keep the account out of rotation
+      // forever after the operator replaced the key.
+      acct.needsReauth = false;
       acct.usedTokensToday += Math.max(0, params.tokensUsed);
-    } else {
-      acct.errorCount += 1;
-      acct.consecutiveErrors += 1;
-      acct.lastError = redactSecretsInText(params.errorMsg || "Request failed").slice(0, 180);
-      if (params.statusCode === 401 || params.statusCode === 403) {
-        acct.healthStatus = "needs_reauth";
-        acct.needsReauth = true;
-      } else if (params.statusCode === 429 || params.statusCode === 402 || acct.consecutiveErrors >= 2) {
-        acct.healthStatus = "degraded";
-        const backoffSec = params.statusCode === 429 ? 90 : Math.min(300, 30 * acct.consecutiveErrors);
-        acct.cooldownUntil = Date.now() + backoffSec * 1000;
-      } else {
-        acct.healthStatus = "degraded";
+      if (previousHealth !== "healthy") {
+        store.rotation.events.unshift({
+          id: `rot-${crypto.randomBytes(5).toString("hex")}`,
+          timestamp: new Date().toISOString(),
+          provider: acct.provider,
+          accountId: acct.id,
+          accountLabel: acct.label,
+          action: "recover",
+          reasonCode: "success",
+          healthStatus: "healthy",
+          previousHealthStatus: previousHealth,
+          confidence: 0.9,
+          rationale: `Recovered from "${previousHealth}" after a successful request.`,
+          source: "request_outcome"
+        });
+        trimRotationEvents(store);
       }
+      return;
+    }
+
+    const classified = classifyUpstreamOutcome({
+      statusCode: params.statusCode,
+      errorMessage: params.errorMsg,
+      retryAfterHeader: undefined
+    });
+    const reasonCode = params.reasonCode || classified.reasonCode;
+    const accountFault = params.accountFault ?? classified.accountFault;
+    const decision = evaluateAccountHealth({
+      account: acct,
+      outcome: {
+        ...classified,
+        reasonCode,
+        accountFault,
+        requiresReauth: classified.requiresReauth,
+        quotaExhausted: classified.quotaExhausted,
+        retryable: classified.retryable,
+        retryAfterMs: params.retryAfterMs ?? classified.retryAfterMs
+      },
+      failureStreak: accountFault ? (acct.consecutiveErrors || 0) + 1 : undefined,
+      failureThreshold: 2,
+      now: Date.now()
+    });
+
+    acct.errorCount += 1;
+    acct.lastError = redactSecretsInText(params.errorMsg || "Request failed").slice(0, 180);
+
+    // A request-scoped failure (unknown model, invalid payload) says nothing
+    // about the credential: never cool the account down for it.
+    if (!accountFault) {
+      acct.healthStatus = previousHealth;
+      return;
+    }
+
+    acct.consecutiveErrors = (acct.consecutiveErrors || 0) + 1;
+    const nextHealth = decision.healthStatus;
+    if (decision.cooldownUntil !== undefined) acct.cooldownUntil = decision.cooldownUntil;
+    if (nextHealth === "needs_reauth") {
+      acct.needsReauth = true;
+      // A revoked credential cannot recover by waiting: clear any cooldown so
+      // the account reports exactly one actionable state (re-auth required).
+      acct.cooldownUntil = undefined;
+    }
+    if (nextHealth === "healthy") acct.cooldownUntil = undefined;
+    acct.healthStatus = nextHealth;
+
+    const changed = previousHealth !== nextHealth || decision.cooldownUntil !== undefined;
+    if (changed) {
+      store.rotation.events.unshift({
+        id: `rot-${crypto.randomBytes(5).toString("hex")}`,
+        timestamp: new Date().toISOString(),
+        provider: acct.provider,
+        accountId: acct.id,
+        accountLabel: acct.label,
+        action: decision.action,
+        reasonCode: decision.reasonCode,
+        healthStatus: nextHealth,
+        previousHealthStatus: previousHealth,
+        cooldownUntil: acct.cooldownUntil,
+        retryAfterMs: params.retryAfterMs,
+        confidence: decision.confidence,
+        rationale: decision.rationale,
+        detail: acct.lastError,
+        source: "request_outcome"
+      });
+      trimRotationEvents(store);
     }
   });
+}
+
+function trimRotationEvents(store: GatewayStoreFile): void {
+  if (store.rotation.events.length > MAX_ROTATION_EVENTS) {
+    store.rotation.events = store.rotation.events.slice(0, MAX_ROTATION_EVENTS);
+  }
 }
 
 export async function recordQuotaLedgerEntry(entry: QuotaLedgerEntry): Promise<void> {
