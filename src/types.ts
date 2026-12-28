@@ -396,6 +396,13 @@ export interface EcosystemResourceItem {
   pinned: boolean;
   tags?: string[];
   addedAt: string;
+  healthStatus?: 'healthy' | 'unhealthy' | 'archived';
+  lastCheckedAt?: string;
+  lastHttpStatus?: number;
+  lastLatencyMs?: number;
+  stars?: number | null;
+  license?: string | null;
+  lastPushedAt?: string | null;
 }
 
 export interface EcosystemSubmissionItem {

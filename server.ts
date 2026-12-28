@@ -153,6 +153,12 @@ import {
   updateDepartmentTaskStatus,
   verifyEcosystemCatalogHealth,
 } from './src/server/resourceEcosystem.ts';
+import {
+  buildSelfEvolutionStatus,
+  createEvolutionProposal,
+  decideEvolutionProposal,
+  verifyEvolutionProposal,
+} from './src/server/selfEvolutionEngine.ts';
 const app = express();
 {
   // TRUST_PROXY: 'true' | hop count (e.g. '1') | comma-separated proxy CIDRs/IPs.
@@ -4505,6 +4511,85 @@ app.get('/admin/ecosystem-os/status', requireAdmin, (_req, res) => {
   res.json(buildEcosystemOsStatus(loadState()));
 });
 
+app.get('/admin/evolution/status', requireAdmin, (_req, res) => {
+  res.json(buildSelfEvolutionStatus(loadState()));
+});
+
+const evolutionProposalSchema = z.object({
+  title: z.string().trim().min(3).max(120),
+  patternId: z.string().trim().min(2).max(60),
+  workspaceId: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/),
+  targetRelPath: z.string().trim().min(1).max(180),
+  proposedCode: z.string().min(1).max(65_536),
+  rationale: z.string().trim().max(1200).default(''),
+  riskLevel: z.enum(['low', 'medium', 'high', 'critical']).default('low'),
+  requestedAdminAction: z
+    .enum(['none', 'verify_catalog', 'probe_free_endpoints', 'audit_security_posture'])
+    .default('none'),
+  modelUsed: z.string().trim().max(120).optional(),
+});
+
+app.post('/admin/evolution/proposals', requireAdmin, (req, res) => {
+  const parsed = evolutionProposalSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid evolution proposal.', issues: parsed.error.issues });
+    return;
+  }
+  const state = loadState();
+  try {
+    const proposal = createEvolutionProposal(state, {
+      ...parsed.data,
+      createdBy: String(res.locals.adminActor),
+    });
+    saveState(state);
+    res.status(201).json({ proposal, status: buildSelfEvolutionStatus(state) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/admin/evolution/proposals/:id/verify', requireAdmin, asyncHandler(async (req, res) => {
+  const state = loadState();
+  try {
+    const proposal = await verifyEvolutionProposal(
+      state,
+      String(req.params.id),
+      String(res.locals.adminActor)
+    );
+    saveState(state);
+    res.json({ proposal, status: buildSelfEvolutionStatus(state) });
+  } catch (err) {
+    const msg = (err as Error).message;
+    res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+  }
+}));
+
+const evolutionDecisionSchema = z.object({
+  action: z.enum(['approve', 'reject', 'rollback']),
+  note: z.string().trim().max(500).optional(),
+});
+
+app.post('/admin/evolution/proposals/:id/decide', requireAdmin, asyncHandler(async (req, res) => {
+  const parsed = evolutionDecisionSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid decision payload.', issues: parsed.error.issues });
+    return;
+  }
+  const state = loadState();
+  try {
+    const proposal = await decideEvolutionProposal(state, String(req.params.id), {
+      action: parsed.data.action,
+      note: parsed.data.note,
+      actor: String(res.locals.adminActor),
+    });
+    saveState(state);
+    res.json({ proposal, status: buildSelfEvolutionStatus(state) });
+  } catch (err) {
+    const msg = (err as Error).message;
+    res.status(msg.includes('not found') ? 404 : 400).json({ error: msg });
+  }
+}));
+
 const harvestTickSchema = z.object({
   strategy: z
     .enum(['priority', 'weighted', 'round_robin', 'least_used', 'lowest_cost', 'quality', 'latency', 'health', 'free_first', 'local_first'])
@@ -4784,6 +4869,26 @@ export async function startServer() {
     console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
     loadState();
     jobScheduler.startScheduler(30_000);
+    if (isEcosystemV2Enabled()) {
+      const bootSyncTimer = setTimeout(() => {
+        const bootState = loadState();
+        verifyEcosystemCatalogHealth(bootState)
+          .then((report) => {
+            appendAudit(
+              bootState,
+              'system-boot-sync',
+              'ecosystem_health_synced',
+              'catalog',
+              `Synced ${report.totalChecked} catalog entries (${report.healthyCount} healthy, ${report.unhealthyCount} unhealthy).`
+            );
+            saveState(bootState);
+          })
+          .catch((err) => {
+            console.error('[ALO AI Gateway] Initial catalog health sync failed:', (err as Error).message);
+          });
+      }, 1_500);
+      bootSyncTimer.unref();
+    }
   });
 
   // Periodic alert evaluation (default every 60 s; 0 disables). Unref'd so it never

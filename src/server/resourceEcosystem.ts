@@ -1114,17 +1114,31 @@ export async function verifyEcosystemCatalogHealth(
     })
   );
 
+  const checkedAt = new Date().toISOString();
+  const byId = new Map(state.ecosystemResources.map((r) => [r.id, r]));
+  for (const r of results) {
+    const entry = byId.get(r.id);
+    if (!entry) continue;
+    entry.healthStatus = r.archived ? 'archived' : r.healthy ? 'healthy' : 'unhealthy';
+    entry.lastCheckedAt = checkedAt;
+    entry.lastHttpStatus = r.httpStatus;
+    if (typeof r.latencyMs === 'number') entry.lastLatencyMs = r.latencyMs;
+    if (r.stars !== undefined) entry.stars = r.stars;
+    if (r.license !== undefined) entry.license = r.license;
+    if (r.lastPushedAt !== undefined) entry.lastPushedAt = r.lastPushedAt;
+  }
+
   const healthyCount = results.filter((r) => r.healthy).length;
   const unhealthyCount = results.length - healthyCount;
   pushActivity(
     'Catalog-Verifier Agent',
     'health_check',
     unhealthyCount > 0 ? 'warning' : 'ok',
-    `Catalog health loop verified ${results.length} resources (${healthyCount} healthy, ${unhealthyCount} unhealthy).`
+    `Catalog health loop synced ${results.length} resources (${healthyCount} healthy, ${unhealthyCount} unhealthy).`
   );
 
   return {
-    checkedAt: new Date().toISOString(),
+    checkedAt,
     totalChecked: results.length,
     healthyCount,
     unhealthyCount,

@@ -8,6 +8,7 @@ import {
   Cpu,
   Database,
   ExternalLink,
+  FlaskConical,
   Layers,
   Lock,
   Play,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { AiEosBlueprintPanel } from './AiEosBlueprintPanel';
+import { SelfEvolutionPanel } from './SelfEvolutionPanel';
 
 type SectorId =
   | 'free_ai'
@@ -32,7 +34,7 @@ type SectorId =
 
 type QuotaCycle = 'daily' | 'weekly' | 'monthly' | 'unlimited_local';
 type SlotUnit = 'tokens' | 'requests' | 'emails' | 'sms' | 'minutes';
-type OfficeTab = 'loops' | 'ledger' | 'workforce' | 'sectors_az' | 'security' | 'roadmap' | 'blueprint';
+type OfficeTab = 'loops' | 'ledger' | 'workforce' | 'sectors_az' | 'security' | 'roadmap' | 'blueprint' | 'evolution';
 
 interface SectorSlotItem {
   id: string;
@@ -307,6 +309,7 @@ const TABS: Array<{ id: OfficeTab; label: string; icon: React.FC<{ className?: s
   { id: 'security', label: 'Security Posture', icon: ShieldCheck },
   { id: 'roadmap', label: 'Independence Roadmap', icon: TrendingUp },
   { id: 'blueprint', label: 'AI-EOS Blueprint', icon: Compass },
+  { id: 'evolution', label: 'Evolution Lab', icon: FlaskConical },
 ];
 
 export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeViewProps) {
@@ -1949,6 +1952,9 @@ export function VirtualOfficeView({ isAdmin, onRequireAdmin }: VirtualOfficeView
           liveTotalEndpoints={ecoData?.harvestLoop.endpoints.length ?? 0}
         />
       )}
+
+      {/* TAB 8: Bounded Self-Evolution Lab (15 research papers + human-gated sandbox) */}
+      {activeTab === 'evolution' && <SelfEvolutionPanel />}
     </div>
   );
 }

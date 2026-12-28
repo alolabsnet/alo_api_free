@@ -506,6 +506,43 @@ export function EcosystemView({
                     {item.notes && (
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">{item.notes}</p>
                     )}
+                    {item.lastCheckedAt && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono">
+                        <span
+                          className={
+                            item.healthStatus === 'healthy'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : item.healthStatus === 'archived'
+                                ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                : 'text-red-700 dark:text-red-400 font-semibold'
+                          }
+                        >
+                          {item.healthStatus === 'healthy'
+                            ? `HTTP ${item.lastHttpStatus ?? 200} Healthy`
+                            : item.healthStatus === 'archived'
+                              ? 'Archived'
+                              : `Unhealthy (HTTP ${item.lastHttpStatus ?? 0})`}
+                        </span>
+                        {typeof item.stars === 'number' && (
+                          <span className="text-[#1454B8] dark:text-[#93C5FD]">
+                            {item.stars.toLocaleString()} stars
+                          </span>
+                        )}
+                        {item.license && (
+                          <span className="text-slate-500 dark:text-slate-400">{item.license}</span>
+                        )}
+                        {item.lastPushedAt && (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            pushed {item.lastPushedAt}
+                          </span>
+                        )}
+                        {typeof item.lastLatencyMs === 'number' && (
+                          <span className="text-slate-400 dark:text-slate-500">
+                            {item.lastLatencyMs} ms
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                     {CATEGORY_LABEL[item.category]} · {item.kind}

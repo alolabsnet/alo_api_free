@@ -488,6 +488,9 @@ function buildSeedState(): GatewayDatabaseState {
     ecosystemResources: buildSeedEcosystemResources(ts),
     ecosystemAccounts: [],
     ecosystemSubmissions: [],
+    evolutionProposals: [],
+    reflexionLessons: [],
+    verifiedSkills: [],
   };
 }
 
@@ -559,6 +562,9 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   }
   if (!Array.isArray(parsed.ecosystemAccounts)) parsed.ecosystemAccounts = [];
   if (!Array.isArray(parsed.ecosystemSubmissions)) parsed.ecosystemSubmissions = [];
+  if (!Array.isArray(parsed.evolutionProposals)) parsed.evolutionProposals = [];
+  if (!Array.isArray(parsed.reflexionLessons)) parsed.reflexionLessons = [];
+  if (!Array.isArray(parsed.verifiedSkills)) parsed.verifiedSkills = [];
   if (!Array.isArray(parsed.providers)) parsed.providers = [];
   for (const p of parsed.providers) {
     if (

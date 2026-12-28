@@ -373,6 +373,13 @@ export interface EcosystemResource {
   pinned: boolean;
   tags?: string[];
   addedAt: string;
+  healthStatus?: 'healthy' | 'unhealthy' | 'archived';
+  lastCheckedAt?: string;
+  lastHttpStatus?: number;
+  lastLatencyMs?: number;
+  stars?: number | null;
+  license?: string | null;
+  lastPushedAt?: string | null;
 }
 
 export interface EcosystemAccount {
@@ -662,6 +669,81 @@ export interface GatewayDatabaseState {
   ecosystemResources: EcosystemResource[];
   ecosystemAccounts: EcosystemAccount[];
   ecosystemSubmissions: EcosystemSubmission[];
+  // Bounded Self-Evolution Engine (optional additive fields)
+  evolutionProposals?: SelfEvolutionProposal[];
+  reflexionLessons?: ReflexionLesson[];
+  verifiedSkills?: VerifiedSkillEntry[];
+}
+
+export type EvolutionRiskLevel = 'low' | 'medium' | 'high' | 'critical';
+export type EvolutionProposalStatus =
+  | 'draft'
+  | 'verification_failed'
+  | 'awaiting_admin_approval'
+  | 'approved_applied'
+  | 'rejected'
+  | 'rolled_back';
+
+export type AllowedEvolutionAdminAction =
+  | 'none'
+  | 'verify_catalog'
+  | 'probe_free_endpoints'
+  | 'audit_security_posture';
+
+export interface SelfEvolutionProposal {
+  id: string;
+  title: string;
+  patternId: string;
+  workspaceId: string;
+  targetRelPath: string;
+  proposedCode: string;
+  rationale: string;
+  riskLevel: EvolutionRiskLevel;
+  requestedAdminAction: AllowedEvolutionAdminAction;
+  modelUsed: string;
+  status: EvolutionProposalStatus;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  verification: {
+    checkedAt: string;
+    passed: boolean;
+    syntaxChecked: boolean;
+    exitCode: number | null;
+    staticFindings: string[];
+    stdoutExcerpt: string;
+    stderrExcerpt: string;
+    summary: string;
+  } | null;
+  decision: {
+    decidedBy: string;
+    decidedAt: string;
+    action: 'approve' | 'reject' | 'rollback';
+    note: string;
+    executedActionResult: string | null;
+  } | null;
+}
+
+export interface ReflexionLesson {
+  id: string;
+  proposalId: string | null;
+  patternId: string;
+  outcome: 'passed' | 'failed' | 'rejected' | 'approved' | 'rolled_back';
+  lesson: string;
+  evidence: string;
+  createdAt: string;
+}
+
+export interface VerifiedSkillEntry {
+  id: string;
+  name: string;
+  patternId: string;
+  workspaceId: string;
+  relPath: string;
+  description: string;
+  verifiedAt: string;
+  approvedBy: string;
+  proposalId: string;
 }
 
 // Unified internal inference request format
