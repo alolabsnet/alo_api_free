@@ -24,6 +24,17 @@ const RAW_SEED_ITEMS: SeedItem[] = [
     notes: 'Primary reference router for OAuth, free tiers, and quota-aware fallback.',
   },
   {
+    id: 'eco_open_fable_alternatives',
+    name: 'Open Fable Alternatives',
+    url: 'https://github.com/RitOnchain/open-fable-alternatives',
+    category: 'free_apis',
+    kind: 'docs',
+    status: 'reference',
+    pinned: true,
+    notes:
+      'Curated free-AI path guide (chat apps, free APIs, local models, coding agents). Repo license is NOASSERTION (scripts/examples/configs/notebooks MIT; third-party services keep their own licenses). Reference only — no code vendored.',
+  },
+  {
     id: 'eco_awesome_freellm',
     name: 'Awesome Free LLM APIs',
     url: 'https://github.com/open-free-llm-api/awesome-freellm-apis',

@@ -1,0 +1,44 @@
+# Convenience root Caddyfile matching deploy/omniroute-stack/Caddyfile.
+# Only api.alolabs.net -> 127.0.0.1:20128 is exposed publicly.
+# Redis (6379), Uteke (8767), and alolabs-a2a/mcp (8788) remain loopback-only.
+
+api.alolabs.net {
+    encode zstd gzip
+
+    request_body {
+        max_size 25MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:20128 {
+        flush_interval -1
+
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 300s
+            read_timeout 300s
+            write_timeout 300s
+        }
+    }
+
+    log {
+        output file /var/log/caddy/api-alolabs.log {
+            roll_size 50MB
+            roll_keep 5
+        }
+        format json
+    }
+}

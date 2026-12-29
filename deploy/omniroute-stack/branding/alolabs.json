@@ -1,0 +1,28 @@
+{
+  "brandName": "ALO Labs",
+  "productName": "ALO AI Gateway",
+  "shortName": "ALO Gateway",
+  "tagline": "Intelligence. Engineered.",
+  "canonicalApiUrl": "https://api.alolabs.net/v1",
+  "parentSiteUrl": "https://alolabs.net",
+  "defaultCombo": "alolabs-free",
+  "internalUseOnly": true,
+  "assets": {
+    "logoPath": "/assets/aistudio/ChatGPT_Image_Jun_25__2026__11_52_31_AM_5314eee7.png",
+    "faviconPath": "/favicon.ico"
+  },
+  "theme": {
+    "navy": "#101D50",
+    "blue": "#1454B8",
+    "orange": "#F4510B",
+    "canvasLight": "#F6F8FC",
+    "canvasDark": "#0B1020",
+    "cardDark": "#111830"
+  },
+  "upstreamAttribution": {
+    "project": "cheaper-inference/OmniRoute",
+    "license": "MIT",
+    "pinnedRelease": "release/v3.8.56",
+    "note": "Kept isolated from upstream source so future upgrades do not overwrite ALO Labs branding."
+  }
+}

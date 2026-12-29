@@ -1,0 +1,14 @@
+{
+  "opencode": {
+    "provider": "openai",
+    "baseURL": "https://api.alolabs.net/v1",
+    "apiKey": "${ALO_API_KEY}",
+    "model": "alolabs-free"
+  },
+  "cline_cursor": {
+    "provider": "OpenAI Compatible",
+    "baseUrl": "https://api.alolabs.net/v1",
+    "apiKey": "${ALO_API_KEY}",
+    "model": "alolabs-free"
+  }
+}

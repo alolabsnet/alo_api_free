@@ -1,7 +1,7 @@
 module.exports = {
   apps: [
     {
-      name: "alo-ai",
+      name: "alo-api-gateway",
       script: "./dist/server.cjs",
       instances: 1,
       exec_mode: "fork",
@@ -12,7 +12,11 @@ module.exports = {
       wait_ready: false,
       env_production: {
         NODE_ENV: "production",
-        PORT: 3000
+        HOST: "127.0.0.1",
+        PORT: 3090,
+        REDIS_URL: "redis://127.0.0.1:6379",
+        OLLAMA_BASE_URL: "http://127.0.0.1:11434",
+        ALO_REQUIRE_KEY_FOR_MODELS: "true"
       },
       out_file: "./logs/pm2-out.log",
       error_file: "./logs/pm2-error.log",

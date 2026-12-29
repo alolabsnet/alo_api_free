@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, RefreshCw, ShieldAlert, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import type { GatewayOverviewPayload, NavSection } from '../types';
 import { formatRelativeTime } from '../api';
 import {
@@ -8,9 +8,9 @@ import {
   AloCard,
   AloDataTable,
   AloMetricCard,
-  AloSectionHeader,
   AloStatusLabel,
 } from '@alolabs/design-system';
+import { LiveGatewayHero } from './LiveGatewayHero';
 
 interface OverviewViewProps {
   data: GatewayOverviewPayload;
@@ -34,7 +34,7 @@ function gateTone(status: string): 'success' | 'error' | 'warning' | 'neutral' {
 }
 
 export function OverviewView({ data, onNavigate, onRefresh, refreshing }: OverviewViewProps) {
-  const { metrics, providers, circuitBreakers, releaseGates, routingPolicy, envStatus } = data;
+  const { metrics, providers, circuitBreakers, releaseGates, envStatus } = data;
   const totalClassified = metrics.freeTierRequests + metrics.localRequests + metrics.paidRequests;
   const freePct = totalClassified > 0 ? Math.round((metrics.freeTierRequests / totalClassified) * 100) : 0;
   const localPct = totalClassified > 0 ? Math.round((metrics.localRequests / totalClassified) * 100) : 0;
@@ -42,27 +42,11 @@ export function OverviewView({ data, onNavigate, onRefresh, refreshing }: Overvi
 
   return (
     <div className="space-y-8">
-      <AloSectionHeader
-        eyebrow={`ALO Labs · Intelligence. Engineered. · ${routingPolicy.mode === 'free_first' ? 'Free-first routing' : routingPolicy.mode} · Paid fallback ${routingPolicy.allowPaidFallback ? 'enabled' : 'locked off'}`}
-        title="ALO AI Gateway Overview"
-        description={
-          <>
-            Unified Anthropic and OpenAI-compatible gateway managing free-tier hosted APIs, local engines, capability-aware fallback, and single-key governance for{' '}
-            <span className="font-mono text-xs text-[#101D50] dark:text-slate-200">api.alolabs.net</span>.
-          </>
-        }
-        actions={
-          <>
-            <AloButton variant="outline" onClick={onRefresh} disabled={refreshing}>
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              Refresh
-            </AloButton>
-            <AloButton variant="accent" onClick={() => onNavigate('playground')}>
-              Open Playground
-              <ArrowRight className="h-3.5 w-3.5" />
-            </AloButton>
-          </>
-        }
+      <LiveGatewayHero
+        data={data}
+        onNavigate={onNavigate}
+        onRefresh={onRefresh}
+        refreshing={refreshing}
       />
 
       {!envStatus.canonicalRepoMounted && (

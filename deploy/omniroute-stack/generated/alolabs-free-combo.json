@@ -1,0 +1,66 @@
+{
+  "combo": "alolabs-free",
+  "brand": "ALO Labs",
+  "internalOnly": true,
+  "generatedAt": "2026-12-29T10:02:33.096Z",
+  "circuitBreaker": {
+    "failoverOnStatuses": [
+      429,
+      500,
+      502,
+      503,
+      504
+    ],
+    "requestTimeoutMs": 15000,
+    "failoverBudgetMs": 950,
+    "cooldownSeconds": 60,
+    "maxRetriesPerLayer": 2
+  },
+  "layers": {
+    "layer1_daily_reset": {
+      "strategy": "round_robin_or_least_used",
+      "providers": [
+        {
+          "id": "google_ai_studio",
+          "name": "Google AI Studio (Gemini OpenAI-compat)",
+          "layer": 1,
+          "strategy": "round_robin_or_least_used",
+          "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+          "configured": true,
+          "status": "healthy",
+          "httpStatus": 200,
+          "latencyMs": 193,
+          "modelsFound": 75,
+          "note": "OK · 75 models · Daily free Gemini Flash / Flash-Lite allowance",
+          "recommendedModels": [
+            "gemini-2.5-flash",
+            "gemini-2.0-flash-lite"
+          ]
+        }
+      ]
+    },
+    "layer2_trial_and_throughput": {
+      "strategy": "fill_first",
+      "providers": []
+    },
+    "layer3_keyless_safety_net": {
+      "strategy": "fallback",
+      "providers": [
+        {
+          "id": "ovhcloud_keyless",
+          "name": "OVHcloud AI Endpoints (Keyless)",
+          "layer": 3,
+          "strategy": "fallback",
+          "baseUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+          "configured": true,
+          "status": "healthy",
+          "httpStatus": 200,
+          "latencyMs": 903,
+          "modelsFound": 33,
+          "note": "OK · 33 models · Rate-limited keyless safety net",
+          "recommendedModels": []
+        }
+      ]
+    }
+  }
+}
