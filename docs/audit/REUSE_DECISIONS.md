@@ -18,3 +18,15 @@
 | PostgreSQL / Redis | Upstream | **REBUILD (planned)** | Required for HA/multi-replica. Not wired today; do not claim otherwise. See `docs/PRODUCTION_STATUS.md`. |
 
 No code was copied from Repositories A or B in this engagement.
+
+## Addendum 2026-12-28 (second) — Brahma-Ai-Evo / atlas / social-login-react / AnubhavChaturvedi-GitHub
+
+| Component | Source | Decision | Reason / evidence |
+|---|---|---|---|
+| Brahma-Ai-Evo (all code, incl. `core/`, `features/`, `skills/`, `plugins/`) | `titechprabhasolutions/Brahma-Ai-Evo` | **REJECT (code)** | LICENSE is a strict personal-use, no-distribution, no-commercial license — copying, forking into ALO, mirroring or shipping derivatives would breach it, public forks notwithstanding. Its "Crucible" sandboxed skill-forging and auto-heal ideas map to already-planned CodeAct/Self-Refine work and may be **re-implemented** ALO-side; no code, assets or text lifted. |
+| Atlas codebase visualisation | `papapitufo/atlas` | **ADAPT (optional, dev-tooling only)** | MIT verified. Candidate inspiration for Phase 5 workspace visualisation (nested-box architecture map, flows, change timeline). Not a runtime dependency of the gateway; any vendoring keeps MIT attribution and local/no-source mode for private code. |
+| Social login components | `papapitufo/social-login-react` | **BLOCKED** | No LICENSE file; ISC claim in `package.json` is unverified. Also out of core scope: consumer-side only, never a runtime dependency of the inference API. |
+| Anubhav Chaturvedi public repos (profile-linked) | `AnubhavChaturvedi-GitHub/*` | **REFERENCE ONLY — per-repo decision required** | Mixed licenses incl. GPL-3.0 (`jarvis-ai-assistant` — REJECT) and many unlicensed demos (BLOCKED). `telegram-mcp` (MIT) is a concept reference for confirm-before-change tool approval; do not integrate personal-account automation into the platform. |
+
+No code was copied from Brahma-Ai-Evo, atlas, social-login-react, or any
+AnubhavChaturvedi-GitHub repository in this engagement.

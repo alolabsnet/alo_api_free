@@ -2306,6 +2306,7 @@ app.post('/admin/models/discover', requireAdmin, asyncHandler(async (req, res) =
           existing.contextWindow = cand.contextWindow;
           existing.pricing = cand.pricing;
           existing.capabilities = cand.capabilities;
+          if (cand.kind) existing.kind = cand.kind;
           existing.lastHealthCheckAt = now;
           existing.updatedAt = now;
         }

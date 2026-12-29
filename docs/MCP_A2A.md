@@ -1,7 +1,7 @@
 # MCP & A2A
 
 **Date:** 2026-12-28 · **Status: BLOCKED — not implemented.** References:
-MCP https://modelcontextprotocol.io/ · A2A https://a2a-protocol.org/latest/
+MCP https://modelcontextprotocol.io/ · A2A https://a2a-protocol.org/latest/ · A2A×MCP https://a2a-protocol.org/latest/topics/a2a-and-mcp/
 
 ## Honest current state
 
