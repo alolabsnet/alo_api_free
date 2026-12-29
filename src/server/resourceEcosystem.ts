@@ -918,7 +918,7 @@ export function buildSecurityPosture(state: GatewayDatabaseState): SecurityPostu
       domain: 'Brand Shield',
       title: 'Single-Brand Identity Masking (api.alolabs.net)',
       status: shieldOn ? 'PASS' : 'ACTION_REQUIRED',
-      evidence: shieldOn ? 'Public /v1/models and /v1/sectors return only alolabs identity.' : 'Brand shield disabled.',
+      evidence: shieldOn ? 'Model metadata (ALO-key authenticated) and public sectors use single-brand masking.' : 'Brand shield disabled.',
     },
     {
       id: 'sec_supply_chain',
@@ -940,9 +940,9 @@ export function buildSecurityPosture(state: GatewayDatabaseState): SecurityPostu
     {
       id: 'sec_audit',
       domain: 'Auditability',
-      title: 'Immutable Audit Trail Active',
-      status: 'PASS',
-      evidence: `${state.auditEvents.length} audit event(s) recorded.`,
+      title: 'Persistent Audit Trail (not WORM-immutable)',
+      status: 'WARN',
+      evidence: `${state.auditEvents.length} audit event(s) persisted in the JSON state store; use an external append-only audit sink for immutable retention.`,
     },
   ];
 }
@@ -969,7 +969,14 @@ export function buildEcosystemOsStatus(state: GatewayDatabaseState) {
   const independenceRoadmap: IndependencePhase[] = [
     { phase: 'A', title: 'Provider-independent API contracts (api.alolabs.net/v1)', status: 'IMPLEMENTED', note: 'OpenAI/Anthropic-compatible routes & single-brand shield active.' },
     { phase: 'B', title: 'Local model fallback (Ollama/vLLM/llama.cpp)', status: localOnline ? 'IMPLEMENTED' : 'READY_WHEN_LOCAL_ONLINE', note: 'Local presets registered; start a local server to shift traffic offline.' },
-    { phase: 'C', title: 'Shared knowledge & reusable skills catalog', status: 'IMPLEMENTED', note: `${state.ecosystemResources.length} categorized sources in Resource Intelligence Catalog.` },
+    {
+      phase: 'C',
+      title: 'Shared knowledge & reusable skills catalog',
+      status: (state.knowledgeDocuments?.length || state.skillCatalog?.length) ? 'IMPLEMENTED' : 'PLANNED',
+      note: (state.knowledgeDocuments?.length || state.skillCatalog?.length)
+        ? `${state.knowledgeDocuments?.length || 0} knowledge document(s) and ${state.skillCatalog?.length || 0} skill manifest(s) registered; ${state.ecosystemResources.length} categorized sources remain reviewable.`
+        : `Catalog contains ${state.ecosystemResources.length} sources; register internal knowledge and skill manifests through the authenticated Intelligence API.`,
+    },
     { phase: 'D', title: 'Dedicated self-hosted inference cluster', status: 'READY_WHEN_LOCAL_ONLINE', note: 'Connect GPU-backed vLLM/Ollama nodes into local_selfhosted sector.' },
     { phase: 'E', title: 'Evaluation & legally permitted fine-tuning', status: 'PLANNED', note: 'Requires separate GPU training pipeline & explicit data-rights approval.' },
     { phase: 'F', title: 'Reduced external provider dependency', status: 'PLANNED', note: 'Track progress via live local-vs-external traffic percentage.' },

@@ -281,3 +281,54 @@ describe("daily rollover transactional persistence (P1)", () => {
     assert.equal(persisted.usedTokensToday, 0);
   });
 });
+
+describe("weighted provider rotation", () => {
+  it("distributes the primary by weight and retains failover candidates", async () => {
+    const heavy = await store.upsertProviderAccount({
+      provider: "weighted-regression",
+      label: "heavy",
+      secretKey: "weighted-heavy-secret",
+      weight: 3,
+      dailyTokenQuota: 100_000
+    });
+    const light = await store.upsertProviderAccount({
+      provider: "weighted-regression",
+      label: "light",
+      secretKey: "weighted-light-secret",
+      weight: 1,
+      dailyTokenQuota: 100_000
+    });
+
+    const primaries = Array.from({ length: 8 }, () =>
+      store.getCandidateAccountsForProvider("weighted-regression", "weighted")[0]?.account?.id
+    );
+    assert.equal(primaries.filter((id) => id === heavy.id).length, 6);
+    assert.equal(primaries.filter((id) => id === light.id).length, 2);
+    const candidates = store.getCandidateAccountsForProvider("weighted-regression", "weighted");
+    assert.equal(candidates.length, 2, "the non-primary account remains available for failover");
+  });
+});
+
+describe("provider-reported reset handling", () => {
+  it("uses the provider reset for cooldown and removes the account from candidates", async () => {
+    const account = await store.upsertProviderAccount({
+      provider: "provider-reset-regression",
+      label: "reset-account",
+      secretKey: "provider-reset-secret",
+      dailyTokenQuota: 100_000
+    });
+    const resetAt = new Date(Date.now() + 120_000).toISOString();
+    await store.recordAccountOutcome({
+      accountId: account.id,
+      success: false,
+      tokensUsed: 0,
+      statusCode: 429,
+      rateLimitQuota: { exposure: "rate_limit_headers", resetAt }
+    });
+
+    const stored = store.loadGatewayStore().accounts.find((entry) => entry.id === account.id)!;
+    assert.equal(Number(stored.cooldownUntil), Date.parse(resetAt));
+    const candidates = store.getCandidateAccountsForProvider("provider-reset-regression", "priority_failover");
+    assert.equal(candidates.some((candidate) => candidate.account?.id === account.id), false);
+  });
+});

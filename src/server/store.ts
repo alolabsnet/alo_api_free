@@ -492,6 +492,10 @@ function buildSeedState(): GatewayDatabaseState {
     evolutionProposals: [],
     reflexionLessons: [],
     verifiedSkills: [],
+    memoryEntries: [],
+    knowledgeDocuments: [],
+    skillCatalog: [],
+    skillEvaluations: [],
   };
 }
 
@@ -566,6 +570,10 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   if (!Array.isArray(parsed.evolutionProposals)) parsed.evolutionProposals = [];
   if (!Array.isArray(parsed.reflexionLessons)) parsed.reflexionLessons = [];
   if (!Array.isArray(parsed.verifiedSkills)) parsed.verifiedSkills = [];
+  if (!Array.isArray(parsed.memoryEntries)) parsed.memoryEntries = [];
+  if (!Array.isArray(parsed.knowledgeDocuments)) parsed.knowledgeDocuments = [];
+  if (!Array.isArray(parsed.skillCatalog)) parsed.skillCatalog = [];
+  if (!Array.isArray(parsed.skillEvaluations)) parsed.skillEvaluations = [];
   if (!Array.isArray(parsed.providers)) parsed.providers = [];
   for (const p of parsed.providers) {
     if (
@@ -672,6 +680,11 @@ function quarantineCorruptStateFile(filePath: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function reloadState(): GatewayDatabaseState {
+  cachedState = null;
+  return loadState();
 }
 
 export function loadState(): GatewayDatabaseState {

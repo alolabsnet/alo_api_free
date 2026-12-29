@@ -10,6 +10,7 @@ import {
   Heart
 } from "lucide-react";
 import { ModelInfo, ChatSession } from "../types";
+import { getMemoryAuthHeaders } from "../api";
 
 function MemoryManagerWidget() {
   const [facts, setFacts] = React.useState<Array<{text: string, timestamp: string}>>([]);
@@ -19,7 +20,7 @@ function MemoryManagerWidget() {
   const fetchMemory = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch("/api/memory");
+      const res = await fetch("/api/memory", { headers: getMemoryAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setFacts(data.facts || []);
@@ -40,7 +41,7 @@ function MemoryManagerWidget() {
     try {
       const res = await fetch("/api/memory", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
         body: JSON.stringify({ text: newFact.trim() })
       });
       if (res.ok) {
@@ -57,7 +58,7 @@ function MemoryManagerWidget() {
     try {
       const res = await fetch("/api/memory/remove", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
         body: JSON.stringify({ text: textVal })
       });
       if (res.ok) {

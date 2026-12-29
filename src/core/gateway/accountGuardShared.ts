@@ -87,6 +87,8 @@ export async function reserveAccountTokensShared(input: DurableReservationInput)
         accountId: input.accountId,
         estimatedTokens: input.estimatedTokens,
         dailyTokenQuota: input.dailyTokenQuota,
+        accountType: input.accountType,
+        failClosedUnknownQuota: input.failClosedUnknownQuota,
         usedTokensToday: input.usedTokensToday,
         committedTokens: input.committedTokens,
         ttlMs: input.ttlMs,

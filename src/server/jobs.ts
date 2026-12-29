@@ -11,7 +11,8 @@
  */
 import crypto from 'node:crypto';
 import type { GatewayDatabaseState, PlatformJob } from './types.ts';
-import { appendAudit, loadState, saveState } from './store.ts';
+import { appendAudit, reloadState, saveState } from './store.ts';
+import { withFileLock } from '../core/storage/fileLock.ts';
 import { sanitizeLogMessage } from './security.ts';
 import { healthCheckIntegration } from './platform.ts';
 import { verifyWorkspace } from './codeAgent.ts';
@@ -40,6 +41,15 @@ export function enqueueJob(
   const scheduledAt = typeof rawScheduled === 'string' && !Number.isNaN(Date.parse(rawScheduled))
     ? new Date(rawScheduled).toISOString()
     : null;
+  const rawIdempotencyKey = payload.idempotencyKey;
+  if (rawIdempotencyKey !== undefined && (typeof rawIdempotencyKey !== 'string' || rawIdempotencyKey.trim().length < 8 || rawIdempotencyKey.length > 200)) {
+    throw new Error('idempotencyKey must be a string between 8 and 200 characters.');
+  }
+  const idempotencyKey = typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey.trim() : null;
+  if (idempotencyKey) {
+    const existing = state.platformJobs.find((candidate) => candidate.kind === kind && candidate.idempotencyKey === idempotencyKey);
+    if (existing) return existing;
+  }
   const job: PlatformJob = {
     id: `job_${crypto.randomUUID().slice(0, 10)}`,
     kind,
@@ -53,6 +63,8 @@ export function enqueueJob(
     startedAt: null,
     finishedAt: null,
     scheduledAt,
+    idempotencyKey,
+    leaseExpiresAt: null,
   };
   state.platformJobs.unshift(job);
   if (state.platformJobs.length > MAX_JOBS_RETAINED) state.platformJobs.length = MAX_JOBS_RETAINED;
@@ -116,15 +128,22 @@ export async function processDueJobs(): Promise<number> {
   processing = true;
   let processed = 0;
   try {
-    const state = loadState();
+    return await withFileLock('platform-jobs', async () => {
+    const state = reloadState();
     // Recover jobs interrupted by a restart: requeue (bounded attempts)
     // instead of leaving them stuck in 'running' forever.
     let recoveredAny = false;
+    const recoveryNow = Date.now();
     for (const orphan of state.platformJobs) {
       if (orphan.status !== 'running') continue;
+      const leaseMs = orphan.leaseExpiresAt ? Date.parse(orphan.leaseExpiresAt) : Number.NaN;
+      // A live lease belongs to another worker. Only expired/missing leases
+      // are recovered, preventing duplicate execution across processes.
+      if (Number.isFinite(leaseMs) && leaseMs > recoveryNow) continue;
+      orphan.leaseExpiresAt = null;
       if (orphan.attempts >= 3) {
         orphan.status = 'failed';
-        orphan.error = 'Job exceeded max attempts; recovered as failed after restart.';
+        orphan.error = 'Job exceeded max attempts; recovered as failed after lease expiry.';
         orphan.finishedAt = nowIso();
       } else {
         orphan.status = 'queued';
@@ -139,6 +158,7 @@ export async function processDueJobs(): Promise<number> {
       job.status = 'running';
       job.attempts += 1;
       job.startedAt = nowIso();
+      job.leaseExpiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
       saveState(state);
       try {
         job.result = await runJobHandler(state, job);
@@ -149,14 +169,16 @@ export async function processDueJobs(): Promise<number> {
         job.error = err instanceof Error ? err.message.slice(0, 500) : 'Job failed.';
       }
       job.finishedAt = nowIso();
+      job.leaseExpiresAt = null;
       appendAudit(state, job.actor, `platform_job_${job.status}`, job.id, `${job.kind} ${job.status}`);
       saveState(state);
       processed += 1;
     }
+    return processed;
+    });
   } finally {
     processing = false;
   }
-  return processed;
 }
 
 /** Fire-and-forget trigger used after enqueuing work from request handlers. */

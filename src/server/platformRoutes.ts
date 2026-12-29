@@ -114,12 +114,16 @@ const agentCreateSchema = z.object({
   modelAlias: z.string().max(80).optional(),
   toolIds: z.array(z.string()).max(50).optional(),
   requiresApproval: z.boolean().optional(),
+  capabilities: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  tenantId: z.string().trim().regex(/^[A-Za-z0-9_.:-]{1,200}$/).optional(),
 });
 const agentPatchSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   modelAlias: z.string().max(80).optional(),
   toolIds: z.array(z.string()).max(50).optional(),
   requiresApproval: z.boolean().optional(),
+  capabilities: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  tenantId: z.string().trim().regex(/^[A-Za-z0-9_.:-]{1,200}$/).optional(),
   status: z.enum(['active', 'disabled']).optional(),
 });
 const runStepSchema = z.object({
@@ -455,6 +459,7 @@ export function registerPlatformRoutes(app: Express, requireAdmin: AdminMiddlewa
       id: newId('agent'), name: parsed.data.name,
       modelAlias: parsed.data.modelAlias || 'alo-auto',
       toolIds: parsed.data.toolIds || [], requiresApproval: Boolean(parsed.data.requiresApproval),
+      capabilities: parsed.data.capabilities || [], tenantId: parsed.data.tenantId || 'default',
       status: 'active' as const, createdAt: now, updatedAt: now,
     };
     state.agents.unshift(record);
@@ -473,6 +478,8 @@ export function registerPlatformRoutes(app: Express, requireAdmin: AdminMiddlewa
     if (parsed.data.modelAlias) record.modelAlias = parsed.data.modelAlias;
     if (parsed.data.toolIds) record.toolIds = parsed.data.toolIds;
     if (parsed.data.requiresApproval !== undefined) record.requiresApproval = parsed.data.requiresApproval;
+    if (parsed.data.capabilities) record.capabilities = parsed.data.capabilities;
+    if (parsed.data.tenantId) record.tenantId = parsed.data.tenantId;
     if (parsed.data.status) record.status = parsed.data.status;
     record.updatedAt = new Date().toISOString();
     appendAudit(state, actorOf(res), 'agent_updated', record.id, record.name);

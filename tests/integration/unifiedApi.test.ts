@@ -47,7 +47,7 @@ after(async () => {
 
 describe("GET /v1/models/:id", () => {
   it("returns an alias object for a known alias", async () => {
-    const res = await fetch(url("/v1/models/alo-auto"));
+    const res = await fetch(url("/v1/models/alo-auto"), { headers: keyHeaders() });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { id: string; object: string };
     assert.equal(body.id, "alo-auto");
@@ -55,7 +55,7 @@ describe("GET /v1/models/:id", () => {
   });
 
   it("returns alo-embedding as a registered alias", async () => {
-    const res = await fetch(url("/v1/models/alo-embedding"));
+    const res = await fetch(url("/v1/models/alo-embedding"), { headers: keyHeaders() });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { id: string; object: string };
     assert.equal(body.id, "alo-embedding");
@@ -63,17 +63,29 @@ describe("GET /v1/models/:id", () => {
   });
 
   it("returns an honest 404 for an unknown model", async () => {
-    const res = await fetch(url("/v1/models/model-that-does-not-exist"));
+    const res = await fetch(url("/v1/models/model-that-does-not-exist"), { headers: keyHeaders() });
     assert.equal(res.status, 404);
     const body = (await res.json()) as { error: { type: string } };
     assert.equal(body.error.type, "model_not_found");
   });
 
   it("does not shadow GET /v1/models/availability", async () => {
-    const res = await fetch(url("/v1/models/availability"));
+    const res = await fetch(url("/v1/models/availability"), { headers: keyHeaders() });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { models: unknown[] };
     assert.ok(Array.isArray(body.models));
+  });
+
+  it("rejects anonymous model metadata", async () => {
+    const res = await fetch(url("/v1/models/alo-auto"));
+    assert.equal(res.status, 401);
+  });
+
+  it("allows an authenticated caller to read discovery routes", async () => {
+    const res = await fetch(url("/v1/sectors"), { headers: keyHeaders() });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { sectors: unknown[] };
+    assert.ok(Array.isArray(body.sectors));
   });
 });
 

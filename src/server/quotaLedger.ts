@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sanitizeLogMessage } from './security.ts';
+import { quotaLedgerPersistenceEnabled, withQuotaLedgerFileLock } from './quotaLedgerLock.ts';
 
 export type LedgerWindowType =
   | 'minute'
@@ -74,6 +75,8 @@ export interface QuotaBucket {
   expiresAt: string | null;
   lastSyncedAt: string | null;
   confidence: 'authoritative' | 'estimated' | 'UNKNOWN';
+  /** Increments when a window is reset; old in-flight reservations become stale. */
+  generation?: number;
 }
 
 export interface UsageEvent {
@@ -88,7 +91,7 @@ export interface UsageEvent {
   unitsConsumed: number;
   estimatedCost: number | null;
   actualCost: number | null;
-  status: 'reserved' | 'committed' | 'released' | 'auth_error' | 'rate_limited' | 'failed';
+  status: 'reserved' | 'committed' | 'released' | 'reconciled' | 'auth_error' | 'rate_limited' | 'failed';
   reason: string;
   timestamp: string;
 }
@@ -99,16 +102,30 @@ interface QuotaReservation {
   accountId: string;
   units: number;
   createdAt: string;
+  requestId: string;
+  generation: number;
+  /** Reservations expire instead of leaking capacity after a crashed worker. */
+  expiresAt?: string;
+  /** Non-secret process identity used for diagnostics, never a credential. */
+  owner?: string;
 }
 
 interface LedgerSnapshot {
+  version?: 1;
   accounts: ProviderAccount[];
   buckets: QuotaBucket[];
   usageEvents: UsageEvent[];
+  reservations?: QuotaReservation[];
 }
 
-const DEFAULT_LEDGER_FILE = path.resolve(process.cwd(), 'data', 'quota-ledger.json');
+function getDefaultLedgerFile(): string {
+  const directory = process.env.ALO_GATEWAY_DATA_DIR?.trim() || process.env.GATEWAY_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data');
+  return path.join(path.resolve(directory), 'quota-ledger.json');
+}
+
 const MAX_USAGE_EVENTS = 250;
+const DEFAULT_RESERVATION_TTL_MS = 180_000;
+let loadedLedgerFile = getDefaultLedgerFile();
 
 const WINDOW_FALLBACK_MS: Record<Exclude<LedgerWindowType, 'rolling' | 'lifetime' | 'unlimited_local'>, number> = {
   minute: 60_000,
@@ -123,6 +140,22 @@ let buckets: QuotaBucket[] = [];
 let usageEvents: UsageEvent[] = [];
 const reservations = new Map<string, QuotaReservation>();
 let rrCursor = 0;
+let weightedCursor = 0;
+let quotaLedgerLockDepth = 0;
+
+/** Serialize persistent mutations and reload the latest committed snapshot. */
+function withLedgerMutation<T>(callback: () => T): T {
+  if (!quotaLedgerPersistenceEnabled() || quotaLedgerLockDepth > 0) return callback();
+  return withQuotaLedgerFileLock(loadedLedgerFile, () => {
+    quotaLedgerLockDepth += 1;
+    try {
+      if (fs.existsSync(loadedLedgerFile)) loadQuotaLedger(loadedLedgerFile);
+      return callback();
+    } finally {
+      quotaLedgerLockDepth -= 1;
+    }
+  });
+}
 
 function computeRemaining(bucket: QuotaBucket): number | null {
   if (bucket.windowType === 'unlimited_local') return null;
@@ -334,42 +367,183 @@ function seedDefaultLedger(): void {
   reservations.clear();
 }
 
-export function loadQuotaLedger(filePath = DEFAULT_LEDGER_FILE): void {
+function preserveCorruptLedger(filePath: string): string | null {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const preserved = `${filePath}.corrupt-${process.pid}-${stamp}`;
   try {
-    if (fs.existsSync(filePath)) {
-      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<LedgerSnapshot>;
-      if (Array.isArray(raw.accounts) && Array.isArray(raw.buckets)) {
-        accounts = raw.accounts;
-        buckets = raw.buckets.map((b) => ({
-          ...b,
-          reserved: 0,
-          remaining: computeRemaining({ ...b, reserved: 0 }),
-        }));
-        usageEvents = Array.isArray(raw.usageEvents) ? raw.usageEvents.slice(0, MAX_USAGE_EVENTS) : [];
-        return;
-      }
-    }
+    // Leave the original in place. Never replace corrupt accounting evidence
+    // with a fresh seed or an atomic write.
+    fs.copyFileSync(filePath, preserved, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(preserved, 0o600);
+    return preserved;
   } catch {
-    // Fall back to clean default ledger if file unreadable
+    return null;
   }
-  seedDefaultLedger();
 }
 
-export function saveQuotaLedger(filePath = DEFAULT_LEDGER_FILE): void {
-  try {
-    const dir = path.dirname(filePath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${filePath}.tmp`;
-    const payload: LedgerSnapshot = {
-      accounts,
-      buckets,
-      usageEvents: usageEvents.slice(0, MAX_USAGE_EVENTS),
-    };
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-    fs.renameSync(tmp, filePath);
-  } catch {
-    // Keep operating in-memory if filesystem write is restricted
+function corruptLedgerError(filePath: string, reason: string): Error {
+  const preserved = preserveCorruptLedger(filePath);
+  return new Error(
+    `Quota ledger is corrupt or unreadable; refusing to reseed it: ${reason}. ` +
+      `${preserved ? `Diagnostic copy: ${preserved}. ` : ''}Original preserved at: ${filePath}`
+  );
+}
+
+/** Rebuild reserved totals from live rows and expire crashed-worker holds. */
+function reconcileReservationTotals(nowMs = Date.now()): void {
+  for (const [id, reservation] of reservations) {
+    const bucket = buckets.find((candidate) => candidate.id === reservation.bucketId);
+    const expiresAt = reservation.expiresAt ? Date.parse(reservation.expiresAt) : Number.NaN;
+    if (!bucket || !Number.isFinite(expiresAt) || expiresAt <= nowMs) {
+      reservations.delete(id);
+    }
   }
+  for (const bucket of buckets) {
+    bucket.reserved = [...reservations.values()]
+      .filter((reservation) =>
+        reservation.bucketId === bucket.id && reservation.generation === (bucket.generation ?? 0)
+      )
+      .reduce((sum, reservation) => sum + reservation.units, 0);
+    bucket.remaining = computeRemaining(bucket);
+  }
+}
+
+export function loadQuotaLedger(filePath = getDefaultLedgerFile()): void {
+  const resolved = path.resolve(filePath);
+  loadedLedgerFile = resolved;
+  if (!fs.existsSync(resolved)) {
+    seedDefaultLedger();
+    return;
+  }
+
+  let raw: Partial<LedgerSnapshot>;
+  try {
+    raw = JSON.parse(fs.readFileSync(resolved, 'utf8')) as Partial<LedgerSnapshot>;
+  } catch (error) {
+    throw corruptLedgerError(resolved, error instanceof Error ? error.message : 'invalid JSON');
+  }
+  if (!raw || !Array.isArray(raw.accounts) || !Array.isArray(raw.buckets)) {
+    throw corruptLedgerError(resolved, 'accounts and buckets must be arrays');
+  }
+  if (raw.reservations !== undefined && !Array.isArray(raw.reservations)) {
+    throw corruptLedgerError(resolved, 'reservations must be an array when present');
+  }
+  if (raw.accounts.some((account) => !account || typeof account.id !== 'string' || typeof account.providerId !== 'string')) {
+    throw corruptLedgerError(resolved, 'invalid account row');
+  }
+  if (raw.buckets.some((bucket) =>
+    !bucket || typeof bucket.id !== 'string' || typeof bucket.providerAccountId !== 'string' ||
+    !Number.isFinite(bucket.used) || !Number.isFinite(bucket.reserved)
+  )) {
+    throw corruptLedgerError(resolved, 'invalid bucket row');
+  }
+
+  const storedReserved = new Map(raw.buckets.map((bucket) => [bucket.id, Math.max(0, bucket.reserved)]));
+  const nextBuckets = raw.buckets.map((bucket) => ({
+    ...bucket,
+    generation: Number.isFinite(bucket.generation) ? bucket.generation : 0,
+    reserved: 0,
+    remaining: computeRemaining({ ...bucket, reserved: 0 }),
+  }));
+  const nextReservations = new Map<string, QuotaReservation>();
+  const now = Date.now();
+
+  for (const candidate of raw.reservations || []) {
+    if (
+      !candidate || typeof candidate.id !== 'string' || typeof candidate.bucketId !== 'string' ||
+      typeof candidate.accountId !== 'string' || !Number.isFinite(candidate.units) || candidate.units < 0
+    ) {
+      throw corruptLedgerError(resolved, 'invalid reservation row');
+    }
+    const bucket = nextBuckets.find((entry) => entry.id === candidate.bucketId);
+    if (!bucket) throw corruptLedgerError(resolved, `reservation ${candidate.id} references a missing bucket`);
+    const createdMs = Date.parse(candidate.createdAt);
+    const expiresMs = candidate.expiresAt
+      ? Date.parse(candidate.expiresAt)
+      : Number.isFinite(createdMs) ? createdMs + DEFAULT_RESERVATION_TTL_MS : now + DEFAULT_RESERVATION_TTL_MS;
+    if (!Number.isFinite(expiresMs)) throw corruptLedgerError(resolved, `reservation ${candidate.id} has an invalid expiry`);
+    const generation = Number.isFinite(candidate.generation) ? candidate.generation : bucket.generation ?? 0;
+    if (expiresMs > now) {
+      nextReservations.set(candidate.id, {
+        ...candidate,
+        generation,
+        expiresAt: new Date(expiresMs).toISOString(),
+        owner: candidate.owner || 'recovered',
+      });
+    }
+  }
+
+  accounts = raw.accounts;
+  buckets = nextBuckets;
+  usageEvents = Array.isArray(raw.usageEvents) ? raw.usageEvents.slice(0, MAX_USAGE_EVENTS) : [];
+  reservations.clear();
+  for (const [id, reservation] of nextReservations) reservations.set(id, reservation);
+
+  // Older snapshots stored only an aggregate reserved number. Keep that
+  // capacity as an expiring, attributable recovery row instead of forgetting
+  // in-flight work. New snapshots contain explicit rows, so this is additive.
+  for (const bucket of buckets) {
+    const tracked = [...reservations.values()]
+      .filter((reservation) =>
+        reservation.bucketId === bucket.id && reservation.generation === (bucket.generation ?? 0)
+      )
+      .reduce((sum, reservation) => sum + reservation.units, 0);
+    const stored = storedReserved.get(bucket.id) || 0;
+    if (stored > tracked) {
+      const id = `recovered_${bucket.id}_${crypto.randomUUID().slice(0, 8)}`;
+      reservations.set(id, {
+        id,
+        bucketId: bucket.id,
+        accountId: bucket.providerAccountId,
+        units: stored - tracked,
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + DEFAULT_RESERVATION_TTL_MS).toISOString(),
+        requestId: 'recovered_legacy_reservation',
+        generation: bucket.generation ?? 0,
+        owner: 'legacy-snapshot',
+      });
+    }
+  }
+  reconcileReservationTotals(now);
+}
+
+export function saveQuotaLedger(filePath = loadedLedgerFile): void {
+  const target = path.resolve(filePath);
+  loadedLedgerFile = target;
+  const dir = path.dirname(target);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const payload: LedgerSnapshot = {
+    version: 1,
+    accounts,
+    buckets,
+    usageEvents: usageEvents.slice(0, MAX_USAGE_EVENTS),
+    reservations: [...reservations.values()],
+  };
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmp, 'wx', 0o600);
+    fs.writeFileSync(fd, JSON.stringify(payload, null, 2), { encoding: 'utf8' });
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    try {
+      if (fs.existsSync(target)) fs.copyFileSync(target, `${target}.bak`);
+    } catch {
+      // The atomic rename below is the commit; backup is best-effort.
+    }
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* best effort */ }
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort cleanup */ }
+    throw new Error(`Unable to persist quota ledger: ${error instanceof Error ? error.message : 'unknown filesystem error'}`);
+  }
+}
+
+function persistQuotaLedgerIfEnabled(): void {
+  if (quotaLedgerPersistenceEnabled()) saveQuotaLedger(loadedLedgerFile);
 }
 
 loadQuotaLedger();
@@ -377,9 +551,10 @@ loadQuotaLedger();
 export function resetQuotaLedgerForTests(): void {
   seedDefaultLedger();
   rrCursor = 0;
+  weightedCursor = 0;
 }
 
-export function registerProviderAccount(input: {
+function registerProviderAccountInMemory(input: {
   id?: string;
   providerId: string;
   accountLabel: string;
@@ -410,10 +585,17 @@ export function registerProviderAccount(input: {
     verifiedAt: null,
   };
   accounts.push(acct);
+  persistQuotaLedgerIfEnabled();
   return acct;
 }
 
-export function syncDiscoveredProvider(input: {
+export function registerProviderAccount(
+  input: Parameters<typeof registerProviderAccountInMemory>[0]
+): ProviderAccount {
+  return withLedgerMutation(() => registerProviderAccountInMemory(input));
+}
+
+function syncDiscoveredProviderInMemory(input: {
   providerId: string;
   accountLabel: string;
   credentialReference: string;
@@ -446,6 +628,7 @@ export function syncDiscoveredProvider(input: {
         confidence: input.accountType === 'local' ? 'authoritative' : 'UNKNOWN',
       });
     }
+    persistQuotaLedgerIfEnabled();
     return existing;
   }
 
@@ -473,6 +656,12 @@ export function syncDiscoveredProvider(input: {
   return acct;
 }
 
+export function syncDiscoveredProvider(
+  input: Parameters<typeof syncDiscoveredProviderInMemory>[0]
+): ProviderAccount {
+  return withLedgerMutation(() => syncDiscoveredProviderInMemory(input));
+}
+
 const STATIC_SEED_IDS = new Set([
   'acct_pollinations_free',
   'acct_llm7_free',
@@ -482,7 +671,7 @@ const STATIC_SEED_IDS = new Set([
   'acct_ollama_local',
 ]);
 
-export function pruneSeedAccountsNotIn(realProviderIds: Set<string>): void {
+function pruneSeedAccountsNotInInMemory(realProviderIds: Set<string>): void {
   const removedAcctIds = new Set<string>();
   accounts = accounts.filter((a) => {
     if (STATIC_SEED_IDS.has(a.id) && !realProviderIds.has(a.providerId)) {
@@ -493,10 +682,24 @@ export function pruneSeedAccountsNotIn(realProviderIds: Set<string>): void {
   });
   if (removedAcctIds.size > 0) {
     buckets = buckets.filter((b) => !removedAcctIds.has(b.providerAccountId));
+    for (const [id, reservation] of reservations) {
+      if (removedAcctIds.has(reservation.accountId)) reservations.delete(id);
+    }
+    reconcileReservationTotals();
+    persistQuotaLedgerIfEnabled();
   }
 }
 
-export function registerQuotaBucket(input: {
+export function pruneSeedAccountsNotIn(realProviderIds: Set<string>): void {
+  withLedgerMutation(() => pruneSeedAccountsNotInInMemory(realProviderIds));
+}
+
+function defaultResetAt(windowType: LedgerWindowType, fromMs = Date.now()): string | null {
+  const span = WINDOW_FALLBACK_MS[windowType as Exclude<LedgerWindowType, 'rolling' | 'lifetime' | 'unlimited_local'>];
+  return span ? new Date(fromMs + span).toISOString() : null;
+}
+
+function registerQuotaBucketInMemory(input: {
   id?: string;
   providerAccountId: string;
   resourceType: LedgerResourceType;
@@ -517,16 +720,24 @@ export function registerQuotaBucket(input: {
     remaining: null,
     windowType: input.windowType,
     resetTimezone: input.resetTimezone || 'UTC',
-    resetAt: input.resetAt ?? null,
+    resetAt: input.resetAt === undefined ? defaultResetAt(input.windowType) : input.resetAt,
     expiresAt: input.expiresAt ?? null,
     lastSyncedAt: input.limit !== null ? new Date().toISOString() : null,
     confidence:
       input.confidence ??
       (input.windowType === 'unlimited_local' ? 'authoritative' : input.limit === null ? 'UNKNOWN' : 'estimated'),
+    generation: 0,
   };
   bucket.remaining = computeRemaining(bucket);
   buckets.push(bucket);
+  persistQuotaLedgerIfEnabled();
   return bucket;
+}
+
+export function registerQuotaBucket(
+  input: Parameters<typeof registerQuotaBucketInMemory>[0]
+): QuotaBucket {
+  return withLedgerMutation(() => registerQuotaBucketInMemory(input));
 }
 
 function recordUsageEvent(evt: Omit<UsageEvent, 'id' | 'timestamp'>): UsageEvent {
@@ -545,7 +756,7 @@ function recordUsageEvent(evt: Omit<UsageEvent, 'id' | 'timestamp'>): UsageEvent
  * Atomic synchronous reservation (JS single-thread turn guarantees zero race overspend
  * across concurrent Promise.all callers).
  */
-export function reserveQuota(
+function reserveQuotaInMemory(
   accountId: string,
   resourceType: LedgerResourceType,
   units: number,
@@ -554,10 +765,14 @@ export function reserveQuota(
   if (!Number.isFinite(units) || units < 0) {
     return { ok: false, reason: 'Invalid negative reservation amount.' };
   }
+  reconcileReservationTotals();
   const acct = accounts.find((a) => a.id === accountId);
   if (!acct) return { ok: false, reason: `Unknown account: ${accountId}` };
   if (acct.status === 'AUTH_ERROR') {
     return { ok: false, reason: 'Account blocked by invalid credentials (401/403).' };
+  }
+  if (acct.status === 'NEEDS_KEY' || acct.status === 'OFFLINE' || acct.status === 'EXHAUSTED' || acct.status === 'RATE_LIMITED') {
+    return { ok: false, reason: `Account is not eligible for reservation (${acct.status}).` };
   }
   if (acct.cooldownUntil && Date.now() < Date.parse(acct.cooldownUntil)) {
     return { ok: false, reason: `Account cooling down until ${acct.cooldownUntil}.` };
@@ -580,12 +795,17 @@ export function reserveQuota(
   bucket.reserved += units;
   bucket.remaining = computeRemaining(bucket);
   const reservationId = `resv_${crypto.randomUUID().slice(0, 8)}`;
+  const createdAt = new Date().toISOString();
   reservations.set(reservationId, {
     id: reservationId,
     bucketId: bucket.id,
     accountId,
     units,
-    createdAt: new Date().toISOString(),
+    createdAt,
+    expiresAt: new Date(Date.now() + DEFAULT_RESERVATION_TTL_MS).toISOString(),
+    owner: `${process.pid}`,
+    requestId,
+    generation: bucket.generation ?? 0,
   });
   recordUsageEvent({
     requestId,
@@ -601,22 +821,57 @@ export function reserveQuota(
     status: 'reserved',
     reason: 'Reserved capacity prior to upstream dispatch.',
   });
+  persistQuotaLedgerIfEnabled();
   return { ok: true, reservationId, bucketId: bucket.id };
 }
 
-export function commitQuotaReservation(
+export function reserveQuota(
+  accountId: string,
+  resourceType: LedgerResourceType,
+  units: number,
+  requestId?: string
+): ReturnType<typeof reserveQuotaInMemory> {
+  return withLedgerMutation(() => reserveQuotaInMemory(accountId, resourceType, units, requestId));
+}
+
+function commitQuotaReservationInMemory(
   reservationId: string,
   actualUnits?: number,
   meta?: { model?: string; operation?: string; actualCost?: number | null; requestId?: string }
 ): void {
+  reconcileReservationTotals();
   const resv = reservations.get(reservationId);
   if (!resv) return;
+  if (actualUnits !== undefined && (!Number.isFinite(actualUnits) || actualUnits < 0)) {
+    throw new Error('Actual quota usage must be a finite, non-negative number.');
+  }
   reservations.delete(reservationId);
   const bucket = buckets.find((b) => b.id === resv.bucketId);
   const acct = accounts.find((a) => a.id === resv.accountId);
-  if (!bucket) return;
+  const consumed = actualUnits ?? resv.units;
 
-  const consumed = Math.max(0, actualUnits ?? resv.units);
+  // A reset starts a new accounting generation. A late response from the old
+  // window must never decrement the new window's reservations or add its usage
+  // to it. Keep an audit event so the operator can reconcile the upstream bill.
+  if (!bucket || (bucket.generation ?? 0) !== resv.generation) {
+    recordUsageEvent({
+      requestId: meta?.requestId || resv.requestId || reservationId,
+      providerId: acct?.providerId || 'unknown',
+      accountId: resv.accountId,
+      resourceId: resv.bucketId,
+      operation: meta?.operation || 'inference',
+      model: meta?.model || 'alo-auto',
+      unitsRequested: resv.units,
+      unitsConsumed: consumed,
+      estimatedCost: acct?.costPerUnitUsd != null ? consumed * acct.costPerUnitUsd : null,
+      actualCost: meta?.actualCost ?? null,
+      status: 'reconciled',
+      reason: 'Late reservation belonged to an expired quota window; no new-window usage was applied.',
+    });
+    persistQuotaLedgerIfEnabled();
+    return;
+  }
+
   bucket.reserved = Math.max(0, bucket.reserved - resv.units);
   bucket.used += consumed;
   bucket.remaining = computeRemaining(bucket);
@@ -625,7 +880,7 @@ export function commitQuotaReservation(
     acct.status = 'EXHAUSTED';
   }
   recordUsageEvent({
-    requestId: meta?.requestId || reservationId,
+    requestId: meta?.requestId || resv.requestId || reservationId,
     providerId: acct?.providerId || 'unknown',
     accountId: resv.accountId,
     resourceId: bucket.id,
@@ -635,22 +890,52 @@ export function commitQuotaReservation(
     unitsConsumed: consumed,
     estimatedCost: acct?.costPerUnitUsd != null ? consumed * acct.costPerUnitUsd : null,
     actualCost: meta?.actualCost ?? null,
-    status: 'committed',
-    reason: 'Usage committed and reconciled.',
+    status: consumed > resv.units ? 'reconciled' : 'committed',
+    reason: consumed > resv.units
+      ? `Provider reported ${consumed - resv.units} unit(s) above the reservation; usage recorded without hiding the overage.`
+      : 'Usage committed and reconciled.',
   });
+  persistQuotaLedgerIfEnabled();
 }
 
-export function releaseQuotaReservation(reservationId: string, reason = 'Released without charge.'): void {
+export function commitQuotaReservation(
+  reservationId: string,
+  actualUnits?: number,
+  meta?: { model?: string; operation?: string; actualCost?: number | null; requestId?: string }
+): void {
+  withLedgerMutation(() => commitQuotaReservationInMemory(reservationId, actualUnits, meta));
+}
+
+function releaseQuotaReservationInMemory(reservationId: string, reason = 'Released without charge.'): void {
+  reconcileReservationTotals();
   const resv = reservations.get(reservationId);
   if (!resv) return;
   reservations.delete(reservationId);
   const bucket = buckets.find((b) => b.id === resv.bucketId);
   const acct = accounts.find((a) => a.id === resv.accountId);
   if (!bucket) return;
+  if ((bucket.generation ?? 0) !== resv.generation) {
+    recordUsageEvent({
+      requestId: resv.requestId || reservationId,
+      providerId: acct?.providerId || 'unknown',
+      accountId: resv.accountId,
+      resourceId: bucket.id,
+      operation: 'release',
+      model: 'none',
+      unitsRequested: resv.units,
+      unitsConsumed: 0,
+      estimatedCost: 0,
+      actualCost: 0,
+      status: 'reconciled',
+      reason: 'Expired-window reservation released without touching the current window.',
+    });
+    persistQuotaLedgerIfEnabled();
+    return;
+  }
   bucket.reserved = Math.max(0, bucket.reserved - resv.units);
   bucket.remaining = computeRemaining(bucket);
   recordUsageEvent({
-    requestId: reservationId,
+    requestId: resv.requestId || reservationId,
     providerId: acct?.providerId || 'unknown',
     accountId: resv.accountId,
     resourceId: bucket.id,
@@ -663,16 +948,21 @@ export function releaseQuotaReservation(reservationId: string, reason = 'Release
     status: 'released',
     reason,
   });
+  persistQuotaLedgerIfEnabled();
+}
+
+export function releaseQuotaReservation(reservationId: string, reason = 'Released without charge.'): void {
+  withLedgerMutation(() => releaseQuotaReservationInMemory(reservationId, reason));
 }
 
 /**
  * Explicitly distinguishes credential errors (401/403) from rate limits (429 Retry-After)
  * and upstream outages (5xx/network).
  */
-export function recordAccountOutcome(
+function recordAccountOutcomeInMemory(
   accountId: string,
   httpStatus: number,
-  options?: { retryAfterSeconds?: number; latencyMs?: number; errorMessage?: string }
+  options?: { retryAfterSeconds?: number; retryAt?: string; latencyMs?: number; errorMessage?: string }
 ): AccountStatus {
   const acct = accounts.find((a) => a.id === accountId);
   if (!acct) throw new Error(`Unknown account: ${accountId}`);
@@ -701,10 +991,36 @@ export function recordAccountOutcome(
     return acct.status;
   }
 
+  if (httpStatus === 402) {
+    acct.status = 'EXHAUSTED';
+    acct.cooldownUntil = options?.retryAt && !Number.isNaN(Date.parse(options.retryAt))
+      ? new Date(options.retryAt).toISOString()
+      : null;
+    recordUsageEvent({
+      requestId: `quota_${crypto.randomUUID().slice(0, 6)}`,
+      providerId: acct.providerId,
+      accountId: acct.id,
+      resourceId: 'quota',
+      operation: 'request',
+      model: 'none',
+      unitsRequested: 0,
+      unitsConsumed: 0,
+      estimatedCost: 0,
+      actualCost: 0,
+      status: 'rate_limited',
+      reason: options?.errorMessage || 'HTTP 402: provider quota or payment limit exhausted.',
+    });
+    return acct.status;
+  }
+
   if (httpStatus === 429) {
     const waitSec = Math.min(3600, Math.max(5, Math.round(options?.retryAfterSeconds ?? 60)));
+    const retryAtMs = options?.retryAt ? Date.parse(options.retryAt) : Number.NaN;
+    const cooldownMs = Number.isFinite(retryAtMs) && retryAtMs > now
+      ? retryAtMs - now
+      : waitSec * 1000;
     acct.status = 'RATE_LIMITED';
-    acct.cooldownUntil = new Date(now + waitSec * 1000).toISOString();
+    acct.cooldownUntil = new Date(now + cooldownMs).toISOString();
     recordUsageEvent({
       requestId: `rl_${crypto.randomUUID().slice(0, 6)}`,
       providerId: acct.providerId,
@@ -729,6 +1045,27 @@ export function recordAccountOutcome(
     return acct.status;
   }
 
+  // Client-shape errors are not evidence that a credential or provider is
+  // down. Keep the account routable and record the failed request instead.
+  if (httpStatus >= 400 && httpStatus < 500) {
+    acct.cooldownUntil = null;
+    recordUsageEvent({
+      requestId: `client_${crypto.randomUUID().slice(0, 6)}`,
+      providerId: acct.providerId,
+      accountId: acct.id,
+      resourceId: 'request',
+      operation: 'request',
+      model: 'none',
+      unitsRequested: 0,
+      unitsConsumed: 0,
+      estimatedCost: 0,
+      actualCost: 0,
+      status: 'failed',
+      reason: options?.errorMessage || `HTTP ${httpStatus}: request rejected by the provider; account health unchanged.`,
+    });
+    return acct.status;
+  }
+
   acct.status = 'OFFLINE';
   acct.cooldownUntil = new Date(now + 30_000).toISOString();
   recordUsageEvent({
@@ -748,11 +1085,24 @@ export function recordAccountOutcome(
   return acct.status;
 }
 
+export function recordAccountOutcome(
+  accountId: string,
+  httpStatus: number,
+  options?: { retryAfterSeconds?: number; retryAt?: string; latencyMs?: number; errorMessage?: string }
+): AccountStatus {
+  return withLedgerMutation(() => {
+    const status = recordAccountOutcomeInMemory(accountId, httpStatus, options);
+    persistQuotaLedgerIfEnabled();
+    return status;
+  });
+}
+
 /**
  * Resets expired quota windows using explicit resetAt timestamps (never blindly assuming
  * weekly === 7 calendar days when a provider supplies its own resetAt).
  */
-export function resetExpiredLedgerBuckets(nowMs = Date.now()): { resetCount: number; clearedCooldowns: number } {
+function resetExpiredLedgerBucketsInMemory(nowMs = Date.now()): { resetCount: number; clearedCooldowns: number } {
+  reconcileReservationTotals(nowMs);
   let resetCount = 0;
   let clearedCooldowns = 0;
 
@@ -768,32 +1118,48 @@ export function resetExpiredLedgerBuckets(nowMs = Date.now()): { resetCount: num
 
   for (const bucket of buckets) {
     if (bucket.windowType === 'unlimited_local' || bucket.windowType === 'lifetime') continue;
-    if (bucket.resetAt && nowMs >= Date.parse(bucket.resetAt)) {
-      bucket.used = 0;
-      bucket.reserved = 0;
-      bucket.remaining = computeRemaining(bucket);
-      if (bucket.windowType !== 'rolling') {
-        const span = WINDOW_FALLBACK_MS[bucket.windowType];
-        bucket.resetAt = new Date(nowMs + span).toISOString();
+    const resetAtMs = bucket.resetAt ? Date.parse(bucket.resetAt) : Number.NaN;
+    if (!Number.isFinite(resetAtMs) || nowMs < resetAtMs) continue;
+
+    bucket.generation = (bucket.generation ?? 0) + 1;
+    bucket.used = 0;
+    bucket.reserved = 0;
+    bucket.remaining = computeRemaining(bucket);
+    if (bucket.windowType !== 'rolling') {
+      const span = WINDOW_FALLBACK_MS[bucket.windowType as Exclude<LedgerWindowType, 'rolling' | 'lifetime' | 'unlimited_local'>];
+      if (span) {
+        // Advance from the provider/previous boundary, not from the sweep
+        // time, so repeated ticks cannot drift the normalized window.
+        const periods = Math.max(1, Math.floor((nowMs - resetAtMs) / span) + 1);
+        bucket.resetAt = new Date(resetAtMs + periods * span).toISOString();
       } else {
         bucket.resetAt = null;
       }
-      const acct = accounts.find((a) => a.id === bucket.providerAccountId);
-      if (acct && acct.status === 'EXHAUSTED') acct.status = 'ACTIVE';
-      resetCount += 1;
+    } else {
+      bucket.resetAt = null;
     }
+    const acct = accounts.find((a) => a.id === bucket.providerAccountId);
+    if (acct && acct.status === 'EXHAUSTED') acct.status = 'ACTIVE';
+    resetCount += 1;
   }
 
+  reconcileReservationTotals(nowMs);
+  persistQuotaLedgerIfEnabled();
   return { resetCount, clearedCooldowns };
 }
 
-export function selectBestAccountForTask(input: {
+export function resetExpiredLedgerBuckets(nowMs = Date.now()): { resetCount: number; clearedCooldowns: number } {
+  return withLedgerMutation(() => resetExpiredLedgerBucketsInMemory(nowMs));
+}
+
+function selectBestAccountForTaskInMemory(input: {
   resourceType: LedgerResourceType;
   mode: RotationMode;
   minUnits?: number;
   requiredCapabilities?: string[];
   nowMs?: number;
 }): { account: ProviderAccount | null; bucket: QuotaBucket | null; rejected: Array<{ accountId: string; reason: string }> } {
+  reconcileReservationTotals();
   const nowMs = input.nowMs ?? Date.now();
   const minUnits = input.minUnits ?? 1;
   const reqCaps = input.requiredCapabilities ?? [];
@@ -805,7 +1171,7 @@ export function selectBestAccountForTask(input: {
       rejected.push({ accountId: acct.id, reason: 'Invalid credentials (401/403).' });
       continue;
     }
-    if (acct.status === 'NEEDS_KEY' || acct.status === 'OFFLINE') {
+    if (acct.status === 'NEEDS_KEY' || acct.status === 'OFFLINE' || acct.status === 'EXHAUSTED' || acct.status === 'RATE_LIMITED') {
       rejected.push({ accountId: acct.id, reason: `Account status is ${acct.status}.` });
       continue;
     }
@@ -844,6 +1210,22 @@ export function selectBestAccountForTask(input: {
     return { account: pick.acct, bucket: pick.bkt, rejected };
   }
 
+  if (input.mode === 'weighted') {
+    const weighted = eligible.map((entry) => ({
+      ...entry,
+      weight: Math.max(1, Math.round(entry.acct.weight || 1)),
+    }));
+    const totalWeight = weighted.reduce((sum, entry) => sum + entry.weight, 0);
+    const tick = totalWeight > 0 ? weightedCursor % totalWeight : 0;
+    weightedCursor = totalWeight > 0 ? (weightedCursor + 1) % totalWeight : 0;
+    let cumulative = 0;
+    const pick = weighted.find((entry) => {
+      cumulative += entry.weight;
+      return tick < cumulative;
+    }) || weighted[0];
+    return { account: pick.acct, bucket: pick.bkt, rejected };
+  }
+
   eligible.sort((a, b) => {
     switch (input.mode) {
       case 'local_first': {
@@ -879,6 +1261,16 @@ export function selectBestAccountForTask(input: {
   return { account: eligible[0].acct, bucket: eligible[0].bkt, rejected };
 }
 
+export function selectBestAccountForTask(
+  input: Parameters<typeof selectBestAccountForTaskInMemory>[0]
+): ReturnType<typeof selectBestAccountForTaskInMemory> {
+  return withLedgerMutation(() => {
+    const result = selectBestAccountForTaskInMemory(input);
+    persistQuotaLedgerIfEnabled();
+    return result;
+  });
+}
+
 export function getQuotaLedgerSnapshot(): {
   accounts: ProviderAccount[];
   buckets: QuotaBucket[];
@@ -892,6 +1284,12 @@ export function getQuotaLedgerSnapshot(): {
     unknownLimitBuckets: number;
   };
 } {
+  // Atomic rename makes this a safe read without taking the mutation lock.
+  // Reload so a snapshot in one process observes another process's commit.
+  if (quotaLedgerPersistenceEnabled() && quotaLedgerLockDepth === 0 && fs.existsSync(loadedLedgerFile)) {
+    loadQuotaLedger(loadedLedgerFile);
+  }
+  reconcileReservationTotals();
   return {
     accounts: accounts.map((a) => ({ ...a })),
     buckets: buckets.map((b) => ({ ...b, remaining: computeRemaining(b) })),

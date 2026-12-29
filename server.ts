@@ -126,9 +126,28 @@ const HOST =
   (process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0')).trim() ||
   '127.0.0.1';
 import { registerPlatformRoutes } from './src/server/platformRoutes.ts';
+import { ingestDiscoveryCatalog, registerIntelligenceRoutes } from './src/server/intelligenceRoutes.ts';
+import { registerMemoryRoutes } from './src/server/memoryRoutes.ts';
+import { registerProtocolRoutes } from './src/server/protocolRoutes.ts';
 import { registerMediaRoutes } from './src/server/mediaRoutes.ts';
-import { ingestRagDocument, queryRagStore } from './src/server/ragEngine.ts';
-import { REDIS_PREFIX, sharedRedisStore } from './src/server/redisStore.ts';
+import { registerLegacyCompatibilityRoutes } from './src/server/legacyCompatibility.ts';
+import { sendEmail, sendSms } from './src/server/messagingAdapters.ts';
+import {
+  verifyAdminToken,
+  extractAdminToken,
+  registerSessionValidator,
+  registerSessionCsrfValidator,
+  requireAdminOrSession as requireSharedAdmin,
+} from './src/core/security/auth.ts';
+import { LoginThrottle } from './src/core/security/loginThrottle.ts';
+import { resolveRequestId } from './src/core/security/requestContext.ts';
+import { strictTransportSecurityValue } from './src/core/security/headers.ts';
+import { buildCsp } from './src/core/security/csp.ts';
+import { parseCorsPolicy, isOriginAllowed, corsAllowOriginValue } from './src/core/security/corsPolicy.ts';
+import { resolveContainedPath } from './src/core/security/paths.ts';
+import { redactSecretsInText } from './src/core/security/redact.ts';
+import { createGatewayControlRouter, createUnifiedGatewayV1Router } from './src/core/gateway/gatewayRouter.ts';
+import { startRotationLoop, stopRotationLoop } from './src/core/gateway/rotationLoop.ts';
 import { BackgroundJobScheduler, kickJobProcessing } from './src/server/jobs.ts';
 import {
   buildFreeApiAgentStatus,
@@ -171,11 +190,16 @@ import {
 } from './src/server/selfEvolutionEngine.ts';
 const app = express();
 {
-  // TRUST_PROXY: 'true' | hop count (e.g. '1') | comma-separated proxy CIDRs/IPs.
-  // Defaults to 1 (single reverse proxy such as nginx/Caddy in front).
+  // Forwarded headers are untrusted unless the operator explicitly enables a
+  // proxy. Defaulting to one proxy would let every direct client spoof its IP
+  // and evade both login throttling and API rate limits.
   const tp = process.env.TRUST_PROXY?.trim();
   const trustProxyValue: boolean | number | string =
-    tp === undefined || tp === '' ? 1 : tp === 'true' ? true : tp === 'false' ? false : Number.isFinite(Number(tp)) ? Number(tp) : tp;
+    tp === undefined || tp === '' || tp === 'false' || tp === '0'
+      ? false
+      : tp === 'true' || tp === '1'
+        ? true
+        : Number.isFinite(Number(tp)) ? Number(tp) : tp;
   app.set('trust proxy', trustProxyValue);
 }
 app.disable('x-powered-by');
@@ -183,13 +207,14 @@ app.disable('etag');
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
 
-// Attach correlation ID to every request
+// Attach a validated correlation ID to every request, including errors and
+// responses emitted before the API routers.
 app.use((req: Request, res: Response, next: NextFunction) => {
-  const reqId = `req_${crypto.randomUUID().slice(0, 12)}`;
+  const reqId = resolveRequestId(req.headers['x-request-id']);
+  (req as Request & { requestId?: string }).requestId = reqId;
   res.locals.requestId = reqId;
+  res.setHeader('X-Request-Id', reqId);
   res.setHeader('X-ALO-Request-Id', reqId);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
@@ -199,72 +224,61 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
-  // Production is strict. Development needs Vite's React Fast Refresh preamble
-  // (inline script) and the HMR websocket; those are allowed only when not in production.
-  const isDevCsp = process.env.NODE_ENV !== 'production';
-  res.setHeader(
-    'Content-Security-Policy',
-    [
-      "default-src 'self'",
-      isDevCsp ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: https:",
-      isDevCsp ? "connect-src 'self' ws: wss:" : "connect-src 'self'",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-    ].join('; ')
-  );
-  if (process.env.NODE_ENV === 'production') {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
+  const isProduction = process.env.NODE_ENV === 'production';
+  res.setHeader('Content-Security-Policy', buildCsp(isProduction ? 'production' : 'development'));
+  const hsts = strictTransportSecurityValue(isProduction);
+  if (hsts) res.setHeader('Strict-Transport-Security', hsts);
   next();
 });
 
-// Exact-match CORS: parse the Origin and compare origins (scheme+host+port).
-// Prefix matching on strings would let https://ai.alolabs.net.evil.com slip through.
-function allowedCorsOrigins(): string[] {
-  const raw = [
-    process.env.APP_URL,
-    process.env.ALO_APP_URL,
-    process.env.ALO_AI_GATEWAY_URL,
-    ...(process.env.ALO_CORS_ORIGINS ? process.env.ALO_CORS_ORIGINS.split(',') : []),
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ].filter((v): v is string => Boolean(v && v.trim()));
-  const origins = new Set<string>();
-  for (const entry of raw) {
-    try {
-      origins.add(new URL(entry.trim()).origin);
-    } catch {
-      // ignore malformed allowlist entries
-    }
-  }
-  return [...origins];
+// CORS is deliberately limited to the public /v1 surface. The internal /api
+// control plane is same-origin and must never receive reflected CORS headers.
+const corsEnv = process.env.CORS_ALLOWED_ORIGINS ?? [
+  process.env.APP_URL,
+  process.env.ALO_APP_URL,
+  process.env.ALO_AI_GATEWAY_URL,
+  process.env.ALO_CORS_ORIGINS,
+].filter((value): value is string => Boolean(value?.trim())).join(',');
+const CORS_POLICY = parseCorsPolicy(corsEnv || undefined, process.env.NODE_ENV);
+for (const warning of CORS_POLICY.warnings) console.warn(`[cors] ${warning}`);
+
+function applyV1Cors(req: Request, res: Response): void {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  res.setHeader('Vary', 'Origin');
+  if (!isOriginAllowed(CORS_POLICY, origin)) return;
+  res.setHeader('Access-Control-Allow-Origin', corsAllowOriginValue(CORS_POLICY, origin));
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, x-api-key, x-goog-api-key, x-alo-compression, anthropic-version',
+  );
+  res.setHeader('Access-Control-Max-Age', '600');
+  // No Access-Control-Allow-Credentials: /v1 uses explicit API-key headers.
 }
 
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const origin = req.headers.origin;
-  // Always vary on Origin so shared caches never serve one origin's CORS decision to another.
-  res.setHeader('Vary', 'Origin');
-  if (origin) {
-    let originValue: string | null = null;
-    try {
-      originValue = new URL(origin).origin;
-    } catch {
-      originValue = null;
-    }
-    if (originValue && allowedCorsOrigins().includes(originValue)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, anthropic-version');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    }
-  }
+app.use('/v1', (req: Request, res: Response, next: NextFunction) => {
+  applyV1Cors(req, res);
   if (req.method === 'OPTIONS') {
     res.status(204).end();
     return;
   }
+  next();
+});
+
+// Two API-key generations coexist during the migration. Keys issued by the
+// unified control plane use the gateway router; legacy sk-alo-ai keys continue
+// through the existing /v1 handlers below. Dispatch by the unguessable key
+// format, not by a speculative authentication pass (which would consume RPM).
+const unifiedGatewayRouter = createUnifiedGatewayV1Router();
+app.use('/v1', (req: Request, res: Response, next: NextFunction) => {
+  const authorization = req.headers.authorization;
+  const bearer = typeof authorization === 'string' && /^Bearer\s+/i.test(authorization)
+    ? authorization.replace(/^Bearer\s+/i, '').trim()
+    : '';
+  const headerKey = req.headers['x-api-key'] || req.headers['x-goog-api-key'];
+  const rawKey = bearer || (typeof headerKey === 'string' ? headerKey.trim() : '');
+  if (rawKey.startsWith('alo-live-')) return unifiedGatewayRouter(req, res, next);
   next();
 });
 
@@ -285,6 +299,32 @@ function clientIp(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'local';
 }
 
+// One bounded, per-client-IP budget for the internal API. It runs before any
+// route guard so anonymous requests cannot bypass throttling, while non-API
+// static assets remain unaffected.
+const apiIpRequestCounts = new Map<string, { count: number; resetAt: number }>();
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const now = Date.now();
+  for (const [ip, record] of apiIpRequestCounts) {
+    if (now > record.resetAt) apiIpRequestCounts.delete(ip);
+  }
+  const ip = clientIp(req);
+  const configuredLimit = Number(process.env.RATE_LIMIT_PER_MIN || 200);
+  const limit = Number.isFinite(configuredLimit) && configuredLimit > 0 ? Math.floor(configuredLimit) : 200;
+  let record = apiIpRequestCounts.get(ip);
+  if (!record || now > record.resetAt) {
+    record = { count: 0, resetAt: now + 60_000 };
+    apiIpRequestCounts.set(ip, record);
+  }
+  record.count += 1;
+  if (record.count > limit) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((record.resetAt - now) / 1000))));
+    return res.status(429).json({ success: false, error: 'Too many requests sent. Please wait a minute.' });
+  }
+  next();
+});
+
 // Helpers for auth
 function getAdminBearerToken(req: Request): string | null {
   const auth = req.headers.authorization;
@@ -295,23 +335,357 @@ function getAdminBearerToken(req: Request): string | null {
 }
 
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const token = getAdminBearerToken(req);
-  const session = verifyAdminSession(token);
-  if (!session) {
-    res.status(401).json({
-      error: {
-        type: 'authentication_error',
-        category: 'alo_authentication',
-        message: 'Valid ALO Super Admin session required.',
-      },
+  // Support the documented static admin token as well as the older login
+  // session. ALO API keys are never accepted by this control-plane guard.
+  const adminHeader = req.headers['x-alo-admin-token'];
+  const bearerToken = getAdminBearerToken(req);
+  if (
+    (typeof adminHeader === 'string' && verifyAdminToken(adminHeader))
+    || (bearerToken && verifyAdminToken(bearerToken))
+  ) {
+    res.locals.adminActor = 'super-admin';
+    next();
+    return;
+  }
+  const legacySession = verifyAdminSession(bearerToken);
+  if (legacySession) {
+    res.locals.adminActor = legacySession.actor;
+    next();
+    return;
+  }
+  // Browser sessions use the shared guard so cookie-authenticated mutations
+  // receive the same Origin and CSRF checks as /api/gateway/*.
+  if (hasValidSession(req)) {
+    requireSharedAdmin(req, res, () => {
+      res.locals.adminActor = 'console-session';
+      next();
     });
     return;
   }
-  res.locals.adminActor = session.actor;
-  next();
+  res.status(401).json({
+    error: {
+      type: 'authentication_error',
+      category: 'alo_authentication',
+      message: 'Valid ALO Super Admin session required.',
+    },
+  });
+}
+
+const SESSION_COOKIE = "alo_admin_session";
+/** Readable (not HttpOnly) double-submit cookie: the console echoes it in x-alo-csrf. */
+const CSRF_COOKIE = "alo_csrf";
+const CSRF_HEADER = "x-alo-csrf";
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+interface SessionPayload {
+  exp: number;
+  csrf: string;
+}
+
+function sessionSigningKey(): Buffer {
+  const secret = process.env.ALO_ADMIN_TOKEN?.trim();
+  if (!secret || secret.length < 16) return Buffer.alloc(0);
+  return crypto.createHash("sha256").update(`alo-session:${secret}`).digest();
+}
+
+function createSessionToken(): { token: string; csrf: string } {
+  const key = sessionSigningKey();
+  if (!key.length) return { token: "", csrf: "" };
+  const csrf = crypto.randomBytes(24).toString("base64url");
+  const payload: SessionPayload = { exp: Date.now() + SESSION_TTL_MS, csrf };
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", key).update(body).digest("base64url");
+  return { token: `${body}.${sig}`, csrf };
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb) && a.length === b.length;
+}
+
+function parseSessionToken(token: string): SessionPayload | null {
+  const key = sessionSigningKey();
+  if (!key.length || !token || !token.includes(".")) return null;
+  const [body, sig] = token.split(".");
+  const expected = crypto.createHmac("sha256", key).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as Partial<SessionPayload>;
+    if (typeof parsed?.exp !== "number" || parsed.exp <= Date.now()) return null;
+    if (typeof parsed?.csrf !== "string" || parsed.csrf.length < 16) return null;
+    return { exp: parsed.exp, csrf: parsed.csrf };
+  } catch {
+    return null;
+  }
+}
+
+function readCookie(req: Request, name: string): string {
+  const raw = req.headers.cookie || "";
+  const match = raw
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(`${name}=`));
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match.slice(name.length + 1));
+  } catch {
+    return "";
+  }
+}
+
+function sessionPayload(req: Request): SessionPayload | null {
+  return parseSessionToken(readCookie(req, SESSION_COOKIE));
+}
+
+function hasValidSession(req: Request): boolean {
+  return Boolean(sessionPayload(req));
+}
+
+/**
+ * Double-submit CSRF validation for cookie-authenticated mutations.
+ * The token is bound to the signed session payload, so a cross-site attacker
+ * cannot mint one even if they can cause the browser to send the cookie.
+ */
+function hasValidSessionCsrf(req: Request): boolean {
+  const session = sessionPayload(req);
+  if (!session) return false;
+  const header = req.headers[CSRF_HEADER];
+  const presented = Array.isArray(header) ? header[0] : header;
+  if (typeof presented !== "string" || !presented) return false;
+  return safeEqualStrings(presented.trim(), session.csrf);
+}
+
+/** Daily session exchange: verifies the admin token and issues the cookie. */
+// Brute-force protection for the admin token: per-IP failure lockout (see loginThrottle.ts).
+const adminLoginThrottle = new LoginThrottle();
+app.post("/api/session", (req, res) => {
+  const throttleKey = clientIp(req);
+  const lockedFor = adminLoginThrottle.retryAfterSeconds(throttleKey);
+  if (lockedFor > 0) {
+    res.setHeader("Retry-After", String(lockedFor));
+    return res.status(429).json({ success: false, error: "Too many failed login attempts. Try again later." });
+  }
+  const presented = String(req.body?.adminToken || "").trim() || req.headers["x-alo-admin-token"];
+  if (!verifyAdminToken(String(presented || ""))) {
+    adminLoginThrottle.recordFailure(throttleKey);
+    return res.status(401).json({ success: false, error: "Invalid admin token." });
+  }
+  adminLoginThrottle.recordSuccess(throttleKey);
+  const { token, csrf } = createSessionToken();
+  if (!token) return res.status(503).json({ success: false, error: "Admin token not configured." });
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  const maxAge = SESSION_TTL_MS / 1000;
+  res.setHeader("Set-Cookie", [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`,
+    // The CSRF cookie is intentionally readable: it is a double-submit value,
+    // not a credential on its own, and the signed session binds it.
+    `${CSRF_COOKIE}=${encodeURIComponent(csrf)}; Path=/; SameSite=Strict; Max-Age=${maxAge}${secure}`
+  ]);
+  return res.json({ success: true, expiresInSec: maxAge, csrfToken: csrf });
+});
+
+app.get("/api/session", (req, res) => {
+  return res.json({ success: true, authenticated: hasValidSession(req) || verifyAdminToken(extractAdminToken(req)) });
+});
+
+app.delete("/api/session", (_req, res) => {
+  res.setHeader("Set-Cookie", [
+    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`,
+    `${CSRF_COOKIE}=; Path=/; SameSite=Strict; Max-Age=0`
+  ]);
+  return res.json({ success: true });
+});
+
+// Route guards use the shared implementation; the cookie check is injected here
+// because only server.ts knows the cookie name and signing format.
+registerSessionValidator(hasValidSession);
+registerSessionCsrfValidator(hasValidSessionCsrf);
+
+
+// --- START OF WORKSPACE FILE ENDPOINTS ---
+//
+// These routes read and write files inside the project workspace, so they are
+// admin-only. Containment uses canonical (realpath-based) matching: a plain
+// startsWith() check accepts sibling directories such as `<cwd>-backup`, and
+// follows symlinks out of the tree.
+const WORKSPACE_ROOT = () => fs.realpathSync(process.cwd());
+
+app.get("/api/workspace/files", requireAdmin, (_req, res) => {
+  try {
+    const rootDir = WORKSPACE_ROOT();
+    const excludeList = new Set([
+      "node_modules", ".git", "dist", "build", ".next", ".cache", "coverage", "tmp", "logs",
+      ".arena", ".venv", "out", "target"
+    ]);
+
+    function buildTree(dirPath: string, relativePath = ""): any[] {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      const nodes: any[] = [];
+      for (const entry of entries) {
+        if (excludeList.has(entry.name)) continue;
+        if (entry.name.startsWith(".env")) continue; // never enumerate secret files
+        const relPath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) {
+          let children: any[] = [];
+          try {
+            children = buildTree(fullPath, relPath);
+          } catch {
+            children = [];
+          }
+          nodes.push({
+            name: entry.name,
+            type: "folder",
+            path: "/" + relPath,
+            children: children.sort((a, b) => (a.type !== b.type ? (a.type === "folder" ? -1 : 1) : a.name.localeCompare(b.name)))
+          });
+        } else {
+          nodes.push({ name: entry.name, type: "file", path: "/" + relPath });
+        }
+      }
+      return nodes;
+    }
+
+    const tree = buildTree(rootDir);
+    tree.sort((a, b) => (a.type !== b.type ? (a.type === "folder" ? -1 : 1) : a.name.localeCompare(b.name)));
+    return res.json({ success: true, files: tree });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to read workspace tree." });
+  }
+});
+
+app.post("/api/workspace/file/content", requireAdmin, (req, res) => {
+  const { filePath } = req.body || {};
+  if (!filePath || typeof filePath !== "string") {
+    return res.status(400).json({ success: false, error: "filePath parameter is required." });
+  }
+  const resolved = resolveContainedPath(WORKSPACE_ROOT(), filePath, { mustExist: true });
+  if (!resolved) return res.status(403).json({ success: false, error: "Access denied." });
+  if (path.basename(resolved).startsWith(".env")) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  try {
+    const stats = fs.statSync(resolved);
+    if (!stats.isFile()) return res.status(400).json({ success: false, error: "Not a file." });
+    if (stats.size > 2 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: "File too large to display." });
+    }
+    return res.json({ success: true, content: fs.readFileSync(resolved, "utf-8") });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to read file." });
+  }
+});
+
+app.post("/api/workspace/file/save", requireAdmin, (req, res) => {
+  const { filePath, content } = req.body || {};
+  if (!filePath || typeof filePath !== "string" || content === undefined) {
+    return res.status(400).json({ success: false, error: "filePath and content are required." });
+  }
+  const root = WORKSPACE_ROOT();
+  const resolved = resolveContainedPath(root, filePath, { mustExist: false });
+  if (!resolved) return res.status(403).json({ success: false, error: "Access denied." });
+  if (path.basename(resolved).startsWith(".env")) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  // Never allow writing into VCS metadata or dependency trees.
+  const relative = path.relative(root, resolved);
+  if (relative.split(path.sep).some((seg) => [".git", "node_modules", "dist"].includes(seg))) {
+    return res.status(403).json({ success: false, error: "Access denied." });
+  }
+  try {
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, String(content), "utf-8");
+    console.log(`[Workspace File Save] File updated: ${redactSecretsInText(relative)}`);
+    return res.json({ success: true, message: "File saved successfully." });
+  } catch {
+    return res.status(500).json({ success: false, error: "Unable to save file." });
+  }
+});
+// --- END OF WORKSPACE FILE ENDPOINTS ---
+
+const API_KEY_SCOPE_VALUES = [
+  'chat',
+  'image',
+  'video',
+  'audio',
+  'embeddings',
+  'tools',
+  'admin',
+  // Backwards-compatible scopes used by existing gateway-state.json records.
+  'inference',
+  'local:inference',
+  'models:read',
+  'usage:read',
+] as const;
+
+const API_KEY_SCOPE_SCHEMA = z.enum(API_KEY_SCOPE_VALUES);
+const DEFAULT_API_KEY_SCOPES = ['inference', 'models:read', 'usage:read'];
+const LEGACY_INFERENCE_SCOPES = new Set(['inference', 'local:inference']);
+
+function scopesForApiKey(key: ApiKeyRecord): string[] {
+  // Missing metadata belongs to pre-scope keys. An explicitly empty list is
+  // still an explicit authorization decision and must not restore access.
+  return Array.isArray(key.scopes) ? key.scopes : DEFAULT_API_KEY_SCOPES;
+}
+
+function apiKeyHasScope(key: ApiKeyRecord, required: string): boolean {
+  const scopes = scopesForApiKey(key);
+  if (scopes.includes('admin') || scopes.includes(required)) return true;
+  // Existing inference keys predate the capability-specific scope names.
+  // Keep them working without granting the separate tools/usage permissions.
+  if (required === 'usage:read') return [...LEGACY_INFERENCE_SCOPES].some((scope) => scopes.includes(scope));
+  if (['chat', 'image', 'video', 'audio', 'embeddings'].includes(required)) {
+    return scopes.includes('inference');
+  }
+  return false;
+}
+
+function requiredApiKeyScope(requestPath: string): string | null {
+  if (requestPath === '/v1/usage') return 'usage:read';
+  if (requestPath === '/v1/chat/completions' || requestPath === '/v1/messages' ||
+      requestPath === '/v1/messages/count_tokens' || requestPath === '/v1/responses') return 'chat';
+  if (requestPath === '/v1/embeddings') return 'embeddings';
+  if (requestPath === '/v1/images/generations') return 'image';
+  if (requestPath === '/v1/video/generations' || requestPath === '/v1/videos' || requestPath.startsWith('/v1/videos/')) return 'video';
+  if (requestPath === '/v1/images/edits') return 'image';
+  if (requestPath === '/v1/audio/speech' || requestPath === '/v1/audio/transcriptions' || requestPath === '/v1/audio/translations') return 'audio';
+  if (requestPath === '/v1/search') return 'tools';
+  // Unsupported operations deliberately remain honest 501 responses after
+  // authentication; messaging has its own consent and idempotency contract.
+  return null;
+}
+
+function authorizeApiKeyRequest(req: Request, res: Response): boolean {
+  const key = res.locals.aloApiKey as ApiKeyRecord | undefined;
+  if (!key) return false;
+  // Express routing is case-insensitive and accepts trailing slashes by
+  // default. Authorize the normalized route path, not a raw-url lookalike.
+  const rawPath = req.originalUrl.split('?', 1)[0];
+  const requestPath = (rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath).toLowerCase();
+  const required = requiredApiKeyScope(requestPath);
+  if (!required || apiKeyHasScope(key, required)) return true;
+  res.status(403).json({
+    type: 'error',
+    error: {
+      type: 'permission_error',
+      code: 'alo_key_scope_required',
+      message: `This ALO API key does not include the required '${required}' scope.`,
+    },
+  });
+  return false;
 }
 
 function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
+  // The /v1 middleware authenticates once per request. Route handlers still
+  // use this function because they need the key record, but must not consume
+  // a second RPM slot or repeat quota/audit work for the same request.
+  const cachedKey = res.locals.aloApiKey as ApiKeyRecord | undefined;
+  if (cachedKey) return cachedKey;
+
   const state = loadState();
   const { rawKey } = extractAuthKeyFromHeaders(req.headers);
   if (!rawKey) {
@@ -342,8 +716,16 @@ function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
     });
     return null;
   }
+  if (keyRecord.status === 'expired') {
+    res.status(403).json({
+      type: 'error',
+      error: { type: 'permission_error', message: 'This ALO API key has expired.' },
+    });
+    return null;
+  }
 
-  if (keyRecord.expiresAt && new Date(keyRecord.expiresAt).getTime() < Date.now()) {
+  const expiresAtMs = keyRecord.expiresAt ? Date.parse(keyRecord.expiresAt) : Number.NaN;
+  if (keyRecord.expiresAt && (!Number.isFinite(expiresAtMs) || expiresAtMs < Date.now())) {
     keyRecord.status = 'expired';
     saveState(state);
     res.status(403).json({
@@ -387,8 +769,18 @@ function authenticateApiKey(req: Request, res: Response): ApiKeyRecord | null {
     return null;
   }
 
+  res.locals.aloApiKey = keyRecord;
   return keyRecord;
 }
+
+// Every active /v1 route is private to an ALO Labs API key. Keep health and
+// public catalog routes outside /v1 instead of creating authentication
+// exceptions for individual handlers. The cached key above prevents the route
+// handlers' existing authentication calls from consuming RPM twice.
+app.use('/v1', (req: Request, res: Response, next: NextFunction) => {
+  if (!authenticateApiKey(req, res) || !authorizeApiKeyRequest(req, res)) return;
+  next();
+});
 
 function sanitizeProviderForPublic(p: ProviderRecord) {
   // Public catalog shape only. Secret-config status (hasEnvKey /
@@ -417,7 +809,8 @@ function sanitizeApiKeyForView(k: ApiKeyRecord) {
     ownerEmail: k.ownerEmail,
     prefix: k.prefix,
     status: k.status,
-    scopes: k.scopes,
+    scopes: scopesForApiKey(k),
+    tenantId: k.tenantId || 'default',
     allowedModels: k.allowedModels,
     allowPaidModels: k.allowPaidModels,
     rateLimitRpm: k.rateLimitRpm,
@@ -548,7 +941,8 @@ app.use('/v1', (req, res, next) => {
   next();
 });
 
-app.get('/v1/models', (_req, res) => {
+app.get('/v1/models', (req, res) => {
+  if (!authenticateApiKey(req, res)) return;
   const state = loadState();
   const shielded = isBrandShieldEnabled();
   const visibleModels = state.models
@@ -592,6 +986,10 @@ app.get('/v1/sectors', (_req, res) => {
 
 function isEcosystemV2Enabled(): boolean {
   return process.env.ALO_FEATURE_ECOSYSTEM_V2 !== 'false';
+}
+
+function isMessagingAdapterEnabled(): boolean {
+  return process.env.ALO_FEATURE_MESSAGING_ADAPTERS === 'true';
 }
 
 function computeSmsSegments(message: string): { encoding: 'GSM-7' | 'UCS-2'; chars: number; septets: number; segments: number } {
@@ -659,9 +1057,11 @@ const smsRequestSchema = z.object({
   to: z.string().trim().regex(/^\+?[1-9]\d{6,14}$/, 'Recipient must be a valid E.164-like phone number.'),
   message: z.string().min(1).max(1600),
   optOutChecked: z.boolean().optional(),
+  consentConfirmed: z.boolean().optional(),
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
 });
 
-app.post('/v1/sms', (req, res) => {
+app.post('/v1/sms', asyncHandler(async (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
   const parsed = smsRequestSchema.safeParse(req.body ?? {});
@@ -673,7 +1073,7 @@ app.post('/v1/sms', (req, res) => {
     });
     return;
   }
-  if (parsed.data.optOutChecked === false) {
+  if (parsed.data.optOutChecked === false || (isMessagingAdapterEnabled() && parsed.data.consentConfirmed !== true && parsed.data.optOutChecked !== true)) {
     res.status(403).json({
       type: 'error',
       error: {
@@ -683,29 +1083,54 @@ app.post('/v1/sms', (req, res) => {
     });
     return;
   }
-  const stats = computeSmsSegments(parsed.data.message);
-  res.status(503).json({
-    type: 'error',
-    error: {
-      type: 'provider_not_configured',
-      message: 'No SMS gateway credential is configured. Connect a provider in Virtual Office > SMS Sector.',
-    },
-    segments: stats.segments,
-    encoding: stats.encoding,
-    chars: stats.chars,
+  if (!isMessagingAdapterEnabled()) {
+    const stats = computeSmsSegments(parsed.data.message);
+    res.status(503).json({
+      type: 'error',
+      error: {
+        type: 'provider_not_configured',
+        message: 'No SMS gateway credential is configured. Connect a provider in Virtual Office > SMS Sector.',
+      },
+      segments: stats.segments,
+      encoding: stats.encoding,
+      chars: stats.chars,
+    });
+    return;
+  }
+  const idempotencyKey = parsed.data.idempotencyKey || req.headers['idempotency-key'];
+  if (typeof idempotencyKey !== 'string' || idempotencyKey.trim().length < 8) {
+    res.status(400).json({ type: 'error', error: { type: 'idempotency_key_required', message: 'Supply an Idempotency-Key header or idempotencyKey field.' } });
+    return;
+  }
+  const result = await sendSms({
+    to: parsed.data.to,
+    message: parsed.data.message,
+    consentConfirmed: parsed.data.consentConfirmed === true || parsed.data.optOutChecked === true,
+    idempotencyKey: idempotencyKey.trim(),
   });
-});
+  if (!result.ok) {
+    res.status(result.statusCode).json({
+      type: 'error',
+      error: { type: result.error?.code || 'sms_failed', message: result.error?.message || 'SMS delivery failed.' },
+      idempotencyKey: result.idempotencyKey,
+    });
+    return;
+  }
+  res.status(200).json({ type: 'success', data: { ...result, message: undefined } });
+}));
 
 const emailRequestSchema = z.object({
   to: z.string().trim().email().max(254),
   subject: z.string().trim().min(1).max(200),
   text: z.string().max(100_000).optional(),
   html: z.string().max(200_000).optional(),
+  consentConfirmed: z.boolean().optional(),
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
 }).refine((v) => Boolean(v.text?.trim() || v.html?.trim()), {
   message: 'Either text or html content is required.',
 });
 
-app.post('/v1/email', (req, res) => {
+app.post('/v1/email', asyncHandler(async (req, res) => {
   const keyRecord = authenticateApiKey(req, res);
   if (!keyRecord) return;
   const parsed = emailRequestSchema.safeParse(req.body ?? {});
@@ -717,17 +1142,47 @@ app.post('/v1/email', (req, res) => {
     });
     return;
   }
-  res.status(503).json({
-    type: 'error',
-    error: {
-      type: 'provider_not_configured',
-      message: 'No transactional email/SMTP credential is configured. Connect a provider in Virtual Office > Email Sector.',
-    },
+  if (!isMessagingAdapterEnabled()) {
+    res.status(503).json({
+      type: 'error',
+      error: {
+        type: 'provider_not_configured',
+        message: 'No transactional email/SMTP credential is configured. Connect a provider in Virtual Office > Email Sector.',
+      },
+    });
+    return;
+  }
+  if (parsed.data.consentConfirmed !== true) {
+    res.status(403).json({ type: 'error', error: { type: 'consent_required', message: 'Email blocked because recipient consent was not confirmed.' } });
+    return;
+  }
+  const idempotencyKey = parsed.data.idempotencyKey || req.headers['idempotency-key'];
+  if (typeof idempotencyKey !== 'string' || idempotencyKey.trim().length < 8) {
+    res.status(400).json({ type: 'error', error: { type: 'idempotency_key_required', message: 'Supply an Idempotency-Key header or idempotencyKey field.' } });
+    return;
+  }
+  const result = await sendEmail({
+    to: parsed.data.to,
+    subject: parsed.data.subject,
+    text: parsed.data.text,
+    html: parsed.data.html,
+    consentConfirmed: true,
+    idempotencyKey: idempotencyKey.trim(),
   });
-});
+  if (!result.ok) {
+    res.status(result.statusCode).json({
+      type: 'error',
+      error: { type: result.error?.code || 'email_failed', message: result.error?.message || 'Email delivery failed.' },
+      idempotencyKey: result.idempotencyKey,
+    });
+    return;
+  }
+  res.status(200).json({ type: 'success', data: result });
+}));
 
 
-app.get('/v1/providers', (_req, res) => {
+app.get('/v1/providers', (req, res) => {
+  if (!authenticateApiKey(req, res)) return;
   const state = loadState();
   res.json({
     data: state.providers.map((p) => ({
@@ -737,7 +1192,8 @@ app.get('/v1/providers', (_req, res) => {
   });
 });
 
-app.get('/v1/models/availability', (_req, res) => {
+app.get('/v1/models/availability', (req, res) => {
+  if (!authenticateApiKey(req, res)) return;
   const state = loadState();
   res.json({
     timestamp: new Date().toISOString(),
@@ -763,6 +1219,7 @@ app.get('/v1/models/availability', (_req, res) => {
 // /v1/models/availability so the static segment keeps winning. Same public,
 // brand-shielded shape as the list endpoint; unknown ids are an honest 404.
 app.get('/v1/models/:id', (req, res) => {
+  if (!authenticateApiKey(req, res)) return;
   const state = loadState();
   const shielded = isBrandShieldEnabled();
   const id = req.params.id;
@@ -2625,6 +3082,8 @@ const createKeySchema = z.object({
   rateLimitRpm: z.number().int().min(1).max(1000).default(30),
   dailyTokenLimit: z.number().int().min(1000).max(50_000_000).default(250_000),
   allowedModels: z.array(z.string()).default([]),
+  scopes: z.array(API_KEY_SCOPE_SCHEMA).max(20).optional(),
+  tenantId: z.string().trim().regex(/^[A-Za-z0-9_.:-]{1,200}$/).optional(),
   expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
 });
 
@@ -2649,7 +3108,8 @@ app.post('/admin/keys', requireAdmin, (req, res) => {
     prefix,
     keyHash,
     status: 'active',
-    scopes: ['inference', 'models:read', 'usage:read'],
+    scopes: parsed.data.scopes ?? DEFAULT_API_KEY_SCOPES,
+    tenantId: parsed.data.tenantId || 'default',
     allowedModels: parsed.data.allowedModels,
     allowPaidModels: parsed.data.allowPaidModels,
     rateLimitRpm: parsed.data.rateLimitRpm,
@@ -2680,7 +3140,28 @@ app.patch('/admin/keys/:id', requireAdmin, (req, res) => {
     res.status(404).json({ error: 'API key not found.' });
     return;
   }
-  const { status, allowPaidModels, rateLimitRpm, dailyTokenLimit } = req.body || {};
+  const { status, allowPaidModels, rateLimitRpm, dailyTokenLimit, scopes, tenantId } = req.body || {};
+  let nextTenantId: string | undefined;
+  let nextScopes: string[] | undefined;
+  if (tenantId !== undefined) {
+    const parsedTenant = z.string().trim().regex(/^[A-Za-z0-9_.:-]{1,200}$/).safeParse(tenantId);
+    if (!parsedTenant.success) {
+      res.status(400).json({ error: 'Invalid API key tenant.' });
+      return;
+    }
+    nextTenantId = parsedTenant.data;
+  }
+  if (scopes !== undefined) {
+    const parsedScopes = z.array(API_KEY_SCOPE_SCHEMA).max(20).safeParse(scopes);
+    if (!parsedScopes.success) {
+      res.status(400).json({ error: 'Invalid API key scopes.', issues: parsedScopes.error.issues });
+      return;
+    }
+    nextScopes = parsedScopes.data;
+  }
+  // Do not mutate the cached record until every supplied field validates.
+  if (nextTenantId !== undefined) record.tenantId = nextTenantId;
+  if (nextScopes !== undefined) record.scopes = nextScopes;
   if (status === 'active' || status === 'revoked') record.status = status;
   if (typeof allowPaidModels === 'boolean') record.allowPaidModels = allowPaidModels;
   if (typeof rateLimitRpm === 'number') record.rateLimitRpm = Math.max(1, Math.min(1000, Math.round(rateLimitRpm)));
@@ -3728,6 +4209,56 @@ function requireUser(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+/** Memory accepts either a member session or an administrator credential. */
+function requireMemoryAuth(req: Request, res: Response, next: NextFunction): void {
+  const adminHeader = req.headers['x-alo-admin-token'];
+  const bearerToken = getAdminBearerToken(req);
+  const hasAdminCredential = Boolean(adminHeader) || Boolean(
+    bearerToken && (verifyAdminToken(bearerToken) || verifyAdminSession(bearerToken))
+  );
+  if (hasAdminCredential) {
+    requireAdmin(req, res, () => {
+      res.locals.memoryActor = 'admin';
+      res.locals.memoryAccountId = null;
+      next();
+    });
+    return;
+  }
+  requireUser(req, res, () => {
+    res.locals.memoryActor = `user:${res.locals.userAccountId}`;
+    res.locals.memoryAccountId = res.locals.userAccountId;
+    next();
+  });
+}
+
+/** MCP/A2A accepts an admin session or a tools-scoped active ALO key. */
+function requireProtocolAuth(req: Request, res: Response, next: NextFunction): void {
+  const { rawKey, scheme } = extractAuthKeyFromHeaders(req.headers);
+  const isAloKey = scheme === 'x-api-key' || Boolean(rawKey?.startsWith('sk-alo-ai-'));
+  if (isAloKey) {
+    const key = authenticateApiKey(req, res);
+    if (!key) return;
+    if (!apiKeyHasScope(key, 'tools')) {
+      res.status(403).json({
+        type: 'error',
+        error: { type: 'permission_error', code: 'alo_key_scope_required', message: 'MCP/A2A requires the tools scope.' },
+      });
+      return;
+    }
+    res.locals.protocolIsAdmin = false;
+    res.locals.protocolActor = `api-key:${key.id}`;
+    res.locals.protocolTenantId = key.tenantId || 'default';
+    next();
+    return;
+  }
+  requireAdmin(req, res, () => {
+    res.locals.protocolIsAdmin = true;
+    res.locals.protocolActor = String(res.locals.adminActor || 'admin');
+    res.locals.protocolTenantId = 'default';
+    next();
+  });
+}
+
 const registerSchema = z.object({
   email: z.string().trim().email().max(160),
   displayName: z.string().trim().min(2).max(60),
@@ -4319,6 +4850,14 @@ function alertIntervalSeconds(): number {
 }
 
 
+// Protocol, memory, and the unified gateway control plane must precede the
+// legacy /api 404 catch-all. Existing /v1 handlers keep their legacy routing;
+// the unified router handles the additional gateway operations below it.
+registerLegacyCompatibilityRoutes(app, requireAdmin);
+registerMemoryRoutes(app, requireMemoryAuth, requireAdmin);
+registerProtocolRoutes(app, requireProtocolAuth);
+app.use('/api/gateway', createGatewayControlRouter());
+
 app.use('/api', (req: Request, res: Response) => {
   res.status(404).json({
     type: 'error',
@@ -4339,6 +4878,7 @@ function apiPrefixNotFound(req: Request, res: Response) {
 // Platform foundation routes (organizations, quota ledger, jobs, approvals,
 // tools/agents, integrations, AgentOS runs, Code Agent workspaces).
 registerPlatformRoutes(app, requireAdmin);
+registerIntelligenceRoutes(app, requireAdmin);
 registerMediaRoutes(app, authenticateApiKey);
 
 // Periodic control-plane scheduler + Autonomous Free-API Discovery Loop Agent
@@ -4955,8 +5495,28 @@ app.use('/admin', (req: Request, res: Response, next: NextFunction) => {
 // Handles body-parser failures, asyncHandler-forwarded errors, and throws
 // from sync handlers with one consistent JSON shape.
 app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
-  const e = err as Error & { status?: number; statusCode?: number; type?: string };
+  const e = err as Error & { status?: number; statusCode?: number; type?: string; code?: string; name?: string };
   const requestId = String(res.locals.requestId || `req_${crypto.randomUUID().slice(0, 12)}`);
+
+  // Multer reports transport/parser failures through the same central handler.
+  // Keep the HTTP contract explicit rather than turning a client error into a
+  // generic 500 (or exposing the parser's stack trace).
+  if (e?.code === 'LIMIT_FILE_SIZE' || e?.code === 'LIMIT_FILE_COUNT' || e?.code === 'LIMIT_UNEXPECTED_FILE') {
+    res.status(413).json({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'Upload exceeds the allowed file or request limit.' },
+      request_id: requestId,
+    });
+    return;
+  }
+  if (e?.name === 'MulterError' || String(e?.message || '').startsWith('Unsupported file type:')) {
+    res.status(400).json({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: sanitizeLogMessage(e.message) },
+      request_id: requestId,
+    });
+    return;
+  }
 
   // Malformed JSON body (express.json / body-parser)
   if (e?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in (err as object))) {
@@ -5031,10 +5591,25 @@ export async function startServer() {
   }
 
 
-  const server = app.listen(PORT, HOST, () => {
-    console.log(`[ALO AI Gateway] Server running on http://${HOST}:${PORT} (${isProd ? 'production' : 'development'})`);
-    loadState();
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
+    const bootState = loadState();
+    if (process.env.ALO_FEATURE_INTELLIGENCE === 'true') {
+      const merged = ingestDiscoveryCatalog(bootState);
+      if (merged.added > 0 || merged.updated > 0) {
+        appendAudit(bootState, 'system', 'discovery_catalog_ingested', 'ecosystem', `added=${merged.added} updated=${merged.updated}`);
+        saveState(bootState);
+      }
+    }
     jobScheduler.startScheduler(30_000);
+    const rotationLoop = startRotationLoop();
+    if (!rotationLoop.started) {
+      console.log(JSON.stringify({
+        ts: new Date().toISOString(),
+        evt: 'rotation.loop_skipped',
+        reason: rotationLoop.reason || 'unknown',
+      }));
+    }
     if (isEcosystemV2Enabled()) {
       const bootSyncTimer = setTimeout(() => {
         const bootState = loadState();
@@ -5077,6 +5652,7 @@ export async function startServer() {
     shuttingDown = true;
     console.log(`[ALO AI Gateway] Received ${signal}; shutting down gracefully...`);
     jobScheduler.stopScheduler();
+    stopRotationLoop();
     if (alertTimer) clearInterval(alertTimer);
     const force = setTimeout(() => {
       console.error('[ALO AI Gateway] Graceful shutdown timed out; forcing exit.');

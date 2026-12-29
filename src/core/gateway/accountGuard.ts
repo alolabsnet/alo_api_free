@@ -133,12 +133,34 @@ export function consumeAccountRateLimit(
   return { ...decision, used: window.length };
 }
 
+export type AccountQuotaKind = "local" | "keyless" | "hosted";
+
+/**
+ * Unknown hosted token limits fail closed in production. Local/keyless targets
+ * and an explicit compatibility override remain available for migrations.
+ * This policy does not change the separate, optional RPM guard semantics.
+ */
+export function failClosedUnknownQuotaPolicy(
+  input: { accountType?: AccountQuotaKind; failClosedUnknownQuota?: boolean },
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (input.failClosedUnknownQuota !== undefined) return input.failClosedUnknownQuota;
+  if (input.accountType === "local" || input.accountType === "keyless") return false;
+  const raw = env.ALO_FAIL_CLOSED_UNKNOWN_QUOTA?.trim().toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") return true;
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") return false;
+  return env.NODE_ENV === "production";
+}
+
 export interface AccountQuotaReservationInput {
   accountId: string;
   /** Conservative estimate of tokens the request may consume. */
   estimatedTokens: number;
-  /** Known daily token quota (0 / unknown = no reservation guard). */
+  /** Known daily token quota; zero means that the provider limit is unknown. */
   dailyTokenQuota: number;
+  accountType?: AccountQuotaKind;
+  /** Explicit per-call override for the unknown-limit policy. */
+  failClosedUnknownQuota?: boolean;
   /** Tokens already consumed today (rolled to the current UTC day by the caller). */
   usedTokensToday: number;
   /**
@@ -211,8 +233,23 @@ export function reserveAccountTokens(input: AccountQuotaReservationInput): Accou
   const committed = Math.max(0, committedRaw);
   const noopRelease = () => undefined;
 
-  if (!input.accountId || limit === 0) {
-    // Honest unknown: no quota is claimed, so no reservation is fabricated.
+  if (!input.accountId) {
+    return { ok: true, limit: 0, committed, reserved: 0, release: noopRelease };
+  }
+  if (limit === 0) {
+    if (failClosedUnknownQuotaPolicy(input)) {
+      return {
+        ok: false,
+        limit: 0,
+        committed,
+        reserved: 0,
+        statusCode: 429,
+        reasonCode: "quota_exhausted",
+        error: "Daily token quota is unknown; the request was rejected rather than risking unbounded provider usage.",
+        release: noopRelease
+      };
+    }
+    // Compatibility mode: no quota is claimed, so no reservation is fabricated.
     return { ok: true, limit: 0, committed, reserved: 0, release: noopRelease };
   }
 
