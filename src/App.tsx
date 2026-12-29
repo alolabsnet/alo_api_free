@@ -33,6 +33,8 @@ import {
 } from '@alolabs/design-system';
 
 const OverviewView = lazy(() => import('./components/OverviewView').then((m) => ({ default: m.OverviewView })));
+const PublicCatalog = lazy(() => import('./components/PublicCatalog').then((m) => ({ default: m.PublicCatalog })));
+const GatewayDashboard = lazy(() => import('./components/GatewayDashboard').then((m) => ({ default: m.GatewayDashboard })));
 const ProvidersView = lazy(() => import('./components/ProvidersView').then((m) => ({ default: m.ProvidersView })));
 const AuthCenterView = lazy(() => import('./components/AuthCenterView').then((m) => ({ default: m.AuthCenterView })));
 const CredentialPoolView = lazy(() => import('./components/CredentialPoolView').then((m) => ({ default: m.CredentialPoolView })));
@@ -44,15 +46,19 @@ const PlaygroundView = lazy(() => import('./components/PlaygroundView').then((m)
 const LogsView = lazy(() => import('./components/LogsView').then((m) => ({ default: m.LogsView })));
 const JobsView = lazy(() => import('./components/JobsView').then((m) => ({ default: m.JobsView })));
 const VirtualOfficeView = lazy(() => import('./components/VirtualOfficeView').then((m) => ({ default: m.VirtualOfficeView })));
+const IntelligenceDashboard = lazy(() => import('./components/IntelligenceDashboard').then((m) => ({ default: m.IntelligenceDashboard })));
 const DocsView = lazy(() => import('./components/DocsView').then((m) => ({ default: m.DocsView })));
 const UserPortalView = lazy(() => import('./components/UserPortalView').then((m) => ({ default: m.UserPortalView })));
 
 const NAV_ITEMS: { id: NavSection; label: string; group: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'catalog', label: 'Free AI Catalog', group: 'Discover', icon: Compass },
+  { id: 'gateway', label: 'Gateway Dashboard', group: 'Discover', icon: LayoutGrid },
   { id: 'overview', label: 'Overview', group: 'Control Plane', icon: LayoutGrid },
   { id: 'providers', label: 'Providers', group: 'Control Plane', icon: Server },
   { id: 'auth', label: 'Auth Center', group: 'Control Plane', icon: ShieldCheck },
   { id: 'pool', label: 'Credential Pool', group: 'Control Plane', icon: Repeat2 },
   { id: 'ecosystem', label: 'Ecosystem Hub', group: 'Control Plane', icon: Compass },
+  { id: 'knowledge', label: 'Intelligence & RAG', group: 'Control Plane', icon: BookOpen },
   { id: 'models', label: 'Model Registry', group: 'Control Plane', icon: Layers },
   { id: 'routing', label: 'Routing & Decisions', group: 'Control Plane', icon: GitBranch },
   { id: 'keys', label: 'API Keys', group: 'Control Plane', icon: KeyRound },
@@ -65,12 +71,16 @@ const NAV_ITEMS: { id: NavSection; label: string; group: string; icon: React.Com
 ];
 
 const PATH_TO_SECTION: Record<string, NavSection> = {
-  '/': 'overview',
+  '/': 'catalog',
+  '/catalog': 'catalog',
+  '/gateway': 'gateway',
+  '/dashboard': 'gateway',
   '/admin/ai': 'overview',
   '/admin/ai/providers': 'auth',
   '/admin/ai/catalog': 'providers',
   '/admin/ai/pool': 'pool',
   '/admin/ai/ecosystem': 'ecosystem',
+  '/admin/ai/intelligence': 'knowledge',
   '/admin/ai/models': 'models',
   '/admin/ai/routing': 'routing',
   '/admin/ai/keys': 'keys',
@@ -83,11 +93,14 @@ const PATH_TO_SECTION: Record<string, NavSection> = {
 };
 
 const SECTION_TO_PATH: Partial<Record<NavSection, string>> = {
-  overview: '/',
+  catalog: '/',
+  gateway: '/gateway',
+  overview: '/admin/ai',
   auth: '/admin/ai/providers',
   providers: '/admin/ai/catalog',
   pool: '/admin/ai/pool',
   ecosystem: '/admin/ai/ecosystem',
+  knowledge: '/admin/ai/intelligence',
   models: '/admin/ai/models',
   routing: '/admin/ai/routing',
   keys: '/admin/ai/keys',
@@ -179,7 +192,38 @@ export default function App() {
   }
 
   const activeNav = NAV_ITEMS.find((n) => n.id === section);
-  const groups = ['Control Plane', 'Operations', 'Views'];
+  const groups = ['Discover', 'Control Plane', 'Operations', 'Views'];
+
+  if (section === 'catalog') {
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#F6F8FC] text-sm text-[#526074] dark:bg-[#0B1020] dark:text-slate-400" role="status">
+              Loading ALO AI Catalog…
+            </div>
+          }
+        >
+          <PublicCatalog
+            data={data}
+            loading={loading}
+            error={loadError}
+            dark={dark}
+            onToggleDark={() => setDark((value) => !value)}
+            onNavigate={navigate}
+            onRetry={() => {
+              void loadData(true);
+            }}
+          />
+        </Suspense>
+        <AdminAuthModal
+          open={authModalOpen}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={(actor) => setAdminActor(actor)}
+        />
+      </>
+    );
+  }
 
   const sidebarContent = (
     <>
@@ -349,6 +393,15 @@ export default function App() {
               </div>
             }
           >
+                {section === 'gateway' && (
+                  <GatewayDashboard
+                    data={data}
+                    isAdmin={Boolean(adminActor)}
+                    onNavigate={navigate}
+                    onRefresh={() => loadData(true)}
+                    refreshing={refreshing}
+                  />
+                )}
                 {section === 'overview' && (
                   <OverviewView
                     data={data}
@@ -396,6 +449,7 @@ export default function App() {
                     onUpdated={() => loadData(true)}
                   />
                 )}
+                {section === 'knowledge' && <IntelligenceDashboard />}
                 {section === 'models' && (
                   <ModelsView
                     models={data.models}

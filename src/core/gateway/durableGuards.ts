@@ -25,6 +25,7 @@ import fs from "fs";
 import path from "path";
 import type { RotationReasonCode } from "../../types";
 import { acquireFileLock } from "../storage/fileLock";
+import { failClosedUnknownQuotaPolicy, type AccountQuotaKind } from "./accountGuard";
 
 const WINDOW_MS = 60_000;
 const DEFAULT_RESERVATION_TTL_MS = 180_000;
@@ -73,24 +74,77 @@ export function getGuardsFilePath(): string {
   return path.join(base, "alo_account_guards.json");
 }
 
-const EMPTY: GuardFile = { version: 1, reservations: {}, rpm: {} };
+function emptyGuardFile(): GuardFile {
+  return { version: 1, reservations: {}, rpm: {} };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function preserveCorruptGuardFile(target: string): string | null {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const preserved = `${target}.corrupt-${process.pid}-${stamp}`;
+  try {
+    // Keep the original in place as well as the diagnostic copy. A later
+    // mutation must not silently replace evidence of corrupted reservations.
+    fs.copyFileSync(target, preserved, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(preserved, 0o600);
+    return preserved;
+  } catch {
+    return null;
+  }
+}
 
 function readGuardFile(): GuardFile {
+  const target = getGuardsFilePath();
+  let raw: string;
   try {
-    const raw = fs.readFileSync(getGuardsFilePath(), "utf-8");
+    raw = fs.readFileSync(target, "utf-8");
+  } catch (error: any) {
+    if (error?.code === "ENOENT") return emptyGuardFile();
+    throw new Error(`Account guard state could not be read: ${String(error?.message || error)}`);
+  }
+
+  try {
     const parsed = JSON.parse(raw) as Partial<GuardFile>;
-    if (!parsed || typeof parsed !== "object") return { ...EMPTY };
+    if (!isRecord(parsed)) throw new Error("root must be an object");
+    if (parsed.version !== undefined && parsed.version !== 1) throw new Error("unsupported version");
+    const reservations = parsed.reservations === undefined ? {} : parsed.reservations;
+    const rpm = parsed.rpm === undefined ? {} : parsed.rpm;
+    if (!isRecord(reservations) || !isRecord(rpm)) throw new Error("reservations and rpm must be objects");
+
+    for (const [accountId, rows] of Object.entries(reservations)) {
+      if (!accountId || !Array.isArray(rows)) throw new Error(`invalid reservations for ${accountId}`);
+      for (const row of rows) {
+        if (
+          !isRecord(row) ||
+          typeof row.id !== "string" ||
+          typeof row.owner !== "string" ||
+          !Number.isFinite(row.tokens) ||
+          !Number.isFinite(row.expiresAt)
+        ) {
+          throw new Error(`invalid reservation row for ${accountId}`);
+        }
+      }
+    }
+    for (const [accountId, stamps] of Object.entries(rpm)) {
+      if (!accountId || !Array.isArray(stamps) || !stamps.every((stamp) => Number.isFinite(stamp))) {
+        throw new Error(`invalid RPM window for ${accountId}`);
+      }
+    }
+
     return {
       version: 1,
-      reservations:
-        parsed.reservations && typeof parsed.reservations === "object" ? parsed.reservations : {},
-      rpm: parsed.rpm && typeof parsed.rpm === "object" ? parsed.rpm : {}
+      reservations: reservations as GuardFile["reservations"],
+      rpm: rpm as GuardFile["rpm"]
     };
-  } catch {
-    // Missing or unreadable guard state means "nothing reserved". This is the
-    // fail-safe direction for expired rows only because every row carries an
-    // expiry; live in-flight work also exists in the caller's memory.
-    return { ...EMPTY };
+  } catch (error) {
+    const preserved = preserveCorruptGuardFile(target);
+    throw new Error(
+      `Persisted account guard state is corrupt or unreadable; refusing to treat it as empty. ` +
+        `${preserved ? `Diagnostic copy: ${preserved}. ` : ""}${String(error instanceof Error ? error.message : error)}`
+    );
   }
 }
 
@@ -98,8 +152,28 @@ function writeGuardFile(data: GuardFile): void {
   const target = getGuardsFilePath();
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf-8", mode: 0o600 });
-  fs.renameSync(tmp, target);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmp, "wx", 0o600);
+    fs.writeFileSync(fd, JSON.stringify(data), { encoding: "utf-8" });
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    // Keep the last good snapshot for manual recovery. The atomic rename is
+    // the actual commit; a failed backup does not authorize a partial write.
+    try {
+      if (fs.existsSync(target)) fs.copyFileSync(target, `${target}.bak`);
+    } catch {
+      // Best-effort backup only.
+    }
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* best effort */ }
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw new Error(`Unable to persist account guard state: ${String(error instanceof Error ? error.message : error)}`);
+  }
 }
 
 function prune(data: GuardFile, now: number): GuardFile {
@@ -129,23 +203,38 @@ function normalizeLimit(value: number | undefined): number {
 
 /** Read-only view of persisted reservations (stale rows excluded). */
 export function peekReservedTokensDurable(accountId: string, now = Date.now()): number {
-  const data = readGuardFile();
-  const rows = data.reservations?.[accountId];
-  if (!Array.isArray(rows)) return 0;
-  return rows.filter((row) => row.expiresAt > now).reduce((sum, row) => sum + Math.max(0, row.tokens), 0);
+  if (!accountId) return 0;
+  try {
+    const data = readGuardFile();
+    const rows = data.reservations?.[accountId];
+    if (!Array.isArray(rows)) return 0;
+    return rows.filter((row) => row.expiresAt > now).reduce((sum, row) => sum + Math.max(0, row.tokens), 0);
+  } catch {
+    // A known reservation ceiling cannot be calculated from corrupt state.
+    // Returning an unbounded observation makes known-limit eligibility fail
+    // closed instead of admitting work as though no reservation existed.
+    return Number.MAX_SAFE_INTEGER;
+  }
 }
 
 /** Read-only view of persisted RPM usage inside the current 60s window. */
 export function peekRpmUsedDurable(accountId: string, now = Date.now()): number {
-  const stamps = readGuardFile().rpm?.[accountId];
-  if (!Array.isArray(stamps)) return 0;
-  return stamps.filter((ts) => ts > now - WINDOW_MS).length;
+  if (!accountId) return 0;
+  try {
+    const stamps = readGuardFile().rpm?.[accountId];
+    if (!Array.isArray(stamps)) return 0;
+    return stamps.filter((ts) => ts > now - WINDOW_MS).length;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
 }
 
 export interface DurableReservationInput {
   accountId: string;
   estimatedTokens: number;
   dailyTokenQuota: number;
+  accountType?: AccountQuotaKind;
+  failClosedUnknownQuota?: boolean;
   usedTokensToday: number;
   /** Authoritative committed usage, read while the lock is held. */
   committedTokens?: () => number;
@@ -172,7 +261,22 @@ export async function reserveAccountTokensDurable(
   }
   const committed = Math.max(0, committedRaw);
 
-  if (!input.accountId || limit === 0) {
+  if (!input.accountId) {
+    return { ok: true, limit: 0, committed, reserved: 0, release: noopRelease };
+  }
+  if (limit === 0) {
+    if (failClosedUnknownQuotaPolicy(input)) {
+      return {
+        ok: false,
+        limit: 0,
+        committed,
+        reserved: 0,
+        statusCode: 429,
+        reasonCode: "quota_exhausted",
+        error: "Daily token quota is unknown; the request was rejected rather than risking unbounded provider usage.",
+        release: noopRelease
+      };
+    }
     return { ok: true, limit: 0, committed, reserved: 0, release: noopRelease };
   }
 
@@ -239,6 +343,17 @@ export async function reserveAccountTokensDurable(
         await releaseDurableReservation(input.accountId, row.id);
       }
     };
+  } catch (error) {
+    return {
+      ok: false,
+      limit,
+      committed,
+      reserved: 0,
+      statusCode: 429,
+      reasonCode: "quota_exhausted",
+      error: `Quota state could not be read or written safely (${String(error instanceof Error ? error.message : error)}); the request was rejected.`,
+      release: noopRelease
+    };
   } finally {
     await lock.release();
   }
@@ -265,6 +380,9 @@ export async function releaseDurableReservation(accountId: string, reservationId
     if (next.length === 0) delete data.reservations[accountId];
     else data.reservations[accountId] = next;
     writeGuardFile(prune(data, Date.now()));
+  } catch {
+    // Do not replace a corrupt file or claim a successful release. The next
+    // strict read will continue to fail closed until an operator reconciles it.
   } finally {
     await lock.release();
   }
@@ -317,6 +435,9 @@ export async function consumeAccountRateLimitDurable(
     data.rpm[accountId] = [...window, now].slice(-MAX_RPM_ENTRIES);
     writeGuardFile(data);
     return { allowed: true, limit, used: window.length + 1 };
+  } catch {
+    // A corrupt/unwritable durable window cannot prove capacity exists.
+    return { allowed: false, limit, used: limit, retryAfterMs: 1_000 };
   } finally {
     await lock.release();
   }

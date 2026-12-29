@@ -14,7 +14,7 @@ your ALO API key (`sk-alo-ai-…`).
 | `POST /v1/images/generations`, `POST /v1/video/generations`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/search` | Capability routes; honest 503 until a matching-kind model is registered. `/v1/search` is served by a Tavily provider (kind `search`); `/v1/audio/speech` serves ElevenLabs when the model is registered on an ElevenLabs provider (voice = ElevenLabs voice id) |
 | `POST /v1/responses` | OpenAI Responses API; same unified pipeline, Responses-shaped JSON/SSE (`response.created`, `response.output_text.delta`, `response.completed`) |
 | `POST /v1/videos` | Alias spelling of `POST /v1/video/generations` (synchronous pass-through; no job store) |
-| `GET /v1/models`, `GET /v1/models/:id`, `GET /v1/providers` | Public catalogs (no key needed; secret-free). `:id` accepts a model id or an alias (`alo-embedding` included); unknown → 404 `model_not_found` |
+| `GET /v1/models`, `GET /v1/models/:id`, `GET /v1/providers` | Authenticated, secret-free catalogs; active `/v1` routes require an ALO key. `:id` accepts a model id or an alias (`alo-embedding` included); unknown → 404 `model_not_found` |
 | `GET /v1/key` | Caller's own sanitized key metadata (requires key; never returns the hash or raw secret) |
 | `GET /v1/usage` | Caller's usage + recent request log (requires key) |
 | `GET /health`, `GET /healthz`, `GET /ready` | Public liveness / readiness probes |

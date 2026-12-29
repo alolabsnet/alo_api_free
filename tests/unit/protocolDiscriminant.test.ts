@@ -28,7 +28,7 @@ const fakeResponse: UnifiedInferenceResponse = {
   text: "OK",
   thoughts: [],
   toolCalls: [],
-  stopReason: "stop",
+  stopReason: "end_turn",
   usage: { inputTokens: 32, outputTokens: 2, totalTokens: 34, source: "provider_reported" },
   estimatedCostUsd: 0,
 };

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Sparkles, Volume2, Play, Image, Info, Database } from "lucide-react";
 import { logger } from "../core/utils/systemLogger";
+import { getMemoryAuthHeaders } from "../api";
 
 interface MediaHubProps {
   onGenerateImage: (prompt: string) => Promise<any>;
@@ -22,7 +23,7 @@ export default function MediaHub({ onGenerateImage, onSynthesizeSpeech }: MediaH
       setIsSaving(true);
       const res = await fetch("/api/memory", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
         body: JSON.stringify({ 
           text: `[Media Hub - ${type === "image" ? "SVG Vector" : "Speech Synthesis"}]\nTitle: ${title}\nContent/Description: ${content}` 
         })

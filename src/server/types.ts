@@ -156,6 +156,8 @@ export interface ApiKeyRecord {
   totalRequests: number;
   totalTokens: number;
   createdAt: string;
+  /** Optional protocol tenant boundary; existing records default to "default". */
+  tenantId?: string;
 }
 
 export interface CircuitBreakerRecord {
@@ -381,6 +383,11 @@ export interface EcosystemResource {
   stars?: number | null;
   license?: string | null;
   lastPushedAt?: string | null;
+  identityKey?: string;
+  originalReferences?: string[];
+  verificationStatus?: string;
+  licenseStatus?: string;
+  discoveryWindow?: { start: string; end: string } | null;
 }
 
 export interface EcosystemAccount {
@@ -499,6 +506,8 @@ export interface PlatformJob {
   startedAt: string | null;
   finishedAt: string | null;
   scheduledAt: string | null;
+  idempotencyKey?: string | null;
+  leaseExpiresAt?: string | null;
 }
 
 export interface ApprovalRecord {
@@ -533,7 +542,11 @@ export interface AgentRecord {
   toolIds: string[];
   requiresApproval: boolean;
   status: 'active' | 'disabled';
+  /** Declared capabilities are required before a capability-specific task can run. */
+  capabilities?: string[];
   maxRuntimeMs?: number;
+  /** Optional protocol tenant boundary; existing records default to "default". */
+  tenantId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -634,6 +647,55 @@ export interface AlertEventRecord {
   deliveries: AlertDeliveryRecord[];
 }
 
+export type MemoryCategory = 'preference' | 'fact' | 'rule' | 'project';
+
+export interface MemoryEntryRecord {
+  id: string;
+  /** Account/tenant boundary. Never derive this from client-supplied content. */
+  accountId: string;
+  projectId: string | null;
+  category: MemoryCategory;
+  content: string;
+  tags: string[];
+  sourceEventIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeDocumentRecord {
+  id: string;
+  title: string;
+  content: string;
+  sourceUrl: string | null;
+  tags: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SkillCatalogRecord {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  sourceUrl: string;
+  license: string;
+  capabilities: string[];
+  status: 'draft' | 'approved' | 'rejected';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SkillEvaluationRecord {
+  id: string;
+  skillId: string;
+  status: 'passed' | 'failed' | 'not_run';
+  verification: 'static_contract';
+  checks: Array<{ name: string; passed: boolean; detail: string }>;
+  createdAt: string;
+}
+
 export interface GatewayDatabaseState {
   alertRules: Record<AlertCategory, AlertRuleRecord>;
   alertEvents: AlertEventRecord[];
@@ -674,6 +736,10 @@ export interface GatewayDatabaseState {
   evolutionProposals?: SelfEvolutionProposal[];
   reflexionLessons?: ReflexionLesson[];
   verifiedSkills?: VerifiedSkillEntry[];
+  memoryEntries?: MemoryEntryRecord[];
+  knowledgeDocuments?: KnowledgeDocumentRecord[];
+  skillCatalog?: SkillCatalogRecord[];
+  skillEvaluations?: SkillEvaluationRecord[];
 }
 
 export type EvolutionRiskLevel = 'low' | 'medium' | 'high' | 'critical';

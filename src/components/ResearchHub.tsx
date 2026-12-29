@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { getMemoryAuthHeaders } from "../api";
 import {
   Search,
   BookOpen,
@@ -27,7 +28,7 @@ export default function ResearchHub({ onDeepResearch }: ResearchHubProps = {}) {
       setIsSaving(true);
       const res = await fetch("/api/memory", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
         body: JSON.stringify({ text })
       });
       if (res.ok) {

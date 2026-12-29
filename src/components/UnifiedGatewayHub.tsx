@@ -1,19 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  Check,
   CheckCircle2,
   Cloud,
   Code2,
-  Copy,
   Database,
   Download,
   FileText,
   Gauge,
-  Globe,
   HeartPulse,
   Key,
   Layers,
@@ -25,11 +21,9 @@ import {
   RotateCcw,
   Route,
   Search,
-  Server,
   Shield,
   Sliders,
   Sparkles,
-  Terminal,
   Trash2,
   Users,
   Zap
@@ -43,8 +37,7 @@ import {
   CustomProvider,
   GatewayStateSnapshot,
   ProviderAccount,
-  ProviderCapability,
-  SmartCombo
+  ProviderCapability
 } from "../types";
 import {
   ECOSYSTEM_GATEWAYS,
@@ -52,6 +45,7 @@ import {
   EcosystemGatewayItem
 } from "../data/gatewayEcosystem";
 import { copyTextToClipboard } from "../core/utils/clipboard";
+import RotationControlCenter from "./RotationControlCenter";
 
 interface UnifiedGatewayHubProps {
   customProviders?: CustomProvider[];
@@ -70,6 +64,7 @@ type AdminSection =
   | "quotas"
   | "analytics"
   | "health"
+  | "rotation"
   | "integrations"
   | "audit-logs"
   | "security";
@@ -90,6 +85,7 @@ const ADMIN_SECTIONS: Array<{
   { id: "quotas", label: "Quota Dashboard", group: "Observability", icon: Gauge },
   { id: "analytics", label: "Usage Analytics", group: "Observability", icon: BarChart3 },
   { id: "health", label: "Health Monitoring", group: "Observability", icon: HeartPulse },
+  { id: "rotation", label: "Rotation Control", group: "Observability", icon: RotateCcw },
   { id: "keys", label: "API Keys", group: "Governance", icon: Key },
   { id: "integrations", label: "Project Integrations", group: "Governance", icon: Code2 },
   { id: "audit-logs", label: "Audit Logs", group: "Governance", icon: FileText },
@@ -219,11 +215,8 @@ export default function UnifiedGatewayHub({
   const [ledgerFilter, setLedgerFilter] = useState("");
   const [auditView, setAuditView] = useState<"admin" | "requests">("admin");
 
-  // Proxy Form & Ecosystem
-  const [proxyName, setProxyName] = useState("");
-  const [proxyUrl, setProxyUrl] = useState("");
-  const [proxyProtocol, setProxyProtocol] = useState<"gateway_sidecar" | "http" | "https" | "socks5">("gateway_sidecar");
-  const [ecoCategory, setEcoCategory] = useState<"All" | EcosystemCategory>("All");
+  // Ecosystem
+  const [ecoCategory] = useState<"All" | EcosystemCategory>("All");
   const [ecoSearch, setEcoSearch] = useState("");
 
   const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
@@ -1326,6 +1319,17 @@ export default function UnifiedGatewayHub({
                   />
                 </div>
                 <div>
+                  <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Rotation Weight</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={acctWeight}
+                    onChange={(e) => setAcctWeight(Number(e.target.value))}
+                    className="w-full bg-[#0b0b0e] border border-[#24242f] px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
                   <label className="text-[10px] font-mono text-gray-400 uppercase block mb-1">Daily Token Cap</label>
                   <input
                     type="number"
@@ -2268,6 +2272,16 @@ export default function UnifiedGatewayHub({
               </div>
             </div>
           </div>
+        )}
+
+        {/* 11b. AUTOMATED ROTATION CONTROL CENTER */}
+        {activeSection === "rotation" && (
+          <RotationControlCenter
+            accounts={state?.accounts || []}
+            combos={state?.combos || []}
+            defaultStrategy={state?.tunnel?.defaultRotationStrategy || "round_robin"}
+            onStateRefresh={fetchState}
+          />
         )}
 
         {/* 12. PROJECT INTEGRATIONS */}

@@ -20,6 +20,12 @@ export function getUserToken(): string | null {
   return userToken;
 }
 
+/** Memory widgets accept either a member session or an admin session. */
+export function getMemoryAuthHeaders(): Record<string, string> {
+  const token = userToken || adminToken;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export async function apiFetch<T = unknown>(

@@ -1,5 +1,6 @@
 import { logger } from "../utils/systemLogger";
 import { resilience } from "../utils/resilience";
+import { getMemoryAuthHeaders } from "../../api";
 
 export interface MemoryEntry {
   id: string;
@@ -22,7 +23,7 @@ class CognitiveMemoryStore {
 
   public async syncWithServer() {
     try {
-      const res = await fetch("/api/memory");
+      const res = await fetch("/api/memory", { headers: getMemoryAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         if (data && data.facts) {
@@ -82,7 +83,7 @@ class CognitiveMemoryStore {
     // Sync to server API asynchronously
     fetch("/api/memory", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
       body: JSON.stringify({ text: content })
     }).catch(err => logger.error(`[Memory Sync] Error syncing memory to server:`, err));
   }
@@ -95,8 +96,8 @@ class CognitiveMemoryStore {
     if (found) {
       fetch("/api/memory/remove", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: found.content })
+      headers: { "Content-Type": "application/json", ...getMemoryAuthHeaders() },
+      body: JSON.stringify({ text: found.content })
       }).catch(err => logger.error(`[Memory Sync] Error removing memory from server:`, err));
     }
   }

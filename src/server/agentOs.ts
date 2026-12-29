@@ -32,6 +32,8 @@ export interface CreateRunInput {
   steps: { tool: string; args: Record<string, unknown> }[];
   actor: string;
   maxRuntimeMs?: number;
+  /** Protocol callers must be approved even when the tool itself is not gated. */
+  forceApproval?: boolean;
 }
 
 export function createAgentRun(
@@ -51,7 +53,7 @@ export function createAgentRun(
   if (input.agentId && !agent) {
     throw new Error(`Agent ${input.agentId} was not found or is not active.`);
   }
-  let gated = Boolean(agent?.requiresApproval);
+  let gated = Boolean(agent?.requiresApproval) || input.forceApproval === true;
   const steps: AgentRunStepRecord[] = input.steps.map((step) => {
     const tool = findTool(state, step.tool);
     if (!tool) {

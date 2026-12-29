@@ -18,7 +18,9 @@ import {
   deleteSmartCombo,
   getCandidateAccountsForProvider,
   getPublicGatewaySnapshot,
+  getRotationStateView,
   getVideoJob,
+  listRotationEvents,
   loadGatewayStore,
   recordQuotaLedgerEntry,
   redactSecretsInText,
@@ -43,6 +45,13 @@ import {
   isSafeUpstreamUrl,
   verifyAccountConnection
 } from "./gatewayEngine";
+import {
+  getRotationLoopStatus,
+  runRotationTickNow,
+  startRotationLoop,
+  stopRotationLoop
+} from "./rotationLoop";
+import { getLastHealthSweepReport } from "./healthAgent";
 import { checkUpstreamUrl } from "../security/ssrf";
 import { outboundFetch } from "../security/outboundTransport";
 import { LOCAL_AI_PROVIDERS, OUTBOUND_LIMITS } from "../security/securityPolicy";
@@ -1405,6 +1414,85 @@ export function createGatewayControlRouter() {
     }
     const code = fs.readFileSync(sdkPath, "utf-8");
     return res.json({ success: true, filename: "alo-sdk.ts", code });
+  });
+
+  // Automated free-endpoint rotation loop (health agent + scheduler)
+  router.get("/rotation/status", async (_req, res) => {
+    return res.json({
+      success: true,
+      status: getRotationLoopStatus(),
+      rotation: getRotationStateView()
+    });
+  });
+
+  router.get("/rotation/history", async (req, res) => {
+    const limit = Number(req.query.limit) || 50;
+    return res.json({ success: true, events: listRotationEvents(limit) });
+  });
+
+  router.get("/rotation/agent-report", async (_req, res) => {
+    return res.json({ success: true, report: getLastHealthSweepReport() || null });
+  });
+
+  router.get("/rotation/endpoints", async (_req, res) => {
+    return res.json({ success: true, endpoints: getRotationStateView().endpointHealth });
+  });
+
+  router.post("/rotation/start", async (req, res) => {
+    const started = startRotationLoop({
+      force: true,
+      runImmediately: req.body?.runImmediately === true
+    });
+    await appendAuditLog({
+      action: "rotation.loop_start",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: started.started
+        ? "Started the automated free-endpoint rotation loop."
+        : `Rotation loop was not started (${started.reason || "unknown"}).`,
+      status: started.started ? "ok" : "error"
+    });
+    return res.json({ success: started.started, ...started, rotation: getRotationStateView() });
+  });
+
+  router.post("/rotation/stop", async (_req, res) => {
+    const status = stopRotationLoop();
+    await appendAuditLog({
+      action: "rotation.loop_stop",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: "Stopped the automated free-endpoint rotation loop.",
+      status: "ok"
+    });
+    return res.json({ success: true, status, rotation: getRotationStateView() });
+  });
+
+  router.post("/rotation/tick", async (req, res) => {
+    const result = await runRotationTickNow({
+      source: "manual",
+      force: true,
+      includeNeedsReauth: req.body?.includeNeedsReauth === true
+    });
+    await appendAuditLog({
+      action: "rotation.sweep",
+      actor: "admin",
+      targetType: "gateway",
+      targetId: "rotation-loop",
+      summary: result.ok
+        ? `Manual rotation sweep completed (${result.report?.summary.accountsChecked ?? 0} accounts, ${
+            result.report?.summary.endpointsChecked ?? 0
+          } endpoints checked).`
+        : `Manual rotation sweep failed: ${result.error || result.reason || "unknown error"}`,
+      status: result.ok ? "ok" : "error"
+    });
+    return res.json({
+      success: result.ok,
+      result,
+      status: getRotationLoopStatus(),
+      rotation: getRotationStateView()
+    });
   });
 
   router.get("/audit-logs", async (_req, res) => {

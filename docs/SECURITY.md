@@ -18,12 +18,15 @@ browser console              │ never holds credentials     │ server vault
 
 ## Authentication
 
-**Public API (`/v1`)** — an ALO key in `Authorization: Bearer alo-live-…` or
-`x-api-key`. Keys are compared by SHA-256 hash, so the store never contains a
+**Public API (`/v1`)** — an active ALO key in `Authorization: Bearer sk-alo-ai-…` or
+`x-api-key`. Legacy `alo-live-*` issuance in `gatewayRouter.ts` is not the active
+key path. Keys are compared by SHA-256 hash, so the store never contains a
 usable plaintext key. Each key carries:
 
 - `scopes` — `chat`, `image`, `video`, `audio`, `embeddings`, `tools`, `admin`.
-  `admin` implies all; nothing else implies `admin`.
+  `admin` implies all; nothing else implies `admin`. Keys created without scopes
+  receive the legacy inference/models/usage defaults; an explicitly empty list
+  grants no capability.
 - `allowedModels` — optional exact-match allowlist.
 - `rpmLimit` and `dailyTokenQuota` — enforced per key. The UTC daily window
   rolls transactionally: the roll and its persistence are one synchronous

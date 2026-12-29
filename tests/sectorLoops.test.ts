@@ -117,7 +117,7 @@ test('OSS Radar filters unsafe repos and classifies clean recent GitHub repos', 
   assert.equal(res.found[0].suggestedSector, 'free_email');
 });
 
-test('Public /v1/models and /v1/sectors enforce single-brand masking and admin routes require auth', async () => {
+test('Every /v1 discovery route requires an ALO key and admin routes require separate auth', async () => {
   setBrandShieldEnabled(true);
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -125,31 +125,10 @@ test('Public /v1/models and /v1/sectors enforce single-brand masking and admin r
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   try {
     const modelsRes = await fetch(`http://127.0.0.1:${port}/v1/models`);
-    assert.equal(modelsRes.status, 200);
-    const modelsJson = (await modelsRes.json()) as {
-      gateway: string;
-      brand_shield: boolean;
-      data: Array<{ owned_by: string; provider_model_id?: string }>;
-      aliases: Array<{ targets: string[] }>;
-    };
-    assert.equal(modelsJson.gateway, 'https://api.alolabs.net/v1');
-    assert.equal(modelsJson.brand_shield, true);
-    for (const m of modelsJson.data) {
-      assert.equal(m.owned_by, 'alolabs');
-      assert.equal(m.provider_model_id, undefined);
-    }
-    for (const a of modelsJson.aliases) {
-      assert.deepEqual(a.targets, ['alolabs-auto-loop']);
-    }
+    assert.equal(modelsRes.status, 401, 'Model metadata must require an ALO API key.');
 
     const sectorsRes = await fetch(`http://127.0.0.1:${port}/v1/sectors`);
-    assert.equal(sectorsRes.status, 200);
-    const rawSectors = await sectorsRes.text();
-    assert.ok(rawSectors.includes('alo-free'));
-    assert.ok(rawSectors.includes('alo-email'));
-    assert.ok(rawSectors.includes('alo-sms'));
-    assert.ok(!rawSectors.includes('Pollinations'));
-    assert.ok(!rawSectors.includes('Groq'));
+    assert.equal(sectorsRes.status, 401, 'Sector discovery is private under the all-/v1 auth contract.');
 
     for (const [method, path] of [
       ['GET', '/admin/virtual-office/status'],

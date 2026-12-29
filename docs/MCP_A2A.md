@@ -1,43 +1,53 @@
 # MCP & A2A
 
-**Date:** 2026-12-28 · **Status: BLOCKED — not implemented.** References:
-MCP https://modelcontextprotocol.io/ · A2A https://a2a-protocol.org/latest/ · A2A×MCP https://a2a-protocol.org/latest/topics/a2a-and-mcp/
+**Date:** 2026-12-29 · **Status: PARTIAL — narrow authenticated adapter implemented; not production-verified.**
 
-## Honest current state
+References: MCP https://modelcontextprotocol.io/ · A2A https://a2a-protocol.org/latest/
 
-There is **no MCP server, MCP gateway, A2A agent card, or A2A task endpoint**
-in the live server path (`server.ts` + `src/server/*`) as of 2026-12-28.
-The platform's tool registry (`src/server/platform.ts`) and approval engine
-are internal precursors, not MCP. Any UI/docs implying MCP/A2A readiness
-must be read as roadmap, not capability.
+## Implemented server-path surface
 
-## Responsibilities (keep distinct)
+The active `server.ts` path mounts a deliberately small adapter over the existing
+AgentOS run and approval store:
 
-- **MCP** connects agents → tools/resources/data (tool discovery, schemas,
-  scoped auth, execution limits, audit).
-- **A2A** connects agents → agents (agent cards/discovery, task submission,
-  status, result delivery, cancellation, cross-agent authorization).
+- `POST /mcp` accepts MCP-style JSON-RPC `initialize`, `ping`, `tools/list`, and
+  `tools/call` requests. MCP GET streaming is not enabled.
+- `GET /.well-known/agent-card.json` and `GET /a2a/.well-known/agent-card.json`
+  return authenticated agent metadata.
+- A2A tasks are available through `POST /a2a/tasks`, `POST /a2a/tasks/send`, and
+  the JSON-RPC entry points `POST /a2a` / `POST /a2a/tasks` with
+  `message/send`, `tasks/send`, `tasks/get`, and `tasks/cancel`.
+- REST task status and cancellation are also available at
+  `GET /a2a/tasks/:id` and `POST /a2a/tasks/:id/cancel`.
 
-## Target design (build order)
+Authentication requires an administrator session/token or an active ALO key with
+the explicit `tools` scope. Key-based callers must select an active agent with
+`x-alo-agent-id` (or the corresponding request field), belong to the agent's
+tenant, and use an agent with declared `tools` capability and compatible model
+metadata. Legacy keys without `tools` do not gain protocol access implicitly.
 
-1. **MCP Gateway (server-side):** registry of MCP servers per tenant;
-   each connection authenticated with scoped, revocable credentials;
-   tool schemas validated; every call permission-checked against the
-   run's tool allowlist and audited; health-checked; **arbitrary public
-   MCP servers are never executed with unrestricted access** — allowlist +
-   sandbox + egress policy first.
-2. **A2A Connector:** publish this platform's agent card; accept tasks only
-   from authenticated peer agents; map A2A tasks onto AgentOS runs so
-   approvals, deadlines, and cancellation apply uniformly.
-3. **SMS/communication adapter (§14):** treat the ALO SMS Gateway as one
-   MCP-style tool provider behind the same permission system — send/OTP/
-   status actions only with the project's granted scopes; confirmation
-   required for bulk/campaign actions; no device secrets ever reach a model;
-   the AI platform must keep working when SMS is down (today
-   `POST /v1/sms` returns honest 503 without a credential).
+Only the explicit built-in tool schemas in `src/server/protocolRoutes.ts` are
+published. Non-admin callers cannot use recursive `agentos.delegate`; every A2A
+step is authorized before a run is created. Workspace writes remain contained
+by `codeAgent.ts`, and commands remain fixed-argv allowlisted operations.
+Non-admin runs are forced through the existing persisted approval gate. Runs,
+approvals, task status, cancellation, and audit events use the canonical
+`gateway-state.json` store.
 
-## Acceptance
+## Contract tests
 
-MCP tool-authorization tests (denied tool = no execution), A2A auth tests
-(unsigned/foreign task rejected), audit-log assertions, and a sandbox-egress
-test — executed and recorded before claiming either protocol is supported.
+`tests/integration/protocol.test.ts` exercises authentication and scope denial,
+tenant isolation, tool allowlists, denied-step non-execution, approval-gated
+real workspace writes, immediate admin execution, A2A send/get/cancel, and audit
+records. These are local contract tests, not live-provider or production tests.
+
+## Not implemented or not verified
+
+- Arbitrary public MCP servers, MCP resources/prompts, and unrestricted egress
+  are not exposed.
+- Peer-agent identity and the complete A2A protocol (including push
+  notifications and streaming) are not implemented.
+- A sandbox-egress test, live MCP/A2A client interoperability test, deployment,
+  and production verification remain outstanding.
+
+Do not describe this adapter as a production-ready MCP/A2A deployment until
+those items are separately verified and recorded.
