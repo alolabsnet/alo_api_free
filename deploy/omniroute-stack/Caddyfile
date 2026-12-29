@@ -1,0 +1,49 @@
+# =============================================================================
+# Caddy Reverse Proxy — ALO Labs AI Gateway (api.alolabs.net)
+# Automatic HTTPS/TLS · Unbuffered SSE · Internal services stay strictly private
+#
+# Redis (6379), Uteke (8767), and alolabs-mcp/a2a (8788) are intentionally NOT
+# exposed here. Only the authenticated gateway proxy (127.0.0.1:20128) is public.
+# =============================================================================
+
+api.alolabs.net {
+    encode zstd gzip
+
+    request_body {
+        max_size 25MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:20128 {
+        # Disable buffering so OpenAI / Anthropic / AG-UI SSE tokens stream immediately
+        flush_interval -1
+
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+
+        transport http {
+            dial_timeout 10s
+            response_header_timeout 300s
+            read_timeout 300s
+            write_timeout 300s
+        }
+    }
+
+    log {
+        output file /var/log/caddy/api-alolabs.log {
+            roll_size 50MB
+            roll_keep 5
+        }
+        format json
+    }
+}

@@ -18,14 +18,18 @@ import type {
   EcosystemProfile,
   EcosystemResourceItem,
   EcosystemSubmissionItem,
+  NavSection,
 } from '../types';
 import { apiFetch, getUserToken, setUserToken } from '../api';
+import { FreeAlternativesDirectory } from './FreeAlternativesDirectory';
+import { FREE_ALTERNATIVES_DIRECTORY } from '../data/freeAlternativesDirectory';
 
 interface EcosystemViewProps {
   resources: EcosystemResourceItem[];
   isAdmin: boolean;
   onRequireAdmin: () => void;
   onUpdated: () => void;
+  onNavigate?: (section: NavSection) => void;
 }
 
 const CATEGORIES: { id: 'all' | EcosystemCategory; label: string }[] = [
@@ -98,15 +102,16 @@ function safeHref(raw: string): string {
   return '#';
 }
 
-type HubTab = 'library' | 'picks' | 'saved' | 'submissions';
+type HubTab = 'directory' | 'library' | 'picks' | 'saved' | 'submissions';
 
 export function EcosystemView({
   resources,
   isAdmin,
   onRequireAdmin,
   onUpdated,
+  onNavigate,
 }: EcosystemViewProps) {
-  const [hubTab, setHubTab] = useState<HubTab>('library');
+  const [hubTab, setHubTab] = useState<HubTab>('directory');
   const [category, setCategory] = useState<'all' | EcosystemCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pinned' | EcosystemResourceItem['status']>('all');
   const [query, setQuery] = useState('');
@@ -729,6 +734,7 @@ export function EcosystemView({
       <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111830] border border-[#E2E8F0] dark:border-[#23304F] overflow-x-auto max-w-full">
         {(
           [
+            { id: 'directory', label: `Free Alternatives (${FREE_ALTERNATIVES_DIRECTORY.length})` },
             { id: 'library', label: `Library (${resources.length})` },
             { id: 'picks', label: 'Tailored Picks' },
             { id: 'saved', label: `Saved (${profile ? profile.savedResourceIds.length : 0})` },
@@ -826,6 +832,11 @@ export function EcosystemView({
             </button>
           </div>
         </form>
+      )}
+
+      {/* TAB: FREE ALTERNATIVES RANKED DIRECTORY */}
+      {hubTab === 'directory' && (
+        <FreeAlternativesDirectory onNavigate={onNavigate} />
       )}
 
       {/* TAB: LIBRARY */}

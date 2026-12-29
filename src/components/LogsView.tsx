@@ -1,7 +1,14 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Download, Archive, RefreshCw } from 'lucide-react';
+import { Download, Archive, RefreshCw, FileSpreadsheet } from 'lucide-react';
 import type { RequestLogItem, AuditEventItem, AggregateMetrics } from '../types';
 import { apiFetch, formatDiagnosticCategory, formatRelativeTime } from '../api';
+import {
+  buildExportFilename,
+  formatAuditEventsCsv,
+  formatExportJson,
+  formatRequestLogsCsv,
+  triggerBlobDownload,
+} from '../lib/logExport';
 
 interface BackupSnapshotMeta {
   fileName: string;
@@ -23,6 +30,7 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
   const [snapshots, setSnapshots] = useState<BackupSnapshotMeta[]>([]);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const loadSnapshots = useCallback(async () => {
     if (!isAdmin) return;
@@ -97,6 +105,45 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
       return true;
     });
   }, [logs, statusFilter]);
+
+  function handleExportRequestLogs(format: 'csv' | 'json') {
+    if (!isAdmin) {
+      onRequireAdmin();
+      return;
+    }
+    if (filteredLogs.length === 0) return;
+    const suffix = statusFilter === 'all' ? undefined : statusFilter === 'ok' ? '2xx' : 'errors';
+    const filename = buildExportFilename('request-logs', format, suffix);
+    if (format === 'csv') {
+      triggerBlobDownload(formatRequestLogsCsv(filteredLogs), filename, 'text/csv;charset=utf-8');
+    } else {
+      triggerBlobDownload(
+        formatExportJson('request_logs', filteredLogs, { statusFilter }),
+        filename,
+        'application/json;charset=utf-8'
+      );
+    }
+    setExportNotice(`Exported ${filteredLogs.length} gateway access log${filteredLogs.length === 1 ? '' : 's'} to ${filename}.`);
+  }
+
+  function handleExportAuditEvents(format: 'csv' | 'json') {
+    if (!isAdmin) {
+      onRequireAdmin();
+      return;
+    }
+    if (auditEvents.length === 0) return;
+    const filename = buildExportFilename('audit-events', format);
+    if (format === 'csv') {
+      triggerBlobDownload(formatAuditEventsCsv(auditEvents), filename, 'text/csv;charset=utf-8');
+    } else {
+      triggerBlobDownload(
+        formatExportJson('audit_events', auditEvents),
+        filename,
+        'application/json;charset=utf-8'
+      );
+    }
+    setExportNotice(`Exported ${auditEvents.length} audit event${auditEvents.length === 1 ? '' : 's'} to ${filename}.`);
+  }
 
   const errorEntries = Object.entries(metrics.errorBreakdown).sort(([, a], [, b]) => b - a);
 
@@ -196,23 +243,58 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
         </div>
       </div>
 
+      {exportNotice && tab !== 'backups' && (
+        <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-[11px] font-medium underline hover:opacity-80 shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {tab === 'requests' ? (
         <div className="space-y-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111830] border border-[#E2E8F0] dark:border-[#23304F]">
-            {(['all', 'ok', 'err'] as const).map((k) => (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111830] border border-[#E2E8F0] dark:border-[#23304F]">
+              {(['all', 'ok', 'err'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setStatusFilter(k)}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                    statusFilter === k
+                      ? 'bg-white dark:bg-[#17213F] text-[#101D50] dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {k === 'all' ? 'All' : k === 'ok' ? '2xx OK' : 'Errors'}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
               <button
-                key={k}
                 type="button"
-                onClick={() => setStatusFilter(k)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  statusFilter === k
-                    ? 'bg-white dark:bg-[#17213F] text-[#101D50] dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
+                disabled={filteredLogs.length === 0}
+                onClick={() => handleExportRequestLogs('csv')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#33446D] bg-white dark:bg-[#111830] text-[#101D50] dark:text-slate-200 hover:bg-[#F6F8FC] dark:hover:bg-[#17213F] disabled:opacity-40 whitespace-nowrap"
               >
-                {k === 'all' ? 'All' : k === 'ok' ? '2xx OK' : 'Errors'}
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#1454B8] dark:text-[#60A5FA]" />
+                Export CSV
               </button>
-            ))}
+              <button
+                type="button"
+                disabled={filteredLogs.length === 0}
+                onClick={() => handleExportRequestLogs('json')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#101D50] dark:bg-[#1454B8] text-white hover:bg-[#17286A] dark:hover:bg-[#104396] disabled:opacity-40 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export JSON
+              </button>
+            </div>
           </div>
 
           <div className="rounded-xl border border-[#E2E8F0] dark:border-[#23304F] bg-white dark:bg-[#111830] overflow-hidden">
@@ -280,32 +362,70 @@ export function LogsView({ logs, auditEvents, metrics, isAdmin, onRequireAdmin }
           </div>
         </div>
       ) : tab === 'audit' ? (
-        <div className="rounded-xl border border-[#E2E8F0] dark:border-[#23304F] bg-white dark:bg-[#111830] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#E2E8F0] dark:border-[#23304F] text-slate-500 dark:text-slate-400 bg-[#F6F8FC] dark:bg-[#111830]">
-                <tr>
-                  <th className="px-5 py-2.5 font-medium">Time</th>
-                  <th className="px-4 py-2.5 font-medium">Actor</th>
-                  <th className="px-4 py-2.5 font-medium">Action</th>
-                  <th className="px-4 py-2.5 font-medium">Target</th>
-                  <th className="px-5 py-2.5 font-medium">Detail</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EDF1F8] dark:divide-[#1D2845]">
-                {auditEvents.map((ev) => (
-                  <tr key={ev.id}>
-                    <td className="px-5 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
-                      {formatRelativeTime(ev.timestamp)}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">{ev.actor}</td>
-                    <td className="px-4 py-3 font-mono font-medium text-[#101D50] dark:text-slate-100">{ev.action}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-400">{ev.target}</td>
-                    <td className="px-5 py-3 text-slate-600 dark:text-slate-400">{ev.detail}</td>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Showing {auditEvents.length} secret-redacted admin audit event{auditEvents.length === 1 ? '' : 's'}.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={auditEvents.length === 0}
+                onClick={() => handleExportAuditEvents('csv')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#33446D] bg-white dark:bg-[#111830] text-[#101D50] dark:text-slate-200 hover:bg-[#F6F8FC] dark:hover:bg-[#17213F] disabled:opacity-40 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#1454B8] dark:text-[#60A5FA]" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                disabled={auditEvents.length === 0}
+                onClick={() => handleExportAuditEvents('json')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#101D50] dark:bg-[#1454B8] text-white hover:bg-[#17286A] dark:hover:bg-[#104396] disabled:opacity-40 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export JSON
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8F0] dark:border-[#23304F] bg-white dark:bg-[#111830] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#E2E8F0] dark:border-[#23304F] text-slate-500 dark:text-slate-400 bg-[#F6F8FC] dark:bg-[#111830]">
+                  <tr>
+                    <th className="px-5 py-2.5 font-medium">Time</th>
+                    <th className="px-4 py-2.5 font-medium">Actor</th>
+                    <th className="px-4 py-2.5 font-medium">Action</th>
+                    <th className="px-4 py-2.5 font-medium">Target</th>
+                    <th className="px-5 py-2.5 font-medium">Detail</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#EDF1F8] dark:divide-[#1D2845]">
+                  {auditEvents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-5 py-10 text-center text-slate-500 dark:text-slate-400">
+                        {isAdmin
+                          ? 'No admin audit events recorded yet.'
+                          : 'Unlock admin access to view and export audit events.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    auditEvents.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="px-5 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                          {formatRelativeTime(ev.timestamp)}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">{ev.actor}</td>
+                        <td className="px-4 py-3 font-mono font-medium text-[#101D50] dark:text-slate-100">{ev.action}</td>
+                        <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-400">{ev.target}</td>
+                        <td className="px-5 py-3 text-slate-600 dark:text-slate-400">{ev.detail}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : (

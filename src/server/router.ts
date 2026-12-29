@@ -9,6 +9,7 @@ import type {
 } from './types.ts';
 import { getOrCreateCircuitBreaker, saveState } from './store.ts';
 import { normalizeProviderError, resolveProviderApiKey } from './providers.ts';
+import { sharedRedisStore } from './redisStore.ts';
 
 const ROUTE_ALIASES: Set<string> = new Set([
   'alo-auto',
@@ -248,6 +249,8 @@ export function recordProviderFailure(
     cb.state = 'OPEN';
     cb.openedAt = now.toISOString();
     cb.nextAttemptAt = new Date(now.getTime() + effectiveCooldown * 1000).toISOString();
+    // Mirror active cooldown into namespaced host Redis (alo:gw:cooldown:*) non-blockingly.
+    void sharedRedisStore.setCooldown(providerId, effectiveCooldown, errorMsg).catch(() => {});
     if (provider) {
       provider.healthStatus = 'degraded';
     }

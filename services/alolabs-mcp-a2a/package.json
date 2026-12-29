@@ -1,0 +1,21 @@
+{
+  "name": "alolabs-mcp-a2a",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/serverEntry.ts src/mcpEntry.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/serverEntry.js",
+    "start:mcp": "node dist/mcpEntry.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "esbuild": "^0.25.0",
+    "typescript": "~5.8.2"
+  }
+}

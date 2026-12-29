@@ -1,0 +1,8 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.alolabs.net",
+    "ANTHROPIC_AUTH_TOKEN": "${ALO_API_KEY}",
+    "ANTHROPIC_MODEL": "alolabs-free",
+    "API_TIMEOUT_MS": "300000"
+  }
+}

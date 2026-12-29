@@ -394,6 +394,7 @@ export default function App() {
                     isAdmin={Boolean(adminActor)}
                     onRequireAdmin={() => setAuthModalOpen(true)}
                     onUpdated={() => loadData(true)}
+                    onNavigate={navigate}
                   />
                 )}
                 {section === 'models' && (

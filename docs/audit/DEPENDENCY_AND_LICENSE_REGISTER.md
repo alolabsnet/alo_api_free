@@ -62,3 +62,9 @@ cited as design references in `docs/AGENT_RUNTIME.md`,
 vendored; implementations must be ALO-owned. Note: the Cognition/Anthropic
 URLs in the pasted message were truncated and redirect-wrapped; canonical
 targets were recovered from the redirect parameters, not fetched.
+
+## Addendum 2026-12-29 — free-alternatives path guide
+
+| Project | URL | License (verified) | Use in ALO platform | Replacement strategy |
+|---|---|---|---|---|
+| open-fable-alternatives | `github.com/RitOnchain/open-fable-alternatives` | `NOASSERTION` (`Other` — curated guide; scripts/examples/configs/notebooks MIT; listed third-party services carry their own licenses) | Seeded as `eco_open_fable_alternatives` (`reference`) and UX inspiration for ALO's "Free Alternatives by Path" overview strip. Zero code or listings vendored | ALO's own `ecosystemSeed.ts` catalog and `LiveGatewayHero.tsx` UI; can be removed from the seed without code changes |

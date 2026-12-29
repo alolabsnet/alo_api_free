@@ -431,9 +431,9 @@ function buildSeedState(): GatewayDatabaseState {
     {
       id: 'gate_6',
       gate: 'GATE 6',
-      title: 'Production Ubuntu Deployment (ai.alolabs.net)',
+      title: 'Production Ubuntu Deployment (api.alolabs.net)',
       status: 'BLOCKED',
-      evidence: 'Requires Ubuntu host SSH access, DNS configuration for ai.alolabs.net, TLS termination, and live Claude Code client tests.',
+      evidence: 'Requires Ubuntu host SSH access, DNS configuration for api.alolabs.net, TLS termination, and live Claude Code client tests.',
       updatedAt: ts,
     },
   ];
@@ -618,6 +618,14 @@ function normalizeLoadedState(parsed: GatewayDatabaseState): GatewayDatabaseStat
   parsed.alertRules = mergeAlertRules(parsed.alertRules);
   if (parsed.alertLastEvaluatedAt === undefined) parsed.alertLastEvaluatedAt = null;
   if (!Array.isArray(parsed.releaseGates)) parsed.releaseGates = [];
+  for (const gate of parsed.releaseGates) {
+    if (typeof gate.title === 'string' && gate.title.includes('ai.alolabs.net')) {
+      gate.title = gate.title.replaceAll('ai.alolabs.net', 'api.alolabs.net');
+    }
+    if (typeof gate.evidence === 'string' && gate.evidence.includes('ai.alolabs.net')) {
+      gate.evidence = gate.evidence.replaceAll('ai.alolabs.net', 'api.alolabs.net');
+    }
+  }
   if (!Array.isArray(parsed.organizations)) parsed.organizations = [];
   if (!Array.isArray(parsed.workspaces)) parsed.workspaces = [];
   if (!Array.isArray(parsed.projects)) parsed.projects = [];

@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "uteke-memory": {
+      "command": "npx",
+      "args": ["-y", "uteke-mcp"],
+      "env": {
+        "UTEKE_URL": "http://127.0.0.1:8767"
+      }
+    },
+    "alolabs-mcp": {
+      "command": "node",
+      "args": ["/opt/alolabs/services/alolabs-mcp-a2a/dist/mcpEntry.js"],
+      "env": {
+        "GATEWAY_URL": "http://127.0.0.1:20128",
+        "UTEKE_URL": "http://127.0.0.1:8767",
+        "GATEWAY_API_KEY": "${GATEWAY_API_KEY}",
+        "INTERNAL_AUTH_TOKEN": "${INTERNAL_AUTH_TOKEN}"
+      }
+    },
+    "omniroute": {
+      "command": "npx",
+      "args": ["-y", "omniroute", "--mcp"],
+      "env": {
+        "OMNIROUTE_URL": "http://127.0.0.1:20128"
+      }
+    }
+  }
+}

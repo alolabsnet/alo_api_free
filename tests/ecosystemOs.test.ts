@@ -76,11 +76,11 @@ function makeProvider(overrides: Partial<ProviderRecord>): ProviderRecord {
   } as ProviderRecord;
 }
 
-test('Ecosystem seed includes all 17 Upwind and discovery candidate URLs with 326 unique entries', () => {
+test('Ecosystem seed includes all 17 Upwind and discovery candidate URLs with 327 unique entries', () => {
   const resources = buildSeedEcosystemResources(new Date().toISOString());
-  assert.equal(resources.length, 326, 'Expected exactly 326 ecosystem resources');
+  assert.equal(resources.length, 327, 'Expected exactly 327 ecosystem resources');
   const urls = new Set(resources.map((r) => r.url.trim().replace(/\/+$/, '').toLowerCase()));
-  assert.equal(urls.size, 326, 'Expected zero duplicate URLs');
+  assert.equal(urls.size, 327, 'Expected zero duplicate URLs');
 
   const expected = [
     'https://www.upwind.io',

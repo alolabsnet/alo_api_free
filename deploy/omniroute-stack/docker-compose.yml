@@ -1,0 +1,126 @@
+# =============================================================================
+# ALO Labs — Internal AI Gateway Stack (OmniRoute + Redis + Uteke + MCP/A2A)
+# Target Host: https://api.alolabs.net (strictly internal ALO Labs use only)
+# Preserves the existing Express/React console in ../../docker-compose.yml.
+#
+# Usage:
+#   cp .env.example .env   # fill in strong generated secrets + free provider keys
+#   docker compose config  # validate syntax & required env vars
+#   docker compose up -d   # launch stack
+# =============================================================================
+
+name: alolabs-platform
+
+services:
+  redis:
+    image: redis:8.8.5
+    container_name: alolabs-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "100"]
+    ports:
+      # Internal loopback only — never expose Redis on 0.0.0.0
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - alolabs-internal
+
+  alolabs-gateway:
+    image: ${OMNIROUTE_IMAGE:-cheaperinference/omniroute:3.8.56}
+    container_name: alolabs-gateway
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      # Strictly loopback only — Caddy handles TLS termination on api.alolabs.net
+      - "127.0.0.1:20128:20128"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=20128
+      - HOSTNAME=0.0.0.0
+      - REDIS_URL=redis://redis:6379
+      - REQUIRE_API_KEY=${REQUIRE_API_KEY:-true}
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD:?INITIAL_PASSWORD must be set in .env (do not use CHANGEME)}
+      - OMNIROUTE_USE_TURBOPACK=0
+      - APP_NAME=ALO Labs AI Gateway
+      - DEFAULT_COMBO=alolabs-free
+    volumes:
+      - ./data/gateway:/app/data
+      - ./branding/alolabs.json:/app/config/alolabs-branding.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:20128/api/health >/dev/null 2>&1 || wget -qO- http://127.0.0.1:20128/health >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - alolabs-internal
+
+  alolabs-memory:
+    image: ${UTEKE_IMAGE:-codecoradev/uteke:latest}
+    container_name: alolabs-memory
+    restart: unless-stopped
+    command: ["--host", "0.0.0.0"]
+    ports:
+      # Strictly private loopback — never expose Uteke publicly without auth
+      - "127.0.0.1:8767:8767"
+    volumes:
+      - ./data/uteke:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8767/health >/dev/null 2>&1 || nc -z 127.0.0.1 8767 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - alolabs-internal
+
+  alolabs-a2a:
+    build:
+      context: ../../services/alolabs-mcp-a2a
+      dockerfile: Dockerfile
+    container_name: alolabs-a2a
+    restart: unless-stopped
+    depends_on:
+      alolabs-gateway:
+        condition: service_started
+      alolabs-memory:
+        condition: service_started
+    ports:
+      # Strictly internal loopback — never expose directly via Caddy
+      - "127.0.0.1:8788:8788"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=8788
+      - HOST=0.0.0.0
+      - GATEWAY_URL=http://alolabs-gateway:20128
+      - UTEKE_URL=http://alolabs-memory:8767
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DEFAULT_MODEL=alolabs-free
+      - INTERNAL_AUTH_TOKEN=${INTERNAL_AUTH_TOKEN:?INTERNAL_AUTH_TOKEN must be set in .env}
+      - GATEWAY_API_KEY=${GATEWAY_API_KEY:?GATEWAY_API_KEY must be set in .env}
+      - MONITOR_INTERVAL_MS=${MONITOR_INTERVAL_MS:-300000}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8788/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - alolabs-internal
+
+networks:
+  alolabs-internal:
+    driver: bridge

@@ -122,8 +122,13 @@ import type {
 } from './src/server/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
+const HOST =
+  (process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0')).trim() ||
+  '127.0.0.1';
 import { registerPlatformRoutes } from './src/server/platformRoutes.ts';
 import { registerMediaRoutes } from './src/server/mediaRoutes.ts';
+import { ingestRagDocument, queryRagStore } from './src/server/ragEngine.ts';
+import { REDIS_PREFIX, sharedRedisStore } from './src/server/redisStore.ts';
 import { BackgroundJobScheduler, kickJobProcessing } from './src/server/jobs.ts';
 import {
   buildFreeApiAgentStatus,
@@ -511,18 +516,36 @@ const healthHandler = (_req: Request, res: Response) => {
 app.get('/health', healthHandler);
 app.get('/healthz', healthHandler);
 
-app.get('/ready', (_req, res) => {
+app.get('/ready', asyncHandler(async (_req, res) => {
   const state = loadState();
   const hasAnyUsableProvider = state.providers.some(
     (p) => p.enabled && (p.hasEnvKey || p.hasStoredCredential || p.healthStatus === 'healthy')
   );
+  const redisPing = await sharedRedisStore.ping();
   res.status(hasAnyUsableProvider ? 200 : 503).json({
     ready: hasAnyUsableProvider,
     providersConfigured: state.providers.filter((p) => p.hasEnvKey || p.hasStoredCredential).length,
     modelsRegistered: state.models.length,
     routingMode: state.routingPolicy.mode,
     allowPaidFallback: state.routingPolicy.allowPaidFallback,
+    redis: {
+      prefix: REDIS_PREFIX,
+      backend: redisPing.backend,
+      ok: redisPing.ok,
+      latencyMs: redisPing.latencyMs,
+    },
   });
+}));
+
+// Strict internal mode: when ALO_REQUIRE_KEY_FOR_MODELS=true, enforce API key
+// authentication across EVERY /v1/* endpoint (including /v1/models, /v1/models/:id,
+// /v1/providers, /v1/sectors, /v1/resources, /v1/agents, and /v1/models/availability).
+app.use('/v1', (req, res, next) => {
+  if (process.env.ALO_REQUIRE_KEY_FOR_MODELS === 'true') {
+    const keyRecord = authenticateApiKey(req, res);
+    if (!keyRecord) return;
+  }
+  next();
 });
 
 app.get('/v1/models', (_req, res) => {
@@ -1406,6 +1429,68 @@ app.post('/v1/responses', asyncHandler(async (req, res) => {
   if (!keyRecord) return;
   const unified = parseResponsesRequest(req.body || {});
   await executeUnifiedInference(req, res, unified, keyRecord);
+}));
+
+// Dedicated capability-routed coding endpoint: authenticated, defaults to free
+// coding alias (`alo-free-coding`), and reuses the unified inference pipeline
+// for quota reservation, circuit breakers, streaming, and request logging.
+app.post('/v1/coding', asyncHandler(async (req, res) => {
+  const keyRecord = authenticateApiKey(req, res);
+  if (!keyRecord) return;
+  const body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+  if (typeof body.model !== 'string' || !body.model.trim()) {
+    body.model = 'alo-free-coding';
+  }
+  const unified = parseOpenAIRequest(body);
+  await executeUnifiedInference(req, res, unified, keyRecord);
+}));
+
+// Zero-token local hybrid RAG endpoints (strictly authenticated via ALO API key).
+const ragIngestSchema = z.object({
+  room: z.string().min(2).max(64).default('room:alolabs-code'),
+  title: z.string().min(1).max(200),
+  content: z.string().min(1).max(200_000),
+  tags: z.array(z.string().min(1).max(48)).max(12).optional(),
+});
+
+const ragQuerySchema = z.object({
+  query: z.string().min(1).max(2000),
+  room: z.string().min(2).max(64).optional(),
+  topK: z.number().int().min(1).max(20).optional(),
+});
+
+app.post('/v1/rag/ingest', asyncHandler(async (req, res) => {
+  const keyRecord = authenticateApiKey(req, res);
+  if (!keyRecord) return;
+  const parsed = ragIngestSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid RAG ingest payload.', details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+  try {
+    const result = await ingestRagDocument(parsed.data);
+    res.status(201).json(result);
+  } catch (err) {
+    const msg = sanitizeLogMessage((err as Error).message);
+    res.status(/Invalid RAG room|cannot be empty/i.test(msg) ? 400 : 500).json({ error: msg });
+  }
+}));
+
+app.post('/v1/rag/query', asyncHandler(async (req, res) => {
+  const keyRecord = authenticateApiKey(req, res);
+  if (!keyRecord) return;
+  const parsed = ragQuerySchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid RAG query payload.', details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+  try {
+    const result = await queryRagStore(parsed.data);
+    res.json(result);
+  } catch (err) {
+    const msg = sanitizeLogMessage((err as Error).message);
+    res.status(/Invalid RAG room|cannot be empty/i.test(msg) ? 400 : 500).json({ error: msg });
+  }
 }));
 
 // --- Dashboard Interactive Preview Endpoints (uses server GEMINI_API_KEY; never leaks secret) ---
@@ -4946,8 +5031,8 @@ export async function startServer() {
   }
 
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[ALO AI Gateway] Server running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`[ALO AI Gateway] Server running on http://${HOST}:${PORT} (${isProd ? 'production' : 'development'})`);
     loadState();
     jobScheduler.startScheduler(30_000);
     if (isEcosystemV2Enabled()) {
